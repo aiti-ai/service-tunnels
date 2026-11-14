@@ -1,6 +1,7 @@
 ## 0.3.82 (2026-11-14)
 
 - **chore: CHANGELOG 措辞修正**——0.3.81 条目中提及的内部 registry 域名字样替换为通用表述（发布内容隐私卫生，代码无变化）。
+- **chore: remove the `alias/` sub-package** — the scoped alias became redundant; `service-tunnels` itself is the official entry point.
 
 ## 0.3.81 (2026-11-14)
 
