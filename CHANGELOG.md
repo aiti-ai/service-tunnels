@@ -1,3 +1,11 @@
+## 0.3.81 (2026-11-14)
+
+
+
+- **feat(deps): ddns 依赖迁入 @aiti-ai 命名空间**——`@aiti-ti/ddns` → `@aiti-ai/ddns ^0.2.0`（bundle）、`@aiti-ti/ddns-mocks` → `@aiti-ai/ddns-mocks ^0.1.0`（dev），全部 import/文档同步改名。
+- **chore**: repository cleanup — documentation and metadata aligned with the public release.
+- 代码与 0.3.79/0.3.80 功能面一致（无新功能，发布链切换版）。
+
 ## 0.3.79 (2026-11-11)
 
 > 版本号跳过 0.3.77/0.3.78（expose/ipv6 线已从另一 checkout 发布，本条目只含 port.list 跨平台化）。
