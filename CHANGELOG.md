@@ -2,6 +2,7 @@
 
 
 
+- **feat(alias): official scoped alias package `@aiti-ai/service-tunnels`** — a thin re-export shell that pins the official registry at publish time.
 - **feat(deps): ddns 依赖迁入 @aiti-ai 命名空间**——`@aiti-ti/ddns` → `@aiti-ai/ddns ^0.2.0`（bundle）、`@aiti-ti/ddns-mocks` → `@aiti-ai/ddns-mocks ^0.1.0`（dev），全部 import/文档同步改名。
 - **chore**: repository cleanup — documentation and metadata aligned with the public release.
 - 代码与 0.3.79/0.3.80 功能面一致（无新功能，发布链切换版）。
