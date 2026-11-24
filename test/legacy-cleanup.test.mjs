@@ -1,5 +1,5 @@
 /**
- * Leftover-batch closure tests (A23: docs/service-tunnels-external-port-detect-plan.md §9 items 1-3 etc.):
+ * Leftover-batch closure tests (A23: items 1-3 of the external port-detect plan etc.):
  *   item 1: ipv6 dedup by key (expose path is inline; behavior covered by the expose flow regression — here we test the journal
  *   item 2: the two env modes (parseExposeEnv accepts portmap/ipv6; an invalid mode still fails closed)
  *   item 3: firewall residue: journal arm/disarm/sweep reconciliation (removeFn injected, no real ufw/ip6tables)

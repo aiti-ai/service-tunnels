@@ -1,6 +1,6 @@
 # 用户信息 FAB 注入（user-fab inject）设计方案
 
-> 状态：待审核（未实施）
+> 状态：**已实现**（gateway `loginInfoButton` + `src/user-fab.ts`）。
 > 仓库：service-tunnels（库原生能力，不依赖宿主/扩展）
 
 ## 1. 背景与目标

@@ -1,6 +1,6 @@
 # service-tunnels — 生物识别 2FA（人脸 / 语音）+ 记住我 设计方案
 
-> 状态：待评审。目标版本：P0 → 0.3.41，P1 → 0.3.42，P2 → 0.3.43。
+> 状态：**已实现**（P0/P1/P2 已落地；P3 加固项见 §11）。
 > 适用范围：**portal provider**（自包含 Node 登录门户）。authelia 自带
 > WebAuthn 2FA，不在此方案内；basic/token/oauth2-proxy 不受影响。
 
