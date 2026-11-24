@@ -1,16 +1,16 @@
 /**
- * 最简示例 2/2 —— 启动一个子服务端口，再 expose
+ * Minimal example 2/2 — start a child service port, then expose it
  *
- * 场景：应用拉起子进程服务（dev server / 工具），把它的端口暴露到公网。
- * （子服务端口也可用 st.discovery.getPorts() 自动发现，这里为直观直接读 stdout。）
+ * Scenario: the app spawns a child service (dev server / tool) and exposes its port to the public internet.
+ * (The child port could also be auto-discovered with st.discovery.getPorts(); reading stdout is more direct here.)
  *
- * 运行（仓库内，Node ≥20.19）
+ * Run (inside the repo, Node ≥20.19)
  *   node --experimental-strip-types examples/expose-child.ts
  */
 import { createServiceTunnels } from "../src/index.ts";
 import { spawn } from "node:child_process";
 
-// 1. 启动子服务（监听随机端口，把端口写到 stdout）
+// 1. Start the child service (listens on a random port and prints the port to stdout)
 const child = spawn(process.execPath, ["-e", `
   const http = require("http");
   http.createServer((q, s) => s.end("hello from child")).listen(0, "127.0.0.1", function () {
@@ -18,7 +18,7 @@ const child = spawn(process.execPath, ["-e", `
   });
 `], { stdio: ["ignore", "pipe", "inherit"] });
 
-// 2. 读到子服务端口
+// 2. Read the child service port
 const port = await new Promise<number>((resolve, reject) => {
   child.stdout.once("data", (d) => {
     const m = d.toString().match(/PORT=(\d+)/);
@@ -29,8 +29,8 @@ const port = await new Promise<number>((resolve, reject) => {
 });
 console.log("Child service port:", port);
 
-// 3. expose（portal 认证的公网隧道）
+// 3. expose it (public tunnel with portal auth)
 const st = createServiceTunnels();
 const res = await st.auth.expose(port, { auth: "portal" });
 console.log("Public URL:", res.url ?? "(no URL)");
-// 保持运行，Ctrl+C 退出（子进程同进程组一并退出）
+// Keep running; Ctrl+C exits (the child is in the same process group and exits with it)

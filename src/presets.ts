@@ -1,19 +1,19 @@
 /**
- * Provider/tunnel 参数变体（Presets —— 「另存为常用」）。
+ * Provider/tunnel parameter presets (Presets — "save as favorite").
  *
- * 用户在暴露表单填好隧道/认证参数后，可把整组参数保存为一个命名变体
- * （如「我的ngrok」），后续下拉直接选用带入参数；可编辑/删除。
+ * After filling tunnel/auth parameters in the expose form, users can save the whole group as a named
+ * preset (e.g. "my ngrok") and pick it from the dropdown later; presets can be edited/deleted.
  *
- * 存储：configDir/service-tunnels.json 的 `tunnelPresets` / `authPresets`
- * （writeConfigFile 持久化，与 allowToolDownload 同路径）。
+ * Storage: `tunnelPresets` / `authPresets` in configDir/service-tunnels.json
+ * (persisted by writeConfigFile, the same path as allowToolDownload).
  *
- * 加密：敏感字段（key 匹配 token/secret/password/key）用 AES-256-GCM 加密，
- * 密文格式 `enc:v1:<iv>:<tag>:<data>`（均 base64）。密钥首次生成存
- * cacheDir/presets.key（0600）。解密失败视为损坏跳过（不阻塞其他 preset）。
+ * Encryption: sensitive fields (keys matching token/secret/password/key) use AES-256-GCM;
+ * the ciphertext format is `enc:v1:<iv>:<tag>:<data>` (all base64). The key is generated on first use and stored in
+ * cacheDir/presets.key (0600). A decryption failure is treated as corruption and skipped (it does not block other presets).
  *
- * 回显策略：`list()` 返回掩码敏感字段（供 UI 展示）；`get()` 返回明文（供
- * 暴露时合并进 tunnelParams/providerParams）；`save()` 的敏感字段入参即密文
- * 存储。UI 表单敏感字段留空 = 用已存值（合并时处理）。
+ * Echo policy: `list()` returns masked sensitive fields (for UI display); `get()` returns plaintext (for
+ * merging into tunnelParams/providerParams at expose time); `save()` stores sensitive inputs encrypted.
+ * Leaving a sensitive field empty in the UI form means "use the stored value" (handled during merging).
  */
 
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "fs";
@@ -25,14 +25,14 @@ export type PresetKind = "tunnel" | "auth";
 export interface Preset {
   name: string;
   kind: PresetKind;
-  /** tunnel 类型（ngrok/cloudflared/…）或 auth provider（portal/oauth2-github/…）。 */
+  /** Tunnel type (ngrok/cloudflared/…) or auth provider (portal/oauth2-github/…). */
   type: string;
   params: Record<string, string>;
   createdAt: number;
   updatedAt: number;
 }
 
-/** 敏感字段判定（password 类型或 key 匹配 token/secret/password/key）。 */
+/** Sensitive-field test (password type or a key matching token/secret/password/key). */
 export function isSensitiveKey(key: string): boolean {
   return /token|secret|password|key/i.test(key);
 }
@@ -40,7 +40,7 @@ export function isSensitiveKey(key: string): boolean {
 const ALGO = "aes-256-gcm";
 const ENC_PREFIX = "enc:v1:";
 
-// ── AES-256-GCM 加解密 ───────────────────────────────────────────────────
+// ── AES-256-GCM encryption ────────────────────────────
 
 function encrypt(secret: Buffer, plain: string): string {
   const iv = randomBytes(12);
@@ -60,7 +60,7 @@ function decrypt(secret: Buffer, blob: string): string {
   return Buffer.concat([decipher.update(Buffer.from(ctB64, "base64")), decipher.final()]).toString("utf8");
 }
 
-/** 读取/生成 presets 密钥（cacheDir/presets.key, 0600）。 */
+/** Read/generate the presets key (cacheDir/presets.key, 0600). */
 export function loadPresetsKey(cacheDir: string): Buffer {
   const p = join(cacheDir, "presets.key");
   if (existsSync(p)) {
@@ -73,12 +73,12 @@ export function loadPresetsKey(cacheDir: string): Buffer {
   return key;
 }
 
-// ── 配置档读写（tunnelPresets / authPresets）──────────────────────────────
+// ── config read/write (tunnelPresets / authPresets) ───────────────────
 
 export interface PresetFileRow {
   name: string;
   type: string;
-  /** 敏感字段已是密文 enc:v1:…；非敏感字段明文。 */
+  /** Sensitive fields are already ciphertext (enc:v1:…); non-sensitive fields are plaintext. */
   params: Record<string, string>;
   createdAt: number;
   updatedAt: number;
@@ -92,7 +92,7 @@ export function readPresetRows(
   return Array.isArray(rows) ? rows : [];
 }
 
-/** 列表：敏感字段掩码（UI 展示用），损坏密文跳过。 */
+/** List: sensitive fields masked (for UI display); corrupted ciphertext is skipped. */
 export function listPresets(
   file: { tunnelPresets?: PresetFileRow[]; authPresets?: PresetFileRow[] },
   kind: PresetKind,
@@ -108,8 +108,8 @@ export function listPresets(
       if (!isSensitiveKey(k)) { params[k] = v; continue; }
       try { params[k] = decrypt(secret, v); } catch { ok = false; break; }
     }
-    if (!ok) continue; // 损坏条目跳过
-    // 掩码敏感字段（明文也先解密再掩码 —— UI 只拿掩码版）
+    if (!ok) continue; // skip corrupted entries
+    // Mask sensitive fields (decrypt first even for plaintext — the UI only ever gets the masked form)
     for (const k of Object.keys(params)) {
       if (isSensitiveKey(k)) params[k] = maskSecret(params[k] ?? "");
     }
@@ -118,7 +118,7 @@ export function listPresets(
   return out.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** 取单个（明文，供暴露合并）。不存在/损坏 → undefined。 */
+/** Get one preset (plaintext, for expose merging). Missing/corrupt → undefined. */
 export function getPreset(
   file: { tunnelPresets?: PresetFileRow[]; authPresets?: PresetFileRow[] },
   kind: PresetKind,
@@ -136,7 +136,7 @@ export function getPreset(
   return { name: row.name, kind, type: row.type, params, createdAt: row.createdAt, updatedAt: row.updatedAt };
 }
 
-/** 保存（敏感字段加密落盘）。同 (type,name) 覆盖。 */
+/** Save (sensitive fields encrypted at rest). Same (type,name) overwrites. */
 export function savePreset(
   file: { tunnelPresets?: PresetFileRow[]; authPresets?: PresetFileRow[] },
   kind: PresetKind,
@@ -148,7 +148,7 @@ export function savePreset(
   const now = Date.now();
   const encrypted: Record<string, string> = {};
   for (const [k, v] of Object.entries(params)) {
-    if (v === undefined || v === null || v === "") continue; // 空值不存
+    if (v === undefined || v === null || v === "") continue; // empty values are not stored
     const s = String(v);
     encrypted[k] = isSensitiveKey(k) ? encrypt(secret, s) : s;
   }
@@ -162,7 +162,7 @@ export function savePreset(
   return row;
 }
 
-/** 删除。返回是否删除成功。 */
+/** Delete. Returns whether it was removed. */
 export function removePreset(
   file: { tunnelPresets?: PresetFileRow[]; authPresets?: PresetFileRow[] },
   kind: PresetKind,
@@ -177,13 +177,13 @@ export function removePreset(
   return true;
 }
 
-/** 掩码：只留末 4 位。 */
+/** Mask: keep only the last 4 characters. */
 export function maskSecret(v: string): string {
   if (v.length <= 4) return "••••";
   return `••••${v.slice(-4)}`;
 }
 
-/** 参数摘要（UI 下拉旁显示）：非敏感字段 + 敏感字段计数。 */
+/** Parameter summary (shown next to the UI dropdown): non-sensitive fields + a count of sensitive ones. */
 export function presetSummary(params: Record<string, string>): string {
   const plain = Object.entries(params).filter(([k]) => !isSensitiveKey(k)).map(([k, v]) => `${k}=${v}`).join(", ");
   const secrets = Object.keys(params).filter((k) => isSensitiveKey(k)).length;

@@ -1085,7 +1085,7 @@ async function exposeTunnel(
   const registry = ctx.auth ?? new AuthRegistry(pctx);
   // basePath resolution: explicit opts (library/CLI) > configDir/
   // service-tunnels.json (basePath / basePathByProvider) > provider's self-described default
-  // （portal → /portal-sneaky-capybara，authelia → /authelia<alnum>，basic → ""）。
+  // (portal → /portal-sneaky-capybara, authelia → /authelia<alnum>, basic → "").
   const cfgFile = readConfigFile(ctx.configDir);
   // Initial user: same as proxyExpose — portal goes through addUser(), others use constructor parameters.
   const extractedUser: { name: string; password: string } | undefined =

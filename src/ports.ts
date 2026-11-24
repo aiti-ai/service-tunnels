@@ -1,22 +1,22 @@
 /**
- * 本机监听端口识别（daemon IPC `port.list`）。
+ * Local listening-port discovery (daemon IPC `port.list`).
  *
- * 三平台分派（与 discovery.ts 的主链路同配方，但本模块**零依赖**——它是
- * UI/daemon 的兜底数据源，不得因 import 触发 marker 等库初始化副作用）：
- *   - linux：/proc/net/tcp[6] LISTEN 套接字 + socket inode 反查 /proc/<pid>/fd
- *   - win32：netstat -ano（端口→pid）+ 一次 Get-CimInstance Win32_Process 全表
- *            （进程名/cmdline/PPid 链/SessionId）
- *   - darwin：lsof -nP -iTCP -sTCP:LISTEN + ps -axo pid,uid,command
+ * Three-platform dispatch (same recipe as the discovery.ts main path, but this module is **dependency-free** — it is
+ * the UI/daemon fallback data source and must not trigger library initialization side effects such as marker imports):
+ *   - linux: /proc/net/tcp[6] LISTEN sockets + socket inode lookup through /proc/<pid>/fd
+ *   - win32: netstat -ano (port→pid) + one full Get-CimInstance Win32_Process table
+ *            (process name/cmdline/PPid chain/SessionId)
+ *   - darwin: lsof -nP -iTCP -sTCP:LISTEN + ps -axo pid,uid,command
  *
- * 结果带 5s TTL 缓存（port.list 是 10s 轮询面板的数据源；Windows 的
- * powershell 全表实测 ~0.9s，不缓存即把探测成本放大到每次轮询）。
+ * Results are cached for 5s (port.list feeds a 10s polling panel; Windows'
+ * full powershell table measures ~0.9s, so without a cache every poll pays that cost).
  *
  * scope:
- *   - "current-user"（默认）：Linux/macOS 按 uid；Windows 无廉价 per-pid owner
- *     查询（GetOwner 逐进程），改按**会话号**——与查询进程同 SessionId 即当前
- *     登录用户的进程（session 0 的系统服务自然排除）。daemon 若跑在 session 0
- *     服务态，此过滤会偏到服务会话，届时应改用 pid:<n> scope。
- *   - "pid:<n>"：指定 pid 及其全部子孙进程（进程树，如宿主应用整棵树）
+ *   - "current-user" (default): by uid on Linux/macOS; Windows has no cheap per-pid owner
+ *     query (GetOwner per process), so it filters by **session id** instead — same SessionId as the querying process means the current
+ *     logged-in user's processes (session 0 system services drop out naturally). If the daemon runs as a session 0
+ *     service, this filter skews to the service session; use pid:<n> scope in that case.
+ *   - "pid:<n>": the given pid and all of its descendants (the process tree, e.g. the host app's whole tree)
  */
 
 import { readdirSync, readlinkSync, readFileSync } from "node:fs";
@@ -35,22 +35,22 @@ interface SockEntry {
   protocol: "tcp" | "tcp6";
 }
 
-/** pid → 进程信息（Windows/macOS 进程表条目）。 */
+/** pid → process info (Windows/macOS process-table entry). */
 export interface ProcRow {
   ppid: number;
   name: string;
   cmdline: string;
-  /** Windows 会话号（macOS/Linux 表无此列 → undefined）。 */
+  /** Windows session id (absent on macOS/Linux tables → undefined). */
   session?: number;
-  /** Unix uid（Windows 表无此列 → undefined）。 */
+  /** Unix uid (absent on Windows tables → undefined). */
   uid?: number;
 }
 
 const TTL_MS = 5_000;
-/** powershell 全表 / netstat / lsof 均可能秒级，上限给足（异步不阻塞事件循环）。 */
+/** A full powershell table / netstat / lsof can take seconds, so give it a generous limit (async, never blocking the event loop). */
 const EXEC_TIMEOUT_MS = 15_000;
 
-/** 异步执行外部命令并返回 stdout；失败一律空串（探测不抛，宁可少条目）。 */
+/** Run an external command asynchronously and return stdout; on any failure return an empty string (probing never throws — fewer entries is better than an error). */
 function execOut(cmd: string, args: string[]): Promise<string> {
   return new Promise((resolve) => {
     execFile(
@@ -62,13 +62,13 @@ function execOut(cmd: string, args: string[]): Promise<string> {
   });
 }
 
-// ── 解析器（纯函数，fixture 可测） ──────────────────────────────────────────
+// ── parsers (pure functions, fixture-testable) ─────────────────────────
 
-/** 解析 `netstat -ano` 输出里的 TCP LISTENING 行 → 端口/pid/协议族。 */
+/** Parse TCP LISTENING lines from `netstat -ano` output → port/pid/address family. */
 export function parseNetstatListening(out: string): SockEntry[] {
   const rows: SockEntry[] = [];
   for (const line of out.split("\n")) {
-    // 状态列在各语言 Windows 均保持 ASCII "LISTENING"（155 zh-CN 实测）
+    // The state column stays ASCII "LISTENING" on every Windows locale (verified on a zh-CN machine)
     if (!/LISTENING/.test(line)) continue;
     const parts = line.trim().split(/\s+/);
     if (parts.length < 5) continue;
@@ -82,21 +82,21 @@ export function parseNetstatListening(out: string): SockEntry[] {
   return rows;
 }
 
-/** 解析 local address（`0.0.0.0:22` / `[::]:445` / `[::ffff:0:0]:80`）→ 端口 + 协议族。 */
+/** Parse a local address (`0.0.0.0:22` / `[::]:445` / `[::ffff:0:0]:80`) → port + address family. */
 function localPortOf(addr: string): { port: number; protocol: "tcp" | "tcp6" } | null {
   const idx = addr.lastIndexOf(":");
   if (idx < 0) return null;
   const host = addr.slice(0, idx);
   const port = Number(addr.slice(idx + 1));
   if (!Number.isFinite(port) || port <= 0 || port > 65535) return null;
-  // 方括号即 IPv6（含 IPv4-mapped 形态）
+  // Brackets mean IPv6 (including IPv4-mapped forms)
   return { port, protocol: host.startsWith("[") ? "tcp6" : "tcp" };
 }
 
 /**
- * 解析 Get-CimInstance Win32_Process 的 TSV 全表。
- * 行格式 `pid \t ppid \t name \t sessionId \t cmdline`（cmdline 放末列：
- * 其内 tab 不再影响前面字段）；`#SID=<n>` 行是脚本自身的当前会话号。
+ * Parse the TSV table from Get-CimInstance Win32_Process.
+ * Row format `pid \t ppid \t name \t sessionId \t cmdline` (cmdline is last so
+ * tabs inside it cannot shift earlier fields); the `#SID=<n>` row is the script's own current session id.
  */
 export function parseCimTable(out: string): { currentSid: number | null; table: Map<number, ProcRow> } {
   const table = new Map<number, ProcRow>();
@@ -124,7 +124,7 @@ export function parseCimTable(out: string): { currentSid: number | null; table: 
   return { currentSid, table };
 }
 
-/** 解析 `ps -axo pid=,uid=,command=` → pid → 行。 */
+/** Parse `ps -axo pid=,uid=,command=` → pid → row. */
 export function parsePsTable(out: string): Map<number, ProcRow> {
   const table = new Map<number, ProcRow>();
   for (const raw of out.split("\n")) {
@@ -132,7 +132,7 @@ export function parsePsTable(out: string): Map<number, ProcRow> {
     if (!m) continue;
     const cmdline = (m[3] ?? "").trim();
     table.set(Number(m[1]), {
-      ppid: 0, // 该表不含 PPid；进程树另用 pid,ppid 表
+      ppid: 0, // this table has no PPid; the process tree uses the pid,ppid table instead
       uid: Number(m[2]),
       name: cmdline.split(/\s+/)[0] ?? "",
       cmdline,
@@ -141,7 +141,7 @@ export function parsePsTable(out: string): Map<number, ProcRow> {
   return table;
 }
 
-/** 解析 `ps -axo pid=,ppid=` → pid → ppid（macOS 进程树）。 */
+/** Parse `ps -axo pid=,ppid=` → pid → ppid (macOS process tree). */
 export function parsePpidTable(out: string): Map<number, number> {
   const map = new Map<number, number>();
   for (const raw of out.split("\n")) {
@@ -151,12 +151,12 @@ export function parsePpidTable(out: string): Map<number, number> {
   return map;
 }
 
-/** 解析 `lsof -nP -iTCP -sTCP:LISTEN` → 端口/pid（inode 位复用存 pid）。 */
+/** Parse `lsof -nP -iTCP -sTCP:LISTEN` → port/pid (the inode slot is reused to store pid). */
 export function parseLsofListening(out: string): SockEntry[] {
   const rows: SockEntry[] = [];
   for (const line of out.split("\n").slice(1)) {
-    // NAME 列 = 本地地址（LISTEN 无远端配对）；末列锚定，避免把 ESTABLISHED
-    // 的 `a:52000->b:6379` 远端口误当本端口（lsof 各列以空白分隔，宽度不稳）
+    // The NAME column is the local address (LISTEN has no remote peer); anchoring on the last column avoids mistaking
+    // the remote port of an ESTABLISHED `a:52000->b:6379` for a local port (lsof columns are whitespace-separated with unstable widths)
     const name = /\s(\S+:\d+)(?:->\S+)?\s+\(LISTEN\)\s*$/.exec(line);
     const pid = /^\s*\S+\s+(\d+)\s/.exec(line);
     if (!name || !pid) continue;
@@ -169,13 +169,13 @@ export function parseLsofListening(out: string): SockEntry[] {
   return rows;
 }
 
-/** pid 是否等于 root 或其祖先链上的后代（PPid 链向上走，含死 ppid 断链即止）。 */
+/** Whether pid equals root or a descendant on its ancestor chain (walk PPid upwards, stopping at a dead ppid). */
 export function isInPidTree(pid: number, root: number, ppidOf: (pid: number) => number | undefined): boolean {
   if (!root || pid === root) return true;
   let cur = pid;
   for (let depth = 0; depth < 64; depth++) {
     const ppid = ppidOf(cur);
-    if (ppid === undefined) return false; // 进程已消失：宁可漏也不误命中
+    if (ppid === undefined) return false; // process is gone: prefer a miss over a wrong match
     if (ppid === root) return true;
     if (ppid <= 1 || ppid === cur) return false;
     cur = ppid;
@@ -184,9 +184,9 @@ export function isInPidTree(pid: number, root: number, ppidOf: (pid: number) => 
 }
 
 /**
- * 框架/内部进程判定：这些端口不该出现在"可暴露目标"下拉里——
- *  - service-tunnels 自身的 nginx 网关、daemon/UI、SSH 网关
- *  - 浏览器/远程桌面等系统工具
+ * Framework/internal process detection: these ports must not appear in the "exposable target" dropdown —
+ *  - service-tunnels' own nginx gateway, daemon/UI, SSH gateway
+ *  - browsers/remote desktop and other system tools
  */
 function isFrameworkProcess(cmd: string): boolean {
   const c = cmd.toLowerCase();
@@ -195,18 +195,18 @@ function isFrameworkProcess(cmd: string): boolean {
     /daemon-server|service-tunnels|src\/ssh|cli\.ts/.test(c) ||
     /chrome|chromium|gnome-remote|microsoft-edge/.test(c) ||
     /relay\.cjs|gobare|bore server/.test(c) ||
-    // authelia 端口探测脚本（s.accept 等待）等临时探针
+    // authelia port-probing scripts (waiting on s.accept) and similar temporary probes
     /python3 -c|s\.accept\(\).*time\.sleep/.test(c) ||
-    // Windows：SVCHOST 宿主端口是系统服务，永不作为暴露目标
+    // Windows: SVCHOST-hosted ports are system services and never valid exposure targets
     /(^|[/\\])svchost(\.exe)?\b/.test(c) ||
-    // pid 4「System」/注册表等内核态宿主（SMB 445、RPC 135）——无 cmdline，只有进程名
+    // pid 4 "System" / registry and other kernel-mode hosts (SMB 445, RPC 135) — no cmdline, only a process name
     /^\s*(system|registry|memory compression)(\s|$)/.test(c)
   );
 }
 
-// ── Linux：/proc（原实现） ──────────────────────────────────────────────────
+// ── Linux: /proc (original implementation) ─────────────────────────────
 
-/** 解析 /proc/net/tcp|tcp6，返回 LISTEN 项。 */
+/** Parse /proc/net/tcp|tcp6 and return LISTEN entries. */
 function parseProcNet(path: string, protocol: "tcp" | "tcp6"): SockEntry[] {
   let raw: string;
   try {
@@ -232,7 +232,7 @@ function parseProcNet(path: string, protocol: "tcp" | "tcp6"): SockEntry[] {
   return out;
 }
 
-/** 扫描 /proc/<pid>/fd 的 socket:[inode] symlink → inode->pid 映射。 */
+/** Scan /proc/<pid>/fd socket:[inode] symlinks → inode->pid map. */
 function socketOwners(): Map<string, { pid: number; process: string }> {
   const owners = new Map<string, { pid: number; process: string }>();
   let pids: string[];
@@ -263,7 +263,7 @@ function socketOwners(): Map<string, { pid: number; process: string }> {
         }
         owners.set(m[1]!, { pid: Number(pidStr), process: cmdline.slice(0, 80) || `pid ${pidStr}` });
       } catch {
-        // fd 可能在扫描间隙消失
+        // the fd may disappear while scanning
       }
     }
   }
@@ -324,19 +324,19 @@ function matchLinuxScope(pid: number, scope: string): boolean {
 // ── Windows / macOS ─────────────────────────────────────────────────────────
 
 /**
- * 端口行 + 进程表 → 去重排序的 PortInfo（win/mac 共用；纯函数，fixture 可测）。
- * 过滤顺序：进程表命中 → scope → 框架进程 → (port,protocol) 去重。
+ * Port rows + process table → deduplicated, sorted PortInfo (shared by win/mac; pure function, fixture-testable).
+ * Filter order: process-table match → scope → framework processes → (port,protocol) dedup.
  */
 export function buildPorts(
   rows: SockEntry[],
   table: Map<number, ProcRow>,
   opts: {
     scope: string;
-    /** scope=current-user（Windows）：与查询进程同会话。 */
+    /** scope=current-user (Windows): same session as the querying process. */
     currentSid?: number | null;
-    /** scope=current-user（macOS）：同 uid。 */
+    /** scope=current-user (macOS): same uid. */
     myUid?: number;
-    /** scope=pid:<n>：PPid 链来源。 */
+    /** scope=pid:<n>: source of the PPid chain. */
     ppidOf?: (pid: number) => number | undefined;
   },
 ): PortInfo[] {
@@ -344,7 +344,7 @@ export function buildPorts(
   const seen = new Set<string>();
   const out: PortInfo[] = [];
   for (const e of rows) {
-    const pid = Number(e.inode); // inode 槽位存 pid
+    const pid = Number(e.inode); // the inode slot stores pid
     const row = table.get(pid);
     if (!row) continue;
     if (opts.scope === "current-user") {
@@ -399,16 +399,16 @@ async function listDarwinPorts(scope: string): Promise<PortInfo[]> {
   });
 }
 
-// ── 入口（TTL 缓存 + 并发合流） ─────────────────────────────────────────────
+// ── entry point (TTL cache + in-flight merging) ──────────────────────────
 
 declare global {
   var __serviceTunnelsPortListCache: Record<string, { expiresAt: number; ports: PortInfo[] }> | undefined;
 }
 
-/** 同 scope 的并发请求合流到一次探测（powershell 全表 ~1s，重复发起纯浪费）。 */
+/** Concurrent requests for the same scope are merged into one probe (a full powershell table takes ~1s; repeating it is pure waste). */
 const inflight = new Map<string, Promise<PortInfo[]>>();
 
-/** 当前用户（或指定进程树）的监听 TCP 端口；结果缓存 5s，`force` 绕过。 */
+/** Listening TCP ports of the current user (or the given process tree); cached for 5s, `force` bypasses the cache. */
 export function listListeningPorts(scope = "current-user", force = false): Promise<PortInfo[]> {
   const cache = (globalThis.__serviceTunnelsPortListCache ??= {});
   const now = Date.now();

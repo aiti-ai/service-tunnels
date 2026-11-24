@@ -1,66 +1,66 @@
 import { randomBytes, createHash, timingSafeEqual } from "crypto";
 
 /**
- * In-memory rotating token ring — 内部可信客户端放行机制。
+ * In-memory rotating token ring — the internal trusted-client bypass mechanism.
  *
- * **不落盘**（纯进程内存，重启即全部失效）、TTL、定期轮换 + 天然 overlap
- * 窗口（老 token 在自身 TTL 内仍有效，rotate 只是生成新 token，正在飞的
- * 请求不会因 rotate 突然 401）。
+ * **Never persisted** (process memory only; everything is invalid after a restart), TTL, periodic rotation with a natural overlap
+ * window (old tokens stay valid within their own TTL; rotate only mints a new token, so in-flight
+ * requests never suddenly get 401 from a rotate).
  *
- * 用途：嵌入方（如 aiti-ai 的 service-tunnels 扩展）接管登录、拦截所有请求
- * 后，AI 内部用 curl / fetch 等工具发起的请求也会被认证阻断。本机制提供一
- * 个"临时内部 token"：宿主启动子进程（AI 的 bash）时通过环境变量注入
- * `ST_INTERNAL_TOKEN`（见 `envForChild()`），子进程请求带上
- * `Authorization: Bearer <token>` 即放行——作为 `gateBackend` 的通用内部旁路
- * （在 basic / token / forward-auth 之前），覆盖所有 vhost，不论 site/provider。
+ * Purpose: once an embedder (e.g. the aiti-ai service-tunnels extension) takes over login and intercepts every request,
+ * requests the AI makes internally with curl / fetch would be blocked by auth. This mechanism provides a
+"temporary internal token": when the host spawns a child process (the AI's bash) it injects
+ * `ST_INTERNAL_TOKEN` through the environment (see `envForChild()`), and child requests carrying
+ * `Authorization: Bearer <token>` and it is let through — the generic internal bypass of `gateBackend`
+ * (ahead of basic / token / forward-auth), covering every vhost regardless of site/provider.
  *
- * 与落盘 `providers/token.ts` 的区别：
- *   - 落盘 token：长期有效、可管理/撤销、按 site 隔离、sha256 落盘——适合
- *     CI/脚本这类"机器客户端长期凭证"；
- *   - 内存 ring：进程级临时凭证、自动轮换、不落盘、单实例全局——适合
- *     "AI 子进程会话级放行"，重启即失效，泄露窗口 = TTL。
+ * Differences from the persisted `providers/token.ts`:
+ *   - persisted tokens: long-lived, manageable/revocable, isolated per site, sha256 on disk — suited to
+ *     "long-term machine-client credentials" such as CI/scripts;
+ *   - in-memory ring: process-level temporary credentials, auto-rotated, never persisted, global to the instance — suited to
+ *     "session-level access for AI child processes", invalid on restart, leak window = TTL.
  *
- * 安全模型：
- *   - token = `sti_` 前缀 + 24 字节 base64url（≈192-bit 熵）；前缀便于日志识别
- *   - ring 只存 sha256 hash；**唯一例外**是当前（最新）条目保留原文，用于
- *     `envForChild()` 重复注入子进程（rotate 后老条目原文立即清空，只留 hash）
- *   - 校验 constant-time（timingSafeEqual），fail-closed
- *   - TTL + 定期 rotate：老 token 在自身 TTL 到期后自动 prune
- *   - 进程退出即全部失效（不落盘 = 不残留）
+ * Security model:
+ *   - token = `sti_` prefix + 24 bytes base64url (~192-bit entropy); the prefix makes logs easy to spot
+ *   - the ring stores only sha256 hashes; **the single exception** is the current (newest) entry, kept in plaintext so
+ *     `envForChild()` can re-inject it into child processes (after a rotate the old entry's plaintext is cleared immediately, leaving only its hash)
+ *   - constant-time verification (timingSafeEqual), fail-closed
+ *   - TTL + periodic rotate: old tokens are pruned once their own TTL expires
+ *   - everything is invalid when the process exits (nothing on disk = nothing left behind)
  *
- * 进程凭证追踪（想法②）的预留：本模块只负责 token 校验。基于 marker +
- * `/proc` 反查"请求来自内部子进程"的 probe，见 `createLinuxProcessProbe`
- * （独立导出，默认不 wire 进 proxy——由嵌入方按需接入，避免核心路径引入
- * /proc 依赖）。
+ * Reservation for process-credential tracing (idea 2): this module only verifies tokens. The probe that looks up
+ * "request came from an internal child process" via marker + `/proc` lives in `createLinuxProcessProbe`
+ * (a separate export, not wired into the proxy by default — embedders opt in, keeping /proc out of the
+ * core path).
  */
 
 export interface InternalTokenRingOptions {
-  /** 单个 token 的有效期（ms）。缺省 15 分钟。 */
+  /** Validity of a single token (ms). Default 15 minutes. */
   ttlMs?: number;
-  /** 轮换间隔（ms）：每过一个间隔生成新 token。缺省 ttlMs / 3。
-   *  overlap = ttlMs - rotateIntervalMs（老 token 在自身 TTL 内仍有效，
-   *  rotate 时刻正在飞的请求不会 401）。需 ttlMs > rotateIntervalMs 才有
-   *  正向 overlap；相等则 rotate 即过期、无 overlap。 */
+  /** Rotation interval (ms): a new token is minted every interval. Default ttlMs / 3.
+   *  overlap = ttlMs - rotateIntervalMs (old tokens stay valid within their own TTL, so requests in flight at
+   *  rotate time do not get 401). Positive overlap requires ttlMs > rotateIntervalMs;
+   *  when equal, rotate expires immediately and there is no overlap. */
   rotateIntervalMs?: number;
-  /** ring 容量上限（保留几个历史 token 用于 overlap 校验）。缺省 3。
-   *  越大越能容忍长时间未 rotate 的老 token，但内存与校验成本略增。 */
+  /** Ring capacity limit (how many historical tokens to keep for overlap verification). Default 3.
+   *  Larger tolerates older tokens that have not rotated for a long time, at a small memory and verification cost. */
   ringSize?: number;
-  /** 前缀（便于日志识别）。缺省 "sti_"。 */
+  /** Prefix (for log identification). Default "sti_". */
   prefix?: string;
-  /** 自动轮换定时器是否启动（缺省 true）。测试可传 false 手动 rotate。 */
+  /** Whether to start the automatic rotation timer (default true). Tests can pass false and rotate manually. */
   autoRotate?: boolean;
 }
 
 interface RingEntry {
-  /** 原始 token——仅当前（最新）条目保留，用于 envForChild 重复注入。
-   *  老条目降级后置空（只留 hash 用于 overlap 校验）。 */
+  /** Plaintext token — kept only for the current (newest) entry, for repeated envForChild injection.
+   *  Older entries are blanked after demotion (only the hash remains for overlap verification). */
   token: string | null;
   hash: string;
   issuedAt: number;
   expiresAt: number;
 }
 
-/** 内存轮换 token ring（不落盘）。 */
+/** In-memory rotating token ring (never persisted). */
 export class InternalTokenRing {
   readonly #ttlMs: number;
   readonly #rotateIntervalMs: number;
@@ -73,8 +73,8 @@ export class InternalTokenRing {
     const ttl = opts.ttlMs ?? 15 * 60_000;
     const rotate = opts.rotateIntervalMs ?? Math.max(1, Math.floor(ttl / 3));
     if (rotate > ttl) {
-      // rotate 比 ttl 长没有意义（老 token 早过期了才 rotate）——夹到 ttl
-      // 并警告式记录（不抛错：构造期抛错会打断宿主启动）。
+      // A rotate interval longer than the TTL makes no sense (it would rotate after the old token expired) — clamp to the TTL
+      // and log a warning (no throw: throwing during construction would break host startup).
       // eslint-disable-next-line no-console
       console.warn(`[service-tunnels] internal-token: rotateIntervalMs (${rotate}) > ttlMs (${ttl}), clamping to ttl`);
     }
@@ -89,7 +89,7 @@ export class InternalTokenRing {
   #spawn(): void {
     const token = this.#generate();
     const now = Date.now();
-    // 老条目降级：丢弃原文只留 hash（overlap 期内仍可校验）
+    // Demote old entries: drop the plaintext, keep only the hash (still verifiable during the overlap window)
     for (const e of this.#ring) e.token = null;
     this.#ring.push({ token, hash: this.#hash(token), issuedAt: now, expiresAt: now + this.#ttlMs });
     this.#prune();
@@ -111,17 +111,17 @@ export class InternalTokenRing {
   #prune(): void {
     const now = Date.now();
     this.#ring = this.#ring
-      .filter((e) => e.expiresAt > now) // 丢过期
-      .slice(-this.#ringSize); // 保留最近 ringSize 个
+      .filter((e) => e.expiresAt > now) // drop expired ones
+      .slice(-this.#ringSize); // keep the most recent ringSize entries
   }
 
-  /** 手动轮换：生成新 token，老条目降级（原文清空只留 hash），裁剪 ring。
-   *  测试 / 怀疑泄露时手动调用。定时器也会按 rotateIntervalMs 自动调用。 */
+  /** Manual rotation: mint a new token, demote old entries (clear plaintext, keep hashes), trim the ring.
+   *  Called manually by tests / when a leak is suspected. The timer also calls it every rotateIntervalMs. */
   rotate(): void {
     this.#spawn();
   }
 
-  /** 当前 token 原文（供 envForChild 注入子进程）。ring 为空/过期时先 spawn。 */
+  /** Plaintext of the current token (for envForChild to inject into child processes). Spawns one first when the ring is empty/expired. */
   currentToken(): string {
     this.#prune();
     let cur = this.#ring[this.#ring.length - 1];
@@ -130,7 +130,7 @@ export class InternalTokenRing {
       cur = this.#ring[this.#ring.length - 1]!;
     }
     if (cur.token === null) {
-      // 当前条目原文被清空（不应发生——最新条目总有原文）→ 重新生成
+      // The current entry's plaintext was cleared (should not happen — the newest entry always has it) → regenerate
       const token = this.#generate();
       cur.token = token;
       cur.hash = this.#hash(token);
@@ -141,15 +141,15 @@ export class InternalTokenRing {
   }
 
   /**
-   * 环境变量片段，供宿主 spawn 子进程时注入：
+   * Environment fragment for the host to inject when spawning child processes:
    *
    * ```ts
    * spawn(cmd, args, { env: { ...process.env, ...st.internal.envForChild() } })
    * ```
    *
-   * 子进程的 curl 带上 `Authorization: Bearer $ST_INTERNAL_TOKEN` 即放行。
-   * `ST_INTERNAL_TOKEN_EXPIRES` 是当前 token 的过期 epoch ms——子进程可在
-   * 过期前重新读取（宿主重新 spawn 或 IPC 刷新）。
+   * The child's curl just carries `Authorization: Bearer $ST_INTERNAL_TOKEN` and is let through.
+   * `ST_INTERNAL_TOKEN_EXPIRES` is the current token's expiry epoch ms — the child can re-read it before
+   * expiry (the host respawns or refreshes over IPC).
    */
   envForChild(): { ST_INTERNAL_TOKEN: string; ST_INTERNAL_TOKEN_EXPIRES: string } {
     const token = this.currentToken();
@@ -161,9 +161,9 @@ export class InternalTokenRing {
   }
 
   /**
-   * 进程内校验：`Authorization: Bearer <token>` 命中 ring 任一未过期 token。
-   * 严格只认 `Bearer <token>`（RFC 6750，scheme 大小写不敏感）。
-   * constant-time 比对、fail-closed。
+   * In-process check: `Authorization: Bearer <token>` matches any unexpired token in the ring.
+   * Only `Bearer <token>` is accepted (RFC 6750; the scheme is case-insensitive).
+   * Constant-time comparison, fail-closed.
    */
   verify(authorization: string | undefined): boolean {
     if (!authorization) return false;
@@ -181,7 +181,7 @@ export class InternalTokenRing {
     return false;
   }
 
-  /** 当前 ring 状态（调试 / UI）。不含任何秘密。 */
+  /** Current ring status (debug / UI). Contains no secrets. */
   status(): {
     size: number;
     ttlMs: number;
@@ -200,7 +200,7 @@ export class InternalTokenRing {
     };
   }
 
-  /** 停止定时器并清空 ring（shutdown）。 */
+  /** Stop the timer and clear the ring (shutdown). */
   stop(): void {
     if (this.#timer) clearInterval(this.#timer);
     this.#timer = null;

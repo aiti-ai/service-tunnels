@@ -180,8 +180,8 @@ export class SshRouterBackend {
       await this.sweep();
       return;
     }
-    // M3: 有 name 无 target 时直接报错——占位目标 (0.0.0.0:1) 匹配不到真实规则
-    // 会静默失败（-D 的 2>/dev/null 吞掉），绝不能让调用方误以为删成功了。
+    // M3: a name without a target is an immediate error — the placeholder target (0.0.0.0:1) matches no real rule
+    // and fails silently (swallowed by -D's 2>/dev/null), so callers must never believe the delete succeeded.
     if (!target) throw new PortmapError("remove needs the mapping target (internalIp:internalPort) to match the full rule", "BAD_ARGS");
     const v = buildVars(this.opts, {
       protocol,

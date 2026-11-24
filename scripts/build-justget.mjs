@@ -24,7 +24,7 @@ await build({
   platform: "node",
   target: ["node20"],
   outfile: resolve(root, "src/vendor/justget/justget.mjs"),
-  // tree-shake 到 tools.ts 实际用到的 download（及其依赖链）
+  // tree-shake down to the download path tools.ts actually uses (and its dependency chain)
   treeShaking: true,
   logLevel: "info",
 });

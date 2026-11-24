@@ -114,9 +114,9 @@ for (const entry of readState(stateFile).internal) {
 
 type Handler = (params: unknown) => unknown | Promise<unknown>;
 
-// ── Upgrade assistant（vendored core，copy-vendor 产物）────────────────────────
-// upgrade.run 以分离子进程跑 vendored core（自宿主隔离语义不变：副本接管编排）；
-// daemon 自身绝不 in-process 跑编排（core 的 handoff 会 process.exit）。
+// ── Upgrade assistant (vendored core, a copy-vendor artifact) ───────────────────
+// upgrade.run runs the vendored core in a detached child process (self-hosting isolation semantics unchanged: the copy takes over orchestration);
+// the daemon itself never runs orchestration in-process (the core's handoff calls process.exit).
 import { createRequire as upgradeCreateRequire } from "module";
 import upgradePath from "path";
 import { fileURLToPath as upgradeFileURLToPath } from "node:url";
@@ -136,8 +136,8 @@ function upgradeServiceModule(): UpgradeServiceModule | null {
 
 const ssh = new SshManager({ cacheDir });
 
-// 最近一次 RPC handler 错误（诊断用：UI 把 daemon 拒绝转成泛化提示时，
-// 可查询真实原因，如 auth-none banned / ngrok 8013）。
+// Most recent RPC handler error (for diagnostics: when the UI turns a daemon rejection into a generic hint,
+// the real reason can be queried, e.g. auth-none banned / ngrok 8013).
 let lastError: string | null = null;
 
 const methods = new Map<string, Handler>([
@@ -145,11 +145,11 @@ const methods = new Map<string, Handler>([
   ["daemon.last-error", () => ({ error: lastError })],
   ["port.list", async (params) => {
     const ports = await listListeningPorts(String((params as { scope?: string } | undefined)?.scope ?? "current-user"));
-    // SSH 网关端口是内部服务（认证层），不作为暴露目标
+    // The SSH gateway port is an internal service (auth layer) and never an exposure target
     const gwPorts = new Set(ssh.list().map((d) => d.port));
     const filtered = ports.filter((p) => !gwPorts.has(p.port));
-    // HTTP 服务识别（title + favicon，带缓存；SERVICE_TUNNELS_NO_PORT_IDENTITY 可关）
-    // + 用户自定义 label 合并（state.json serviceLabels，人工事实优先于探测）
+    // HTTP service identification (title + favicon, cached; can be disabled with SERVICE_TUNNELS_NO_PORT_IDENTITY)
+    // + user-defined label merge (state.json serviceLabels; a human fact wins over probing)
     const labels = readState(stateFile).serviceLabels ?? {};
     const { enrichWithIdentity } = await import("./port-identity.ts");
     return (await enrichWithIdentity(filtered)).map((p) => {
@@ -167,7 +167,7 @@ const methods = new Map<string, Handler>([
       updateState(stateFile, (s) => {
         s.serviceLabels ??= {};
         if (text) s.serviceLabels[String(p)] = text;
-        else delete s.serviceLabels[String(p)]; // 空 label = 清除
+        else delete s.serviceLabels[String(p)]; // empty label = clear
       });
       return { port: p, label: text || undefined };
     },
@@ -268,8 +268,8 @@ const methods = new Map<string, Handler>([
       } catch {
         // already gone
       }
-      // F8: portmap-mode 还持有路由器映射 + 续租定时器——一并停止，
-      // 否则 stop 后映射残留到 lease 到期（最长 30min）且定时器继续跑。
+      // F8: portmap mode also holds a router mapping + renewal timer — stop them together,
+      // otherwise after stop the mapping lingers until the lease expires (up to 30min) and the timer keeps running.
       if (rec.mode === "portmap") {
         const key = `${configDir}:portmap:${rec.port}:${rec.label ?? ""}`;
         try {
@@ -278,7 +278,7 @@ const methods = new Map<string, Handler>([
           // best effort — lease self-expires
         }
       }
-      // ipv6-mode：独立 transport + 防火墙规则由 stopIpv6Transport 一并撤销。
+      // ipv6 mode: the dedicated transport + firewall rule are revoked together by stopIpv6Transport.
       if (rec.mode === "ipv6") {
         const key = `${configDir}:ipv6:${rec.port}:${rec.label ?? ""}`;
         try {
@@ -290,8 +290,8 @@ const methods = new Map<string, Handler>([
     }
     exposeRegistry.delete(name);
     persistExposeRegistry();
-    // TODO-1 (fail-clean): ssh provider 暴露停止 → 清理 backing ssh 域
-    // （该 site 无其他运行中 ssh 暴露时才删）。
+    // TODO-1 (fail-clean): stopping an ssh provider expose → clean up the backing ssh domain
+    // (only when the site has no other running ssh expose).
     if (rec.provider === "ssh" && rec.site) {
       const others = [...exposeRegistry.values()].filter(
         (r) => r.name !== name && r.provider === "ssh" && r.site === rec.site,
@@ -311,7 +311,7 @@ const methods = new Map<string, Handler>([
         // already gone
       }
     }
-    // F8: 停所有 portmap 映射（续租定时器 + 路由器规则）
+    // F8: stop every portmap mapping (renewal timer + router rules)
     for (const h of listPortmaps()) {
       try {
         await stopPortmap(h.key);
@@ -319,7 +319,7 @@ const methods = new Map<string, Handler>([
         // best effort
       }
     }
-    // ipv6-mode：停所有独立 transport（关 transport + 撤防火墙）
+    // ipv6 mode: stop every dedicated transport (close the transport + revoke the firewall rule)
     for (const h of listIpv6Transports()) {
       try {
         await stopIpv6Transport(h.key);
@@ -331,7 +331,7 @@ const methods = new Map<string, Handler>([
     persistExposeRegistry();
     return { ok: true };
   }],
-  // ── Presets (TODO-2): 参数变体 —— 隧道/认证参数的命名常用 ────────────────
+  // ── Presets (TODO-2): parameter presets — named common tunnel/auth parameters ─────────────
   ["preset.list", (params) => {
     const p = (params ?? {}) as { kind?: string; type?: string };
     const kind: PresetKind = p.kind === "auth" ? "auth" : "tunnel";
@@ -597,8 +597,8 @@ const methods = new Map<string, Handler>([
       if (o?.allowAuthNone !== undefined && typeof o.allowAuthNone !== "boolean") {
         throw new Error(`expose: allowAuthNone must be a boolean`);
       }
-      // portmap: mode=portmap 的参数对象——形状校验（method/gateway/端口/lease 类型），
-      // sshRouter 子对象同样校验（host 是 ssh 目标，必须有且为字符串）。
+      // portmap: the parameter object for mode=portmap — shape validation (method/gateway/ports/lease types),
+      // and the sshRouter sub-object is validated too (host is the ssh target; required and must be a string).
       if (o?.portmap !== undefined && o?.portmap !== null) {
         const pm = o.portmap as Record<string, unknown>;
         if (typeof pm !== "object" || Array.isArray(pm)) throw new Error("expose: portmap must be an object");
@@ -624,15 +624,15 @@ const methods = new Map<string, Handler>([
           }
         }
       }
-      // ipv6: mode=ipv6 的参数对象——仅 address（可选，显式入口地址）。
+      // ipv6: the parameter object for mode=ipv6 — only address (optional explicit entry address).
       if (o?.ipv6 !== undefined && o?.ipv6 !== null) {
         const v6 = o.ipv6 as Record<string, unknown>;
         if (typeof v6 !== "object" || Array.isArray(v6)) throw new Error("expose: ipv6 must be an object");
         if (v6.address !== undefined && typeof v6.address !== "string") throw new Error("expose: ipv6.address must be a string");
       }
-      // inject 进 nginx 配置（sub_filter 替换串 / add_before_body 文件）——
-      // 形状与大小做边界校验（内容本身经 nginxQuote 转义/落盘，不会注入配置；
-      // 上限防超长字符串撑爆配置与内存）。
+      // inject goes into the nginx config (sub_filter replacement string / add_before_body file) —
+      // shape and size are bounded (the content itself is escaped by nginxQuote/written to disk, so it cannot inject config;
+      // the limit prevents oversized strings from blowing up the config and memory).
       if (o?.inject !== undefined && o?.inject !== "") {
         const inj = o.inject as string | { html: string; position?: string };
         const html = typeof inj === "string" ? inj : inj?.html;
@@ -733,7 +733,7 @@ const methods = new Map<string, Handler>([
             startedAt: Date.now(),
           });
         } else if (r && (r.localUrl || r.mode)) {
-          // ipv6 模式用独立 key 前缀（与 proxy 记录区分，stop 时按 mode 处理）。
+          // ipv6 mode uses a separate key prefix (distinct from proxy records; stop handles it by mode).
           const key = r.mode === "ipv6" ? `ipv6:${o.port}:${r.label ?? ""}` : `proxy:${o.port}:${r.label ?? ""}`;
           exposeRegistry.set(key, {
             name: key,
@@ -889,7 +889,7 @@ const methods = new Map<string, Handler>([
       return { ok: true };
     },
   ],
-  // ── Upgrade assistant RPC（§11.2：ai web 面板 / 外部 agent 的第三消费面）──────
+  // ── Upgrade assistant RPC (§11.2: the third consumer surface for the ai web panel / external agents) ──────
   [
     "upgrade.run",
     (params) => {
@@ -1116,7 +1116,7 @@ const proxy = new ProxyManager({
   baseDomains: resolveBaseDomains(configDir).list,
   registry: authRegistry,
   getSites: () => readSites(configDir),
-  // IP:port 直连（mode portmap 外部入口）——daemon 模式同样需要（F6）
+  // IP:port direct access (the external entry point of mode portmap) — also needed in daemon mode (F6)
   allowIpDirect: true,
   // persist enrollments; the arrow captures `proxy` (assigned after this
   // constructor; only invoked on later addBinding/removeBinding)
@@ -1164,31 +1164,31 @@ for (const rec of readState(stateFile).exposes ?? []) {
 // proxy.restore, but the renewal handle lives in the process. Re-run
 // ensurePortmap for persisted mode=portmap exposes (idempotent: same external
 // port re-adds/refreshes the mapping; failures keep the record but log).
-// 注意：重启后 transport 端口变了——恢复的 binding 的 ipDirectPort 是旧端口，
-// 必须先把 transport 起起来、把 binding 的 ipDirectPort 更新为新端口，
-// 映射 internalPort 同样用新端口，否则外部请求到新 transport 查不到映射。
+// Note: the transport port changes after a restart — a restored binding's ipDirectPort is the old port,
+// so the transport must be started first and the binding's ipDirectPort updated to the new port;
+// the mapped internalPort uses the new port too, otherwise external requests to the new transport find no mapping.
 for (const rec of exposeRegistry.values()) {
   if (rec.mode !== "portmap" || !rec.portmap) continue;
-  const pm = rec.portmap; // 收窄：闭包内 rec.portmap 类型需局部变量
+  const pm = rec.portmap; // narrowing: rec.portmap needs a local variable inside closures
   void (async () => {
     const key = `${configDir}:portmap:${rec.port}:${rec.label ?? ""}`;
     try {
-      // 1. 确保 transport 已启动（首次请求懒启动；恢复时显式起）
+      // 1. Ensure the transport is started (lazily on first request; started explicitly during restore)
       const transportPort = await proxy.start();
-      // 2. 更新 binding 的 ipDirectPort 为新 transport 端口（先删后加，
-      //    保留其他字段）
+      // 2. Update the binding's ipDirectPort to the new transport port (remove then add,
+      //    keeping the other fields)
       const existing = proxy.bindings().find((b) => b.port === rec.port && (b.label ?? "") === (rec.label ?? ""));
       if (existing) {
         proxy.removeBinding(rec.port, rec.label ?? "");
         proxy.addBinding({ ...existing, ipDirectPort: transportPort });
       }
-      // 3. 重建映射（同 externalPort 幂等刷新租约；internalPort 用新 transport 端口）
+      // 3. Rebuild the mapping (same externalPort refreshes the lease idempotently; internalPort uses the new transport port)
       const h = await ensurePortmap(key, transportPort, {
         method: (pm.method as "auto" | "upnp" | "pcp" | "ssh-router") ?? "auto",
         gateway: pm.gateway,
         externalPort: pm.externalPort,
         leaseSeconds: pm.leaseSeconds,
-        forceReplace: true, // 718 = 旧映射内部目标已变（新 transport）——删除重加
+        forceReplace: true, // 718 = the old mapping's internal target changed (new transport) — delete and re-add
         ...(pm.sshRouter ? { sshRouter: pm.sshRouter as { host: string; preset: "openwrt" | "routeros" | "generic-iptables" } } : {}),
         description: `service-tunnels:${rec.port}:${rec.label ?? ""}`,
       });
@@ -1196,16 +1196,16 @@ for (const rec of exposeRegistry.values()) {
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       console.error(`[service-tunnels] portmap restore FAILED for ${key}: ${msg}`);
-      // 诊断可观测：写 state 同目录（daemon 后台 stderr 丢弃，恢复失败必须能查到）
+      // Diagnosability: written next to the state file (daemon stderr is discarded in the background, so restore failures must be findable)
       try {
         writeFileSync(`${stateFile}.portmap-restore.log`, `${new Date().toISOString()} ${key}: ${msg}\n`, { flag: "a" });
       } catch { /* best effort */ }
     }
   })();
 }
-// F-ipv6: restore mode="ipv6" exposes after a daemon restart. 独立 transport 是
-// 进程内的（不在 proxy.restore 的绑定里），重启后 transport 端口会变——按持久化的
-// 入口地址重跑 ipv6 暴露（同地址、同 site/label/provider），重建绑定+防火墙。
+// F-ipv6: restore mode="ipv6" exposes after a daemon restart. The dedicated transport lives in the
+// process (it is not part of proxy.restore's bindings), and its port changes after a restart — re-run the ipv6
+// expose from the persisted entry address (same address, site/label/provider) and rebuild the binding + firewall rule.
 for (const rec of exposeRegistry.values()) {
   if (rec.mode !== "ipv6" || !rec.ipv6?.address) continue;
   const addr = rec.ipv6.address;
@@ -1217,9 +1217,9 @@ for (const rec of exposeRegistry.values()) {
         ipv6: { address: addr },
         site: rec.site,
         label: rec.label,
-        // 无 provider = 原暴露为 open（auth none）；有 provider 则按其重建认证
+        // No provider = the original expose was open (auth none); with a provider, rebuild auth accordingly
         auth: rec.provider ? rec.provider : false,
-        force: true, // 重启恢复跳过端口归属重新校验（原 expose 已校验过）
+        force: true, // restart restore skips re-checking port ownership (the original expose already checked it)
       }, {
         configDir,
         cacheDir,
@@ -1322,7 +1322,7 @@ function resolveDaemonUserTargets(registry: AuthRegistry, provider?: string | st
   return targets;
 }
 
-/** 与 user 目标解析同理——token 管理目标（缺省全部支持 token 的 provider）。 */
+/** Same as user target resolution — token management targets (default: every provider supporting tokens). */
 function resolveDaemonTokenTargets(registry: AuthRegistry, provider?: string | string[]): string[] {
   const all = registry.tokenManagers();
   if (!provider || provider === "all") return all;

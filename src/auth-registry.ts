@@ -55,10 +55,10 @@ export class AuthRegistry {
     this.#factories.set("token", (c, o) => new TokenAuthProvider(c, (o ?? {}) as TokenAuthProviderOptions));
     this.#factories.set("oauth2-proxy", (c, o) => new OAuth2ProxyProvider(c, (o ?? {}) as OAuth2ProxyProviderOptions));
     this.#factories.set("portal", (c, o) => new PortalAuthProvider(c, (o ?? {}) as PortalAuthProviderOptions));
-    // oauth2 变体（声明式注册，docs/oauth2-variants.md）：内置表 + 环境变量
-    // 注册（SERVICE_TUNNELS_OAUTH2_VARIANT_*，类似 command 隧道）。每个变体
-    // 一个独立 type#site 实例 = 独立侧车端口/配置（oauth2-github#site ≠
-    // oauth2-google#site）。
+    // OAuth2 variants (declarative registration, docs/oauth2-variants.md): built-in table + environment-variable
+    // registration (SERVICE_TUNNELS_OAUTH2_VARIANT_*, like command tunnels). Each variant is
+    // its own type#site instance = its own sidecar port/config (oauth2-github#site ≠
+    // oauth2-google#site).
     for (const v of allOAuth2Variants()) {
       this.#factories.set(v.id, (c, o) =>
         new OAuth2ProxyProvider(c, { ...(o ?? {}), variant: v.id } as OAuth2ProxyProviderOptions),
@@ -186,8 +186,8 @@ export class AuthRegistry {
     return instance;
   }
 
-  /** 销毁站点 provider 的缓存实例（停运行中的进程；下次 create 用新 opts 重建）。
-   *  供管理侧按需变更 provider 运行配置（如开启 biometrics 后重启门户）。 */
+  /** Destroy a site provider's cached instance (stop running processes; the next create rebuilds with new opts).
+   *  Lets the admin side change provider runtime config on demand (e.g. restart the portal with biometrics enabled). */
   async evict(type: string, site = "default"): Promise<void> {
     const key = this.#key(type, site);
     const inst = this.#instances.get(key);
@@ -195,7 +195,7 @@ export class AuthRegistry {
     this.#instances.delete(key);
     try {
       await (inst as unknown as { stop?: () => Promise<unknown> }).stop?.();
-    } catch { /* 停失败也照常移除（进程可能已死） */ }
+    } catch { /* remove regardless if stopping failed (the process may already be dead) */ }
   }
 
   /** Whether any provider instance of this site is running (site status). */
@@ -401,10 +401,10 @@ export interface AuthProviderParamSchemaExport {
 }
 
 /** Built-in + plugin auth-provider param schemas (configDir plugins add;
- *  oauth2 变体 schema 依赖配置档凭据携带状态——已携带的字段默认填入). */
+ *  OAuth2 variant schemas depend on which credentials the config profile carries — carried fields are prefilled). */
 export async function authProviderSchemas(configDir: string): Promise<Record<string, ParamSpec[]>> {
   const out: Record<string, ParamSpec[]> = { ...AUTH_PARAM_SCHEMAS };
-  // 变体 schema（数据驱动；配置档携带的必填凭据不在表单出现）
+  // Variant schemas (data-driven; required credentials carried by the config profile do not appear in the form)
   for (const [type, specs] of Object.entries(oauth2VariantParamSchemas(configDir))) {
     out[type] = specs;
   }
@@ -424,13 +424,13 @@ export async function authProviderSchemas(configDir: string): Promise<Record<str
       }
     }
   }
-  // 注入稳定翻译 id（多语:调用方按 id 翻译,未命中回退内置中文）
+  // Inject stable translation ids (i18n: callers translate by id, falling back to the built-in English default)
   return Object.fromEntries(
     Object.entries(out).map(([type, specs]) => [type, withSchemaI18nKeys("auth", type, specs)]),
   );
 }
 
-/** Provider 页面元数据（label / 已配置状态 / 待填项）——客户端 picker 与
- *  「✓已配置」徽标据此渲染（oauth2 变体 + 内置类型）。插件 provider 缺省
- *  label = type（客户端兜底）。 */
+/** Provider page metadata (label / configured state / missing params) — the client picker and the
+ *  "✓ configured" badge render from it (oauth2 variants + built-in types). A plugin provider defaults to
+ *  label = type (client-side fallback). */
 export { authProviderMetas } from "./providers/oauth2-variants.ts";

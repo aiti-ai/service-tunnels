@@ -446,7 +446,7 @@ export interface ServiceTunnels {
     totpStatus(name: string, provider?: string, site?: string): Promise<{ enrolled: boolean; pending: boolean }>;
     /** Activate a pending TOTP enrollment with the user's first code. */
     totpActivate(name: string, code: string, provider?: string, site?: string): Promise<{ activated: boolean }>;
-    /** Provider types exposing biometric 2FA management (portal，P1: face). */
+    /** Provider types exposing biometric 2FA management (portal, P1: face). */
     biometricProviders(): string[];
     /** Enrollment state of each biometric method for the user (active = usable; *Pending = template awaiting first verification; UI shows "pending"). */
     biometricStatus(name: string, provider?: string, site?: string): Promise<{ face: boolean; facePending: boolean; voice: boolean; voicePending: boolean }>;

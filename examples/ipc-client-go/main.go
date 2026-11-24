@@ -1,17 +1,17 @@
-// ipc-client-go — service-tunnels daemon IPC 最小客户端（L3 参考实现）
+// ipc-client-go — minimal service-tunnels daemon IPC client (L3 reference implementation)
 //
-// 任意语言均可直接对接 daemon 的 newline-JSON-RPC（docs/adaptation-kit.md §3）：
-//   - POSIX: unix socket（0600，无需额外鉴权）
-//   - Windows: HTTP POST 127.0.0.1 + x-service-tunnels-auth 头
+// Any language can talk to the daemon's newline-JSON-RPC directly (docs/adaptation-kit.md §3):
+//   - POSIX: unix socket (0600, no extra auth needed)
+//   - Windows: HTTP POST to 127.0.0.1 + the x-service-tunnels-auth header
 //
-// 用法：
+// Usage:
 //   go build .
 //   ./ipc-client-go ping
 //   ./ipc-client-go expose -port 5173 -tunnel cloudflared -auth auto
 //   ./ipc-client-go tunnels
 //
-// 地址来源：daemon 运行后写入 <cacheDir>/state.json 的 daemon.ipc 字段
-// （默认 ~/.cache/service-tunnels/state.json，可用 -state 覆盖）。
+// Address source: the daemon.ipc field the running daemon writes to <cacheDir>/state.json
+// (default ~/.cache/service-tunnels/state.json, overridable with -state).
 package main
 
 import (
@@ -25,7 +25,7 @@ import (
 	"strings"
 )
 
-// rpc 发送一行 JSON 请求并解析一行 JSON 响应（通用泛型）。
+// rpc sends one JSON request line and parses one JSON response line (generic).
 func rpc[T any](sock, method string, params any) (*T, error) {
 	conn, err := net.Dial("unix", sock)
 	if err != nil {
@@ -53,7 +53,7 @@ func rpc[T any](sock, method string, params any) (*T, error) {
 	return &resp.Result, nil
 }
 
-// daemonSock 从 state.json 解析 unix socket 路径。
+// daemonSock parses the unix socket path from state.json.
 func daemonSock(statePath string) (string, error) {
 	raw, err := os.ReadFile(statePath)
 	if err != nil {

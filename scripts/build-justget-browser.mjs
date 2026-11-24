@@ -25,7 +25,7 @@ await build({
   target: ["es2020"],
   globalName: "justgetBrowser",
   outfile: resolve(root, "src/vendor/justget/justget-browser.js"),
-  // tree-shake 到 portal 页面实际用到的 download（及其依赖链）
+  // tree-shake down to the download path the portal page actually uses (and its dependency chain)
   treeShaking: true,
   logLevel: "info",
 });

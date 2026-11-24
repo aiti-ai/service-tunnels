@@ -7,7 +7,7 @@ Language and i18n cleanup (English-first public surface; Chinese stays the worki
 - **i18n**: the oauth2-proxy pre-login setup page renders from the catalog (en/zh) and follows the instance language.
 - **i18n**: portal break-glass credential file/stdout, custom-tunnel parameter descriptions, preset summaries and the admin panel DDNS column header are English or catalog-driven.
 - **docs**: new `docs/i18n.md` documents the language policy; example READMEs translated to English.
-- **comments**: English throughout the public API surface (index/expose/proxy/gateway/i18n) and the tooling; remaining Chinese comments are translated progressively as files are touched.
+- **comments**: English throughout the sources, tests, tooling and examples; only intentional UTF-8 test fixtures and localized-output examples (Windows netsh parsing, the zh language-switch label) keep Chinese.
 
 ## 0.3.82 (2026-11-14)
 

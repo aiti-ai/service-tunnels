@@ -55,30 +55,30 @@ export interface AuthProviderCapabilities {
   /** Needs a session store (Redis for authelia; oauth2-proxy/basic don't). */
   needsSessionStore: boolean;
   /**
-   * server.address / 登录路径支持多段 base path(如 /dev/portal-xxx)。
-   * 缺省 false:只支持单段(authelia 的 server.address 必须单子路径)。
-   * 不支持嵌套路径的 provider 不合并 deployBasePath(0.3.11 起 portal 合并
-   * 时曾把 authelia 的 /dev/autheliaxxx 传给 authelia → config validate 失败)。
+   * server.address / login path support multi-segment base paths (e.g. /dev/portal-xxx).
+   * Defaults to false: single segment only (authelia's server.address must be a single subpath).
+   * Providers that do not support nested paths never merge deployBasePath (in 0.3.11 portal merged
+   * and passed /dev/autheliaxxx to authelia → config validate failed).
    */
   nestedBasePath?: boolean;
 }
 
-/** 免认证直达内容（域名验证文件 + 预登录设置页）——oauth2-proxy 等 IdP 联动场景。 */
+/** Auth-free direct content (domain verification files + pre-login setup page) — for oauth2-proxy and similar IdP integrations. */
 export interface ProviderSetup {
   verification: Array<{ path: string; content: string }>;
-  /** 预登录设置页路径（缺省关闭）。 */
+  /** Pre-login setup page path (off by default). */
   infoPath?: string;
-  /** 设置页 HTML 模板（nginx $host/$arg_rd 变量形式）。 */
+  /** Setup page HTML template (nginx $host/$arg_rd variables). */
   infoHtmlTemplate?: string;
-  /** 设置页 HTML 渲染（node proxy 手动替换变量）。 */
+  /** Setup page HTML rendering (the node proxy substitutes the variables itself). */
   infoHtml?: (host: string, next: string) => string;
 }
 
-/** 验证条目插进 nginx 配置前的白名单校验（防配置注入）：
- *  - path：仅 URL 路径字符（`/` 开头，字母数字 `._~-` 与 `/`），禁止
- *    `;{}'\"` 空白换行（会断 nginx 指令）与 `..`；
- *  - content：单行、无单引号/反斜杠（`return 200 '...'` 字符串边界）。
- *  非法 → 抛错（注册失败并显式暴露配置错误，不静默丢弃）。 */
+/** Allowlist validation before verification entries go into the nginx config (prevents config injection):
+ *  - path: URL path characters only (starts with `/`, letters/digits `._~-` and `/`), rejecting
+ *    `;{}"'` whitespace/newlines (they break nginx directives) and `..`;
+ *  - content: a single line, no single quotes/backslashes (`return 200 '...'` string boundary).
+ *  Invalid → throw (registration fails and surfaces the config error instead of silently dropping it). */
 export function validateSetupEntry(v: { path: string; content: string }): void {
   const path = typeof v?.path === "string" ? v.path : "";
   if (!/^\/[a-zA-Z0-9._~\/-]+$/.test(path) || path.includes("..") || path.length > 256) {
@@ -90,11 +90,11 @@ export function validateSetupEntry(v: { path: string; content: string }): void {
   }
 }
 
-/** URL 路径前缀白名单校验（认证放行 bypass 用，插进 nginx `location <path>`）：
- *  仅 `/` 开头的 URL 路径字符，禁 `;{}'\"` 空白换行（断 nginx 指令）与 `..`；
- *  **禁止 `/`（根）**——会匹配全部路径导致认证整体逃逸（Node proxy 前缀匹配
- *  必然命中；nginx 会因重复 `location /` 拒绝启动）。想完全免认证请用
- *  `--auth none`，而不是白名单根路径。 */
+/** URL path-prefix allowlist validation (for auth bypass; inserted as nginx `location <path>`):
+ *  URL path characters starting with `/` only; `;{}"'` whitespace/newlines (break nginx directives) and `..` are forbidden;
+ *  **`/` (the root) is forbidden** — it would match every path and bypass auth entirely (Node proxy prefix matching
+ *  always hits it; nginx refuses to start on a duplicate `location /`). To disable auth completely use
+ *  `--auth none` instead of an allowlisted root path. */
 export function validateBypassPaths(paths: unknown): string[] {
   const list = Array.isArray(paths) ? paths : typeof paths === "string" ? [paths] : [];
   return list.map((p) => {
@@ -137,27 +137,27 @@ export interface AuthProvider {
   /** Edge providers: tunnel auth params (e.g. ngrok traffic policy). */
   renderTunnelAuth?(): Record<string, unknown>;
 
-  /** 未认证时的登录跳转目标模板（$host/$request_uri 变量；scheme 本地 http /
-   *  隧道 https）。缺省：portal 风格 `${basePath}/login?next=$request_uri`。
-   *  Provider 自描述——接线层不再按 type 分支（expose/proxy 都调它）。 */
+  /** Login redirect target template when unauthenticated ($host/$request_uri variables; scheme is local http /
+   *  tunnel https). Default: portal style `${basePath}/login?next=$request_uri`.
+   *  Provider self-description — the wiring layer no longer branches on type (expose/proxy both call it). */
   loginRedirect?(basePath: string, scheme: "http" | "https"): string;
 
-  /** 网关/门禁认证模式（nginx authMode + node proxy 探针协议）。缺省
-   *  "forward-auth"（探针式）；"oauth2-proxy"（/oauth2/ 协议）；"basic"
-   *  （nginx auth_basic，无 basePath、无登录页）；"token"（Bearer token，
-   *  无 basePath、无登录页——决策 API 进程内校验，nginx 经 auth_request
-   *  探针）。 */
+  /** Gateway/gate auth mode (nginx authMode + node proxy probe protocol). Defaults to
+   *  "forward-auth" (probe style); "oauth2-proxy" (/oauth2/ protocol); "basic"
+   *  (nginx auth_basic, no basePath, no login page); "token" (Bearer token,
+   *  no basePath, no login page — verified in-process by the decision API, nginx via the auth_request
+   *  probe). */
   readonly gatewayMode?: "forward-auth" | "oauth2-proxy" | "basic" | "token";
-  /** 认证探针路径（缺省 `${basePath}/api/authz/auth-request`）。oauth2-proxy
-   *  用固定 `/oauth2/auth`。 */
+  /** Auth probe path (default `${basePath}/api/authz/auth-request`). oauth2-proxy uses the fixed
+   *  `/oauth2/auth`. */
   readonly authzPath?: string;
-  /** 直达 provider 的路径前缀（oauth2-proxy: ["/oauth2"]——登录/回调不经探针）。 */
+  /** Path prefixes that go straight to the provider (oauth2-proxy: ["/oauth2"] — login/callback skip the probe). */
   readonly providerPaths?: string[];
-  /** 默认 basePath 命名策略（缺省 "/{type}"；basic → ""）。 */
+  /** Default basePath naming strategy (default "/{type}"; basic → ""). */
   defaultBasePath?(): string;
-  /** 登录后展示地址 loginUrl（缺省 `${url}${basePath}/login`；basic 无 → undefined）。 */
+  /** Address shown after login, loginUrl (default `${url}${basePath}/login`; basic has none → undefined). */
   loginUrl?(url: string, basePath: string): string | undefined;
-  /** 免认证直达：域名验证文件 + 预登录设置页（oauth2-proxy 等 IdP 联动场景）。 */
+  /** Auth-free direct access: domain verification files + the pre-login setup page (oauth2-proxy and similar IdP integrations). */
   setupConfig?(): ProviderSetup | undefined;
 
   /** Pre-flight: missing binary / missing OIDC registration → reject. */
@@ -171,9 +171,9 @@ export interface AuthUser {
   name: string;
   displayName: string;
   email?: string;
-  /** 2FA enrolled（UI 装配时填充）。 */
+  /** 2FA enrolled (filled in when the UI is assembled). */
   totp?: boolean;
-  /** 生物识别 2FA 注册态（UI 装配时填充；P1: face，P2: voice）。 */
+  /** Biometric 2FA enrollment state (filled in when the UI is assembled; P1: face, P2: voice). */
   biometrics?: { face: boolean; voice: boolean };
 }
 
@@ -202,21 +202,21 @@ export function isUserManager(p: AuthProvider): p is AuthProvider & UserManager 
 
 /**
  * Optional capability: provider keeps a LOCAL token database (Bearer tokens
- * for tunnel API 请求). Detect via `typeof provider.listTokens === "function"`
+ * for tunnel API requests). Detect via `typeof provider.listTokens === "function"`
  * — providers without it simply don't appear in token-management listings.
- * 按 site 管理：token 存于该 provider 实例（= site）的存储目录，站点间互不
- * 可见（与 user 一致）。
+ * Per-site management: tokens live in that provider instance's (= site) storage directory and are invisible
+ * across sites (same as users).
  */
 export interface AuthToken {
-  /** 管理用 id（撤销/展示）；非 token 本体。 */
+  /** Management id (for revoke/display); not the token itself. */
   id: string;
-  /** 说明（用途备注，创建时填写）。 */
+  /** Description (usage note supplied at creation). */
   description: string;
-  /** 创建时间（epoch ms）。 */
+  /** Creation time (epoch ms). */
   createdAt: number;
-  /** 有效期截止（epoch ms）；null = 永不过期。 */
+  /** Expiry (epoch ms); null = never expires. */
   expiresAt: number | null;
-  /** 仅新建时返回一次的真实 token（st_ 前缀随机串）；列表/查询永不返回。 */
+  /** The real token, returned once at creation only (`sti_` prefix random string); listings/queries never return it. */
   token?: string;
 }
 
@@ -235,29 +235,29 @@ export function isTokenManager(p: AuthProvider): p is AuthProvider & TokenManage
 }
 
 /**
- * Optional capability: provider supports biometric 2FA (P1: face；voice P2
- * ——接口先收窄到 face，P2 再扩展 enroll/verify voice 方法)。Detect via
+ * Optional capability: provider supports biometric 2FA (P1: face; voice P2
+ * (the interface narrows to face first and adds enroll/verify voice in P2). Detect via
  * `isBiometricManager` — providers without it don't appear in biometric
- * management listings. 向量只在注册/验证时过手，永不落盘原始媒体
- * （biometric-2fa-design.md §9）。
+ * management listings. Vectors only pass through during enroll/verify; raw media is never persisted.
+ * (biometric-2fa-design.md §9).
  */
 export interface BiometricManager {
-  /** 该用户各方法的注册态（active 才可登录使用）。 */
+  /** Enrollment state per method for the user (only active ones can be used to sign in). */
   biometricStatus(name: string): Promise<{ face: boolean; facePending: boolean; voice: boolean; voicePending: boolean }>;
-  /** 注册人脸模板（管理 UI 浏览器采集的 128-d 描述子样本）：写入 pending，
-   *  首验成功（biometricVerifyFace）才转 active——对齐 totpPending 语义。 */
+  /** Enroll a face template (128-d descriptor samples captured in the admin UI browser): stored as pending and
+   *  activated on first successful verification (biometricVerifyFace) — matching totpPending semantics. */
   biometricEnrollFace(name: string, samples: number[][]): Promise<{ pending: boolean }>;
-  /** 验证人脸向量；pending 模板首验成功即转 active。distance = 两两 L2 距离
-   *  最小值（≤ threshold 视为同一人）。 */
+  /** Verify face vectors; a pending template becomes active on first success. distance = minimum pairwise L2
+   *  distance (≤ threshold means the same person). */
   biometricVerifyFace(name: string, vectors: number[][]): Promise<{ matched: boolean; distance: number }>;
-  /** 注册语音模板（3 次数字串朗读 → 78-d MFCC 向量；质量门通过后 pending）。 */
+  /** Enroll a voice template (3 spoken digit strings → 78-d MFCC vectors; pending after the quality gate passes). */
   biometricEnrollVoice(name: string, utterances: number[][]): Promise<{ pending: boolean }>;
-  /** 验证语音向量（pending 首验门）；similarity = 两两余弦相似度最大值。 */
+  /** Verify voice vectors (pending first-verification gate); similarity = maximum pairwise cosine similarity. */
   biometricVerifyVoice(name: string, vectors: number[][]): Promise<{ matched: boolean; similarity: number }>;
-  /** portal /enroll 采集页的一次性注册票（预先设置路径）：HMAC 签名、
-   *  10 分钟有效；管理 UI 用返回的 token 拼 portal 采集页 URL。 */
+  /** One-time enrollment ticket for the portal /enroll capture page (pre-setup path): HMAC-signed,
+   *  valid for 10 minutes; the admin UI builds the portal capture-page URL from the returned token. */
   biometricEnrollTicket(name: string, method: "face" | "voice"): Promise<{ token: string; method: string; expiresInMs: number }>;
-  /** 移除某方法的模板（voice 在 P2 支持）。 */
+  /** Remove a method's template (voice is supported in P2). */
   biometricDisable(name: string, method: "face" | "voice"): Promise<void>;
 }
 
@@ -283,7 +283,7 @@ const BASE_ANIMALS = [
   "ferret", "ibex", "kitten", "puffin", "dragon",
 ];
 
-/** 随机趣味名（portal 等 provider 的默认 basePath 用）。 */
+/** Random friendly name (used for portal and similar providers' default basePath). */
 export function randomName(): string {
   const a = BASE_ADJECTIVES[Math.floor(Math.random() * BASE_ADJECTIVES.length)]!;
   const n = BASE_ANIMALS[Math.floor(Math.random() * BASE_ANIMALS.length)]!;

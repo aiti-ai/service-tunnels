@@ -25,7 +25,7 @@ export interface EnsureMappingOptions extends Omit<PortmapAddRequest, "internalP
   ssdpTimeoutMs?: number;
   /** ssh-router backend options (method "ssh-router"). */
   sshRouter?: SshRouterOptions;
-  /** stop() 时额外执行的清理（如删除本次打开的防火墙规则）。 */
+  /** Extra cleanup run by stop() (e.g. deleting firewall rules opened by this mapping). */
   onStopCleanup?: () => Promise<void>;
 }
 
@@ -33,9 +33,9 @@ export interface MapHandle {
   mapping: PortmapMapping;
   externalIp: string;
   probe: PortmapProbe;
-  /** 最近一次续租失败（无失败时为 null）——M5: 续租错误可观测，不再静默。 */
+  /** Most recent renewal failure (null when there was none) — M5: renewal errors are observable instead of silent. */
   lastRenewError?: string;
-  /** 续租失败回调（可空）——宿主可挂日志/告警。 */
+  /** Renewal failure callback (optional) — hosts can hook logging/alerting into it. */
   onRenewError?: (err: string) => void;
   /** Stop renewal + best-effort remove the mapping. */
   stop(): Promise<void>;
@@ -48,8 +48,8 @@ export class PortmapUnavailableError extends Error {
   }
 }
 
-/** probe 结果缓存（G6）：每次 expose 全量探测要 ~6s（SSDP 3s + NAT-PMP 3s）——
- *  网关能力短期不变，按 gateway 缓存 60s。controlUrl 显式时无需探测。 */
+/** Probe result cache (G6): a full probe on every expose takes ~6s (SSDP 3s + NAT-PMP 3s) —
+ *  gateway capabilities rarely change, so cache per gateway for 60s. An explicit controlUrl needs no probing. */
 const probeCache = new Map<string, { at: number; probe: PortmapProbe }>();
 const PROBE_TTL = 60_000;
 
@@ -86,7 +86,7 @@ async function pickBackend(opts: EnsureMappingOptions): Promise<{ backend: UpnpB
     if (opts.controlUrl) {
       return new UpnpBackend(gateway, { controlUrl: opts.controlUrl, serviceType: opts.serviceType ?? "urn:schemas-upnp-org:service:WANIPConnection:1" });
     }
-    // M4: 显式检查而非双重非空断言——probe.ok 为真但缺 controlUrl 时给出清晰错误
+    // M4: an explicit check instead of a double non-null assertion — probe.ok true but no controlUrl gets a clear error
     if (!probe.upnp?.ok || !probe.upnp.controlUrl || !probe.upnp.serviceType)
       throw new PortmapUnavailableError("gateway has no UPnP IGD (or probe result incomplete)");
     return new UpnpBackend(gateway, { controlUrl: probe.upnp.controlUrl, serviceType: probe.upnp.serviceType });
@@ -144,10 +144,10 @@ export async function ensurePortmap(name: string, internalPort: number, opts: En
       ? await (backend as UpnpBackend | NatPmpBackend | SshRouterBackend).getExternalIp()
       : undefined);
   if (!externalIp) throw new PortmapUnavailableError("could not determine external IP");
-  // F3: 对最终 externalIp 统一分类——ssh-router 路径 probe.ipClass 是 "unknown"，
-  // CGNAT/私网必须在拿到真实公网 IP 后再查一次（否则运营商大内网下映射静默无效）。
+  // F3: classify the final externalIp uniformly — the ssh-router path reports probe.ipClass as "unknown", and
+  // CGNAT/private addresses must be checked again once the real public IP is known (otherwise mappings are silently useless behind carrier NAT).
   if (classifyExternalIp(externalIp) === "cgnat" || classifyExternalIp(externalIp) === "private") {
-    // mapping 已建立——尽力回滚再报错，避免留孤儿规则
+    // The mapping already exists — roll it back as far as possible before failing so no orphan rule is left
     try {
       if ("kind" in backend && backend.kind === "upnp") await (backend as UpnpBackend).remove(mapping.externalPort, mapping.protocol);
       else if ("kind" in backend && backend.kind === "ssh-router")
@@ -173,17 +173,17 @@ export async function ensurePortmap(name: string, internalPort: number, opts: En
           if (renewing || stopped) return;
           renewing = (async () => {
             try {
-              // 续租必须锚定已分配的外部端口（renew = 刷新租约，不是重新分配）——
-              // 否则 suggested=0 / 随机端口 → gateway 可能换端口（UPnP 718 重试
-              // 甚至漂到新端口），映射 URL 就失效了。
+              // Renewal must be anchored to the already-assigned external port (renew = refresh the lease, not reallocate) —
+              // otherwise suggested=0 / a random port lets the gateway switch ports (the UPnP 718 retry may even
+              // drift to a new port) and the mapping URL stops working.
               const renewOpts = { ...opts, internalPort, internalIp, externalPort: mapping.externalPort };
               if ("kind" in backend && backend.kind === "upnp")
                 await (backend as UpnpBackend).add(renewOpts);
               else await (backend as NatPmpBackend).add(renewOpts);
-              lastRenewError = undefined; // 续租成功清除
+              lastRenewError = undefined; // cleared after a successful renewal
             } catch (e) {
-              // M5: 续租失败不再完全静默——记录 + 回调（有限租约仍兜底自愈，
-              // 但宿主需要知道映射可能已过期）。
+              // M5: renewal failures are no longer silent — record + callback (a finite lease still self-heals as a backstop,
+              // but the host needs to know the mapping may have expired).
               lastRenewError = (e as Error).message;
               onRenewError?.(lastRenewError);
             } finally {
@@ -210,7 +210,7 @@ export async function ensurePortmap(name: string, internalPort: number, opts: En
       return onRenewError;
     },
     stop: async () => {
-      if (stopped) return; // M2: 幂等（stop 两次只删一次）
+      if (stopped) return; // M2: idempotent (stopping twice removes once)
       stopped = true;
       active.delete(name); // registry cleanup — stop() must mirror stopPortmap()
       if (timer) clearInterval(timer);
@@ -228,7 +228,7 @@ export async function ensurePortmap(name: string, internalPort: number, opts: En
       } catch {
         // best effort — the lease self-expires anyway (ssh-router: sweep())
       }
-      // 本次映射附加的清理（如防火墙规则——只删本次打开的）
+      // Cleanup attached to this mapping (e.g. firewall rules — only the ones opened this time)
       if (opts.onStopCleanup) {
         try {
           await opts.onStopCleanup();
@@ -236,7 +236,7 @@ export async function ensurePortmap(name: string, internalPort: number, opts: En
       }
     },
   };
-  // M1: 同 name 重复注册时先停旧 handle（旧定时器随旧 handle 停止），避免泄漏。
+  // M1: re-registering the same name stops the old handle first (its timer stops with it), avoiding a leak
   const prev = active.get(name);
   if (prev) await prev.stop().catch(() => {});
   active.set(name, handle);

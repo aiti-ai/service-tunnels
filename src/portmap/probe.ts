@@ -124,7 +124,7 @@ function httpGet(url: string, timeoutMs = 3000, redirect = 0): Promise<string> {
       res.setEncoding("utf8");
       res.on("data", (c) => (body += c));
       res.on("end", () => {
-        req.destroy(); // 释放连接（L4: 防 keep-alive 挂起）
+        req.destroy(); // release the connection (L4: prevent keep-alive hangs)
         resolve(body);
       });
     });

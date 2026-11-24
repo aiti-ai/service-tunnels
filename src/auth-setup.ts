@@ -6,31 +6,31 @@ import { dirname, join } from "path";
 import { validateSiteName } from "./sites.ts";
 
 /**
- * auth-only（仅认证模式）设置与产物生成。
+ * auth-only mode setup and artifact generation.
  *
- * `authsetup` 一次性把 admin 端口 / auth 端口 / basePath / site（存储位置）
- * 定好，写入配置 `configDir/auth/<base>.json`，并生成：
- *   - `~/.local/bin/auth-admin-<base>.sh/.bat`   Web 管理界面（调 user/site）
- *   - `~/.local/bin/auth-server-<base>.sh/.bat`  仅认证服务（可配 systemd）
- *   - `configDir/auth/nginx-auth-<base>.conf`    nginx auth_request 接入碎片
- *   - `configDir/auth/auth-server-<base>.service` systemd unit（--with-systemd）
+ * `authsetup` fixes the admin port / auth port / basePath / site (storage location) once,
+ * writes the config to `configDir/auth/<base>.json`, and generates:
+ *   - `~/.local/bin/auth-admin-<base>.sh/.bat`   web admin UI (calls user/site)
+ *   - `~/.local/bin/auth-server-<base>.sh/.bat`  auth-only service (can be put under systemd)
+ *   - `configDir/auth/nginx-auth-<base>.conf`    nginx auth_request integration fragment
+ *   - `configDir/auth/auth-server-<base>.service` systemd unit (--with-systemd)
  *
- * `<base>` = basePath 去首斜杠（如 /nhgf → "nhgf"）——脚本/配置名都带 basePath，
- * 多配置天然隔离（每个 basePath 一套独立端口 + site 存储）。
+ * `<base>` = basePath without the leading slash (e.g. /nhgf → "nhgf") — scripts and configs carry the basePath,
+ * so multiple configurations are isolated by construction (each basePath gets its own ports + site storage).
  */
 
 export interface AuthSetupConfig {
-  /** basePath 去首斜杠（如 "nhgf"）——文件/脚本名前缀。 */
+  /** basePath without the leading slash (e.g. "nhgf") — prefix for file/script names. */
   base: string;
-  /** 认证服务 basePath（如 "/nhgf"），nginx 登录页/探针路径前缀。 */
+  /** Auth service basePath (e.g. "/nhgf"), the path prefix for nginx login pages/probes. */
   basePath: string;
-  /** 认证 realm / 存储位置（如 "rfgu"）——portal 用户库隔离目录。 */
+  /** Auth realm / storage location (e.g. "rfgu") — the isolated portal user-store directory. */
   site: string;
-  /** Web 管理界面端口（`st ui`）。 */
+  /** Web admin UI port (`st ui`). */
   adminPort: number;
-  /** 仅认证服务端口（nginx auth_request 上游）。 */
+  /** Auth-only service port (the nginx auth_request upstream). */
   authPort: number;
-  /** 认证服务监听地址（缺省 127.0.0.1）。 */
+  /** Auth service listen address (default 127.0.0.1). */
   listen: string;
   policy: "one_factor" | "two_factor" | "deny";
   configDir: string;
@@ -39,24 +39,24 @@ export interface AuthSetupConfig {
 
 const LETTERS = "abcdefghijklmnopqrstuvwxyz";
 
-/** 随机小写字母串（basePath/site 用；避开数字避免与端口混淆）。 */
+/** Random lowercase letter string (for basePath/site; no digits, so it cannot be confused with a port). */
 export function randomLabel(len = 4): string {
   let out = "";
   for (let i = 0; i < len; i++) out += LETTERS[Math.floor(Math.random() * LETTERS.length)];
   return out;
 }
 
-/** 随机 basePath："/" + 4-5 位小写字母（如 /nhgf）。 */
+/** Random basePath: "/" + 4-5 lowercase letters (e.g. /nhgf). */
 export function randomBasePath(): string {
   return "/" + randomLabel(4 + Math.floor(Math.random() * 2));
 }
 
-/** 随机 site 名（存储位置，如 rfgu）。 */
+/** Random site name (storage location, e.g. rfgu). */
 export function randomSite(): string {
   return randomLabel(4 + Math.floor(Math.random() * 2));
 }
 
-/** 探测一个空闲本地端口（bind 0 → 关闭 → 返回实际端口）。 */
+/** Probe for a free local port (bind 0 → close → return the actual port). */
 export async function pickFreePort(avoid = 0): Promise<number> {
   for (;;) {
     const p = await new Promise<number>((resolve, reject) => {
@@ -80,7 +80,7 @@ export function authConfigPath(configDir: string, base: string): string {
   return join(authDir(configDir), `${base}.json`);
 }
 
-/** 读取 `configDir/auth/<base>.json`（松散，缺/坏 → null）。 */
+/** Read `configDir/auth/<base>.json` (lenient: missing/broken → null). */
 export function readAuthConfig(configDir: string, base: string): AuthSetupConfig | null {
   try {
     const raw = JSON.parse(readFileSync(authConfigPath(configDir, base), "utf8")) as Partial<AuthSetupConfig>;
@@ -101,7 +101,7 @@ export function readAuthConfig(configDir: string, base: string): AuthSetupConfig
   }
 }
 
-/** 列出 configDir/auth/ 下所有配置（按 base）。 */
+/** List every configuration under configDir/auth/ (by base). */
 export function listAuthConfigs(configDir: string): AuthSetupConfig[] {
   const dir = authDir(configDir);
   if (!existsSync(dir)) return [];
@@ -111,7 +111,7 @@ export function listAuthConfigs(configDir: string): AuthSetupConfig[] {
     .filter((c): c is AuthSetupConfig => c !== null);
 }
 
-/** 原子写配置（tmp + rename，0600）。 */
+/** Atomically write the config (tmp + rename, 0600). */
 export function writeAuthConfig(configDir: string, cfg: AuthSetupConfig): void {
   const file = authConfigPath(configDir, cfg.base);
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
@@ -125,21 +125,21 @@ export function writeAuthConfig(configDir: string, cfg: AuthSetupConfig): void {
   renameSync(tmp, file);
 }
 
-/** 移除 `configDir/auth/<base>.json`。 */
+/** Remove `configDir/auth/<base>.json`. */
 export function removeAuthConfig(configDir: string, base: string): void {
   rmSync(authConfigPath(configDir, base), { force: true });
 }
 
-/** 默认可执行脚本目录：Linux `~/.local/bin`（已在 PATH）；Windows 用户目录。 */
+/** Default executable script directory: Linux `~/.local/bin` (already on PATH); the user directory on Windows. */
 export function defaultBinDir(): string {
   return platform() === "win32" ? homedir() : join(homedir(), ".local", "bin");
 }
 
-// ── 脚本 / nginx / systemd 渲染 ─────────────────────────────────────
+// ── script / nginx / systemd rendering ────────────────────────────
 
-/** 解析脚本调用的 CLI 命令：优先 PATH 里的 sts/service-tunnels（bin 注册名）；
- *  否则用当前进程的 node + cli 入口（源码 / 安装部署均可靠）。返回 shell 可直接
- *  exec 的字符串（含引号）。 */
+/** Resolve the CLI command the scripts call: prefer sts/service-tunnels from PATH (the bin names);
+ *  otherwise the current process's node + cli entry (reliable for source checkouts and installed deployments). Returns a string the
+ *  shell can exec directly (with quoting). */
 export function resolveCliInvocation(cliPath = process.argv[1] ?? ""): string {
   const names = ["sts", "service-tunnels"];
   for (const n of names) {
@@ -157,23 +157,23 @@ export function resolveCliInvocation(cliPath = process.argv[1] ?? ""): string {
 }
 
 
-/** bash 管理界面脚本（`st ui`）。 */
+/** bash admin UI script (`st ui`). */
 export function renderAdminBash(cfg: AuthSetupConfig, cli = "st"): string {
   return `#!/usr/bin/env bash
-# service-tunnels 仅认证模式 · Web 管理界面（base=${cfg.base}，site=${cfg.site}）
-# 调整用户 / site。调整完成后启动 auth-server-${cfg.base}（认证服务）。
-# 认证服务运行期间本界面不常驻 —— 用完可 Ctrl-C 关闭。
+# service-tunnels auth-only mode · web admin UI (base=${cfg.base}, site=${cfg.site})
+# Adjust users / sites. Once done, start auth-server-${cfg.base} (the auth service).
+# This UI does not stay resident while the auth service runs — close it with Ctrl-C when finished.
 set -euo pipefail
 exec ${cli} ui --port ${cfg.adminPort} --config-dir "${cfg.configDir}" --cache-dir "${cfg.cacheDir}"
 `;
 }
 
-/** bash 认证服务脚本（`st authonly start`，前台 = systemd Type=simple 可直接用）。 */
+/** bash auth service script (`st authonly start`; foreground, so systemd Type=simple can use it directly). */
 export function renderServerBash(cfg: AuthSetupConfig, cli = "st"): string {
   return `#!/usr/bin/env bash
-# service-tunnels 仅认证模式 · 认证服务（base=${cfg.base}，site=${cfg.site}）
-# 前台常驻：nginx auth_request 上游 + 登录页。无管理界面（更安全）。
-# systemd: ExecStart=$(basename "$0")   （Type=simple）
+# service-tunnels auth-only mode · auth service (base=${cfg.base}, site=${cfg.site})
+# Runs in the foreground: nginx auth_request upstream + login pages. No admin UI (safer).
+# systemd: ExecStart=$(basename "$0")   (Type=simple)
 set -euo pipefail
 exec ${cli} authonly start --port ${cfg.authPort} --base-path ${cfg.basePath} --site ${cfg.site} \\
   --listen ${cfg.listen} --policy ${cfg.policy} \\
@@ -181,38 +181,38 @@ exec ${cli} authonly start --port ${cfg.authPort} --base-path ${cfg.basePath} --
 `;
 }
 
-/** Windows bat 管理界面脚本。 */
+/** Windows bat admin UI script. */
 export function renderAdminBat(cfg: AuthSetupConfig, cli = "st"): string {
   return `@echo off
-REM service-tunnels 仅认证模式 - Web 管理界面 (base=${cfg.base}, site=${cfg.site})
-REM 调整用户 / site。调整完成后运行 auth-server-${cfg.base}.bat（认证服务）。
+REM service-tunnels auth-only mode - web admin UI (base=${cfg.base}, site=${cfg.site})
+REM Adjust users / sites. Once done, run auth-server-${cfg.base}.bat (the auth service).
 ${cli} ui --port ${cfg.adminPort} --config-dir "${cfg.configDir}" --cache-dir "${cfg.cacheDir}"
 `;
 }
 
-/** Windows bat 认证服务脚本。 */
+/** Windows bat auth service script. */
 export function renderServerBat(cfg: AuthSetupConfig, cli = "st"): string {
   return `@echo off
-REM service-tunnels 仅认证模式 - 认证服务 (base=${cfg.base}, site=${cfg.site})
-REM 前台常驻：nginx auth_request 上游 + 登录页。无管理界面。
+REM service-tunnels auth-only mode - auth service (base=${cfg.base}, site=${cfg.site})
+REM Runs in the foreground: nginx auth_request upstream + login pages. No admin UI.
 ${cli} authonly start --port ${cfg.authPort} --base-path ${cfg.basePath} --site ${cfg.site} --listen ${cfg.listen} --policy ${cfg.policy} --config-dir "${cfg.configDir}" --cache-dir "${cfg.cacheDir}"
 `;
 }
 
-/** nginx auth_request 接入碎片（替换 authelia 的 auth_request 配置）。
- *  用户放入受保护应用的 server{} 块。 */
+/** nginx auth_request integration fragment (replaces authelia's auth_request config).
+ *  Drop it into the protected app's server{} block. */
 export function renderNginxFragment(cfg: AuthSetupConfig): string {
   const probe = `${cfg.basePath}/api/authz/auth-request`.replace(/^\//, "");
-  return `# ── service-tunnels 仅认证模式：替换 authelia 的接入碎片 ──
-# base=${cfg.base}  site=${cfg.site}  auth 上游: ${cfg.listen}:${cfg.authPort}
-# 放入受保护应用的 server{} 块。
+  return `# ── service-tunnels auth-only mode: replacement fragment for authelia ──
+# base=${cfg.base}  site=${cfg.site}  auth upstream: ${cfg.listen}:${cfg.authPort}
+# Put this into the protected app's server{} block.
 
-# 1) auth_request 探针（internal 子请求）
+# 1) auth_request probe (internal subrequest)
 location = /${probe} {
     internal;
     proxy_pass http://${cfg.listen}:${cfg.authPort}/${probe};
     proxy_set_header Host $host;
-    proxy_set_header Cookie $http_cookie;               # 会话判定必须带 Cookie
+    proxy_set_header Cookie $http_cookie;               # session checks need the cookie
     proxy_set_header X-Original-URL https://$host$request_uri;
     proxy_set_header X-Original-Method $request_method;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -220,7 +220,7 @@ location = /${probe} {
     proxy_set_header X-Forwarded-Host $host;
 }
 
-# 2) 登录页 / 2FA / 登出（直达，不走探针）
+# 2) login page / 2FA / logout (direct, bypassing the probe)
 location ${cfg.basePath} {
     proxy_pass http://${cfg.listen}:${cfg.authPort}${cfg.basePath};
     proxy_set_header Host $host;
@@ -232,11 +232,11 @@ location ${cfg.basePath} {
     proxy_set_header Connection "upgrade";
 }
 
-# 3) 受保护应用：未认证 401 → 302 登录页
+# 3) protected app: unauthenticated 401 → 302 to the login page
 location / {
     auth_request /${probe};
     error_page 401 = @st_auth_login;
-    # …… 你的应用 proxy_pass 等原有配置 …… 
+    # …… your app's proxy_pass and other existing configuration …… 
 }
 
 location @st_auth_login {
@@ -246,9 +246,9 @@ location @st_auth_login {
 `;
 }
 
-/** systemd unit 模板（--with-systemd 时生成到 out 目录）。 */
+/** systemd unit template (written to the out directory with --with-systemd). */
 export function renderSystemdUnit(cfg: AuthSetupConfig, scriptPath: string): string {
-  return `# install: sudo cp "$(basename $0)" /etc/systemd/system/  → 改 ExecStart 为实际脚本路径
+  return `# install: sudo cp "$(basename $0)" /etc/systemd/system/  → point ExecStart at the real script path
 [Unit]
 Description=service-tunnels auth-only (base=${cfg.base}, site=${cfg.site})
 After=network.target
@@ -258,25 +258,25 @@ Type=simple
 ExecStart=${scriptPath}
 Restart=on-failure
 RestartSec=2
-# 仅认证服务无管理界面 —— 如需调整用户/site，停掉后跑 auth-admin-${cfg.base}。
+# The auth-only service has no admin UI — to adjust users/sites, stop it and run auth-admin-${cfg.base}.
 
 [Install]
 WantedBy=multi-user.target
 `;
 }
 
-/** fail2ban filter（读 nginx access.log 的 401/429，按真实客户端 IP 计数）：
- *  与 portal 自带 per-IP 封禁互补——portal 层封的是应用内会话，fail2ban 在
- *  nginx 层直接 drop 攻击 IP（更早拦截、无需让请求打到认证服务）。
- *  安装：
+/** fail2ban filter (reads 401/429 from the nginx access.log and counts by real client IP):
+ *  complements portal's own per-IP banning — portal bans in-app sessions while fail2ban drops attacker IPs
+ *  at the nginx layer (earlier interception, without letting requests reach the auth service).
+ *  Install:
  *    sudo cp fail2ban-auth-<base>.conf  /etc/fail2ban/filter.d/st-auth-<base>.conf
- *    sudo cp jail.d 行 → /etc/fail2ban/jail.d/st-auth-<base>.conf
+ *    sudo cp jail.d line → /etc/fail2ban/jail.d/st-auth-<base>.conf
  *    sudo systemctl restart fail2ban
- *  注意：访问日志需在真实 IP 可见的层（nginx 边缘或已配 real_ip）。 */
+ *  Note: the access log must be at a layer where the real IP is visible (nginx edge or real_ip configured). */
 export function renderFail2banFilter(cfg: AuthSetupConfig): string {
   return `# fail2ban filter: service-tunnels auth-only (base=${cfg.base}, site=${cfg.site})
-# 匹配 nginx access.log 里登录失败（401）与已被 portal 限速（429）的行。
-# 日志格式依赖 nginx 默认 combined（$remote_addr - ... "POST ..." 401）。
+# Matches login failures (401) and portal rate-limited (429) lines in the nginx access.log.
+# The log format relies on nginx's default combined ($remote_addr - ... "POST ..." 401).
 [Definition]
 failregex = ^<HOST> -.*"(?:POST|GET) ${cfg.basePath}/login.*" (?:401|429)
             ^<HOST> -.*"(?:POST|GET) ${cfg.basePath}/login/2fa.*" (?:401|429)
@@ -285,11 +285,11 @@ ignoreregex =
 `;
 }
 
-/** fail2ban jail（5 次/10 分钟 → 封 1 小时；与 portal MAX_RETRIES=5 对齐）。 */
+/** fail2ban jail (5 attempts/10 minutes → 1 hour ban; aligned with portal MAX_RETRIES=5). */
 export function renderFail2banJail(cfg: AuthSetupConfig): string {
   return `# fail2ban jail: service-tunnels auth-only (base=${cfg.base}, site=${cfg.site})
-# 安装: cp 本文件 /etc/fail2ban/jail.d/st-auth-${cfg.base}.conf  +  systemctl restart fail2ban
-# 日志路径改为你系统 nginx 的实际 access_log（本文件默认 /var/log/nginx/access.log）。
+# Install: cp this file to /etc/fail2ban/jail.d/st-auth-${cfg.base}.conf  +  systemctl restart fail2ban
+# Point the log path at your nginx access_log (this file assumes /var/log/nginx/access.log).
 [st-auth-${cfg.base}]
 enabled = true
 port = http,https
@@ -298,30 +298,30 @@ logpath = /var/log/nginx/access.log
 maxretry = 5
 findtime = 600
 bantime = 3600
-# 封禁动作（默认 iptables-multiport；云主机可选 firewallcmd-ipset）
+# Ban action (iptables-multiport by default; firewallcmd-ipset is an option on cloud hosts)
 action = %(action_mwl)s
 `;
 }
 
-/** Windows 服务安装脚本（install-service-<base>.bat）：优先 nssm（自动重启/日志），
- *  缺 nssm 时回退 `sc.exe create`（node 直跑 cli.js）。admin 权限运行。
- *  卸载对应 uninstall-service-<base>.bat。cliPath = 绝对 cli.js 路径（node 直跑）。 */
+/** Windows service install script (install-service-<base>.bat): prefers nssm (auto-restart/logs),
+ *  falls back to `sc.exe create` when nssm is missing (runs cli.js with node). Run as administrator.
+ *  The matching uninstall-service-<base>.bat removes it. cliPath = absolute cli.js path (node runs it directly). */
 export function renderWindowsServiceInstall(cfg: AuthSetupConfig, cliPath = ""): string {
   const svc = `st-authonly-${cfg.base}`;
   const args = `authonly start --port ${cfg.authPort} --base-path ${cfg.basePath} --site ${cfg.site} --listen ${cfg.listen} --policy ${cfg.policy} --config-dir \"${cfg.configDir}\" --cache-dir \"${cfg.cacheDir}\"`;
   return `@echo off
-REM service-tunnels 仅认证模式 - Windows 服务安装 (base=${cfg.base}, site=${cfg.site})
-REM 以管理员身份运行本脚本。卸载: uninstall-service-${cfg.base}.bat
+REM service-tunnels auth-only mode - Windows service install (base=${cfg.base}, site=${cfg.site})
+REM Run this script as administrator. Uninstall: uninstall-service-${cfg.base}.bat
 setlocal
 set SVC=${svc}
 set NODE=node
-where node >nul 2>nul || (echo [ERR] node 不在 PATH && exit /b 1)
+where node >nul 2>nul || (echo [ERR] node is not on PATH && exit /b 1)
 set CLI=${cliPath.replace(/\\/g, "\\\\")}
 
-REM 优先 nssm（自动重启 + 日志重定向）
+REM prefer nssm (auto-restart + log redirection)
 where nssm >nul 2>nul
 if %errorlevel%==0 (
-  echo [nssm] 安装服务 %SVC% ...
+  echo [nssm] installing service %SVC% ...
   nssm install %SVC% "%NODE%" "%CLI%" ${args}
   nssm set %SVC% AppStdout "%ProgramData%\\service-tunnels\\authonly-${cfg.base}.out.log"
   nssm set %SVC% AppStderr "%ProgramData%\\service-tunnels\\authonly-${cfg.base}.err.log"
@@ -330,7 +330,7 @@ if %errorlevel%==0 (
   goto :done
 )
 
-REM 回退 sc.exe（node 直跑，无自动重启/日志重定向）
+REM fall back to sc.exe (node runs directly, no auto-restart/log redirection)
 set SVCBIN="%NODE%" "%CLI%"
 sc create %SVC% binPath= "%SVCBIN%" start= auto DisplayName= "service-tunnels auth-only ${cfg.base}"
 sc description %SVC% "service-tunnels auth-only (base=${cfg.base}, site=${cfg.site})"
@@ -338,28 +338,28 @@ sc start %SVC%
 
 :done
 sc query %SVC% | findstr STATE
-echo 服务 %SVC% 安装完成。nginx auth_request 接入见 out/nginx-auth-${cfg.base}.conf
+echo Service %SVC% installed. For nginx auth_request integration see out/nginx-auth-${cfg.base}.conf
 exit /b 0
 `;
 }
 
-/** Windows 服务卸载脚本（uninstall-service-<base>.bat）。 */
+/** Windows service uninstall script (uninstall-service-<base>.bat). */
 export function renderWindowsServiceUninstall(cfg: AuthSetupConfig): string {
   const svc = `st-authonly-${cfg.base}`;
   return `@echo off
-REM service-tunnels 仅认证模式 - Windows 服务卸载 (base=${cfg.base})
-REM 以管理员身份运行本脚本。
+REM service-tunnels auth-only mode - Windows service uninstall (base=${cfg.base})
+REM Run this script as administrator.
 setlocal
 set SVC=${svc}
 sc stop %SVC% >nul 2>nul
 where nssm >nul 2>nul && (nssm remove %SVC% confirm) || (sc delete %SVC%)
 sc query %SVC% >nul 2>nul
-if %errorlevel%==0 (echo [ERR] 服务仍存在，请手动检查) else (echo 服务 %SVC% 已卸载)
+if %errorlevel%==0 (echo [ERR] service still exists, check manually) else (echo Service %SVC% uninstalled)
 exit /b 0
 `;
 }
 
-/** 默认产物目录：非可执行产物（nginx/systemd/配置）默认 configDir/auth。 */
+/** Default artifact directory: non-executable artifacts (nginx/systemd/config) default to configDir/auth. */
 export function defaultOutDir(configDir: string): string {
   return authDir(configDir);
 }

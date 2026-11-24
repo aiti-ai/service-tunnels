@@ -11,7 +11,7 @@ import type { ParamSpec, TunnelConfig } from "./tunnels.ts";
  * `{{token}}` placeholders become form parameters:
  *
  *   {{token}}        → required user input
- *   {{token:value}}  → optional, fixed default `value` (固定参数)
+ *   {{token:value}}  → optional, fixed default `value` (fixed parameter)
  *   {{localport}}    → auto-filled with the exposed local port (never shown
  *                      in the form); {{localport:PORT}} fixes it to PORT
  *

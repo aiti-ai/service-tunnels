@@ -1,21 +1,21 @@
 /**
- * 最简示例 1/2 —— expose 自己（默认参数）· JS 版
+ * Minimal example 1/2 — expose yourself (default options) · JS version
  *
- * 运行（仓库内，先 npm run build）：
+ * Run (inside the repo, build first):
  *   node examples/expose-self.js
- * 发布安装后改用：
+ * After installing from npm, use instead:
  *   import { createServiceTunnels } from "service-tunnels";
  */
 import { createServiceTunnels } from "../dist/index.js";
 import { createServer } from "node:http";
 
-// 当前进程先启动一个 HTTP 服务（示例中的"自己"）
+// Start an HTTP service in this process first (the "self" in the example)
 const server = createServer((req, res) => res.end(`hello from pid ${process.pid}`));
 server.listen(0, "127.0.0.1", async () => {
   const port = server.address().port;
 
-  const st = createServiceTunnels();                   // 全部默认目录
-  const res = await st.auth.expose(port, { auth: "portal" });  // portal 认证（防路人）
+  const st = createServiceTunnels();                   // all default directories
+  const res = await st.auth.expose(port, { auth: "portal" });  // portal auth (keeps casual visitors out)
   console.log("Public URL:", res.url ?? "(no URL)");
-  // 保持进程存活，Ctrl+C 退出
+  // keep the process alive; exit with Ctrl+C
 });

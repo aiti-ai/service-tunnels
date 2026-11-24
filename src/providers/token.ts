@@ -7,7 +7,7 @@ import type { AuthProvider, AuthPolicy, ProviderContext, AuthProviderStatus, Aut
 import { spawnNode } from "../spawn-node.ts";
 
 /**
- * token provider — Bearer-token auth for tunnel API 请求 (machine clients).
+ * token provider — Bearer-token auth for tunnel API requests (machine clients).
  *
  * The lightest option for programmatic access: no login page, no cookies, no
  * browser — a client just sends `Authorization: Bearer <token>` and the
@@ -54,13 +54,13 @@ export function hashToken(token: string): string {
 }
 
 /**
- * 解析 token 有效期表达式 → epoch ms（null = 永不过期）。CLI（--expires）与
- * UI（创建表单）共用同一解析：
- *   - 缺省/"never" → null
- *   - ISO 8601（如 2026-01-01 或 2026-01-01T00:00:00Z）→ Date.parse
- *   - 相对时长（如 +2h、+30d、+7d12h、+90m、+1y）→ now + 时长
- *   - 纯数字 → 视为 epoch ms
- * 无效值抛错（fail-closed，不静默接受垃圾）。
+ * Parse a token validity expression → epoch ms (null = never expires). The CLI (--expires) and
+ * UI (creation form) share the same parser:
+ *   - absent/"never" → null
+ *   - ISO 8601 (e.g. 2026-01-01 or 2026-01-01T00:00:00Z) → Date.parse
+ *   - relative duration (e.g. +2h, +30d, +7d12h, +90m, +1y) → now + duration
+ *   - bare number → treated as epoch ms
+ * Invalid values throw (fail-closed; garbage is never silently accepted).
  */
 export function parseTokenExpiry(v: string | undefined | null): number | null {
   if (v === undefined || v === null || v === "") return null;
@@ -83,8 +83,8 @@ export function parseTokenExpiry(v: string | undefined | null): number | null {
   throw new Error(`invalid token expiry ${JSON.stringify(s)} (ISO date, +2h/+30d relative, or epoch ms; "never" = no expiry)`);
 }
 
-/** 随机 token：`st_` 前缀 + 24 字节 base64url（≈192-bit 熵）。前缀便于识别
- *  （日志/配置里一眼认出是 service-tunnels 的 token）。 */
+/** Random token: `sti_` prefix + 24 bytes base64url (~192-bit entropy). The prefix makes it recognizable
+ *  (obviously a service-tunnels token in logs/configs). */
 export function generateToken(): string {
   return `st_${randomBytes(24).toString("base64url")}`;
 }
@@ -96,11 +96,11 @@ function timingSafeEqualStrings(a: string, b: string): boolean {
 }
 
 /**
- * 校验 Bearer token 是否命中站点的 tokens.json（sha256 hash + 有效期）。
- * 用于决策 API 进程内校验 token 认证——嵌入方宿主应用的 middleware 无法在
- * rewrite 时保留 vhost Host，nginx gateway 的 server_name 匹配不到会落到默认
- * server，绕过 auth_request；故 token 改在决策层校验，通过后直接 pipe 到服务。
- * 严格只认 `Bearer <token>`（RFC 6750，scheme 大小写不敏感）。
+ * Verify whether a Bearer token matches the site's tokens.json (sha256 hash + validity).
+ * Used to verify token auth in-process in the decision API — an embedder host app's middleware cannot preserve
+ * the vhost Host during a rewrite, so the nginx gateway's server_name does not match and falls to the default
+ * server, bypassing auth_request; hence tokens are verified at the decision layer and piped straight to the service after success.
+ * Only `Bearer <token>` is accepted (RFC 6750; the scheme is case-insensitive).
  */
 export function verifyBearerToken(authorization: string | undefined, tokensFile: string): boolean {
   if (!authorization) return false;
@@ -126,15 +126,15 @@ export function verifyBearerToken(authorization: string | undefined, tokensFile:
 
 export class TokenAuthProvider implements AuthProvider, TokenManager {
   readonly type = "token";
-  /** nginx auth_request 探针（无登录页、无 basePath）。 */
+  /** nginx auth_request probe (no login page, no basePath). */
   readonly gatewayMode = "token" as const;
-  /** 认证探针路径（固定——token 无 basePath，与 basic 不同 nginx 无法原生
-   *  校验 Bearer，必须 auth_request 到探针服务）。 */
+  /** Auth probe path (fixed — tokens have no basePath, and unlike basic, nginx cannot natively
+   *  verify Bearer, so it must auth_request the probe service). */
   readonly authzPath = "/token-authz/auth";
-  /** 直达 provider 的路径前缀：无登录页/回调——不需要。 */
+  /** Path prefixes that go straight to the provider: no login page/callback — not needed. */
   readonly providerPaths: string[] = [];
 
-  /** token 无 basePath（无登录页）。 */
+  /** Tokens have no basePath (no login page). */
   defaultBasePath(): string {
     return "";
   }
@@ -171,7 +171,7 @@ export class TokenAuthProvider implements AuthProvider, TokenManager {
     return this.#port;
   }
 
-  /** tokens 文件路径（决策 API 进程内校验用）。 */
+  /** tokens file path (used by the decision API for in-process verification). */
   get tokensFile(): string {
     return this.#tokensFile;
   }
@@ -281,7 +281,7 @@ export class TokenAuthProvider implements AuthProvider, TokenManager {
     execFileSync("mv", [file, this.#tokensFile], { stdio: "ignore" });
   }
 
-  /** 已过期 token 从 db 惰性清除（读取即过滤 + 移除）。 */
+  /** Expired tokens are pruned lazily from the db (filtered and removed on read). */
   async #sweepExpired(rows: Map<string, TokenRecord>): Promise<boolean> {
     const now = Date.now();
     let changed = false;
@@ -325,7 +325,7 @@ export class TokenAuthProvider implements AuthProvider, TokenManager {
       description: rows.get(id)!.description,
       createdAt: rows.get(id)!.createdAt,
       expiresAt,
-      token, // 只此一次返回原始 token
+      token, // the raw token is returned only once
     };
   }
 
@@ -387,9 +387,9 @@ function waitTcp(port: number, timeoutMs: number): Promise<void> {
 }
 
 /** The generated token probe server (ESM, written to cacheDir/tmp/token/server.mjs).
- *  只回答 nginx auth_request 探针：校验 `Authorization: Bearer` 命中 tokens.json
- *  且未过期 → 200；否则 401（nginx 直接把 401 回给客户端，带 WWW-Authenticate）。
- *  每请求读文件——创建/撤销 token 无需重启。 */
+ *  Only answers the nginx auth_request probe: verifies that `Authorization: Bearer` matches tokens.json
+ *  and is unexpired → 200; otherwise 401 (nginx returns the 401 to the client directly, with WWW-Authenticate).
+ *  The file is read per request — creating/revoking tokens needs no restart. */
 function writeServerScript(file: string): void {
   const script = `import { createServer } from "http";
 import { readFileSync } from "fs";

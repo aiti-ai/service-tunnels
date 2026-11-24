@@ -20,7 +20,7 @@ import { parseKey } from "./vendor.ts";
 
 export interface SshDomainConfig {
   domain: string;
-  /** 归属 site（平台用户组）。用于按 site 组织/管理 ssh 网关与 keys。 */
+  /** Owning site (platform user group). Used to organize/manage ssh gateways and keys per site. */
   site?: string;
   /** SSH gateway listen port (0 = ephemeral). */
   sshPort?: number;
@@ -62,7 +62,7 @@ export interface SshManagerOptions {
 }
 
 const DOMAINS_FILE = "ssh-domains.json";
-// 持久数据不放 tmp/（guardian 会按 owner 存活清理 tmp/*）——放 cache 顶层。
+// Persistent data never goes under tmp/ (the guardian cleans tmp/* by owner liveness) — keep it at the cache root.
 const SSH_ROOT = "ssh";
 
 export class SshManager {
@@ -73,13 +73,13 @@ export class SshManager {
   constructor(opts: SshManagerOptions) {
     this.root = join(opts.cacheDir, SSH_ROOT);
     this.file = join(opts.cacheDir, DOMAINS_FILE);
-    // 迁移：旧版本把 ssh 数据放在 cacheDir/tmp/ssh（会被 guardian 清理）——
-    // 若 tmp/ssh 存在且新位置为空则搬过去，避免重启后重新生成 host keys。
+    // Migration: older versions kept ssh data in cacheDir/tmp/ssh (which the guardian cleans) —
+    // move it over when tmp/ssh exists and the new location is empty, so host keys are not regenerated after a restart.
     const legacyRoot = join(opts.cacheDir, "tmp", "ssh");
     if (existsSync(legacyRoot) && !existsSync(this.root)) {
       try {
         renameSync(legacyRoot, this.root);
-      } catch { /* 迁移失败则重新生成 */ }
+      } catch { /* regenerate when migration fails */ }
     }
     mkdirSync(this.root, { recursive: true, mode: 0o700 });
     this.#load();
@@ -96,8 +96,8 @@ export class SshManager {
     return d ? this.#info(d) : undefined;
   }
 
-  /** Get the domain if present, else auto-create (M0b-ssh site 化：UI/宿主只
-   *  传 site + 端口，域/端口由库自动维护). */
+  /** Get the domain if present, else auto-create (M0b-ssh per-site: the UI/host only
+   *  passes site + port; the library maintains domains/ports). */
   async ensure(cfg: SshDomainConfig): Promise<SshDomainInfo> {
     const existing = this.get(cfg.domain);
     if (existing) return existing;

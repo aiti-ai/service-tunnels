@@ -46,63 +46,63 @@ export interface PortalAuthProviderOptions {
    *  redirect target (next) when the login form carries none — /dev/portal/...
    *  deployments redirect to /dev instead of /. */
   deployBasePath?: string;
-  /** @deprecated `user` 不再被 `prepare()` 用于自动创建 admin 用户；
-   *  安装者需要显式创建真实用户时请调用 `addUser()`；全新安装的初始访问途径为
-   *  break-glass（env `SERVICE_TUNNELS_PORTAL_INITIAL_USER/PASSWORD` / CLI
-   *  `--provider-set initialUser.name=…` / `opts.initialUser`，缺省自动生成
-   *  随机凭据写入配置目录 `initial-user.txt`）。*/
+  /** @deprecated `user` is no longer used by `prepare()` to auto-create an admin user;
+   *  installers that need real users must call `addUser()` explicitly; on a fresh install the initial access path is
+   *  break-glass (env `SERVICE_TUNNELS_PORTAL_INITIAL_USER/PASSWORD` / CLI
+   *  the break-glass user (`--provider-set initialUser.name=…` / `opts.initialUser`, auto-generated with random
+   *  credentials written to `initial-user.txt` in the config dir by default). */
   user?: { name: string; password: string; displayName?: string };
-  /** 初始（break-glass）用户——仅在当前 site 用户库为 **0 个真实用户** 时可登录：
-   *  不写入 users.json（不占真实用户名额，否则一创建即自失效）；登录不验证
-   *  2FA；站点一旦出现任意真实用户即失效（登录拒绝，已签发初始会话一并作废）。
-   *  name/password 任一缺省 → 自动生成随机，并写入配置目录「initial-user.txt」
-   *  （0600）+ 打印 stdout。也可经 env SERVICE_TUNNELS_PORTAL_INITIAL_USER /
-   *  SERVICE_TUNNELS_PORTAL_INITIAL_PASSWORD，或 CLI --provider-set
-   *  initialUser.name=… initialUser.password=… 指定。 */
+  /** Initial (break-glass) user — can sign in only while this site's user store has **0 real users**:
+   *  not written to users.json (so it does not consume a real user slot and self-invalidate on creation); login skips
+   *  2FA; as soon as any real user exists on the site it is dead (login rejected, issued initial sessions invalidated too).
+   *  When name/password are missing → random values are generated and written to `initial-user.txt` in the config dir
+   *  (0600) + printed to stdout. Can also be set via env SERVICE_TUNNELS_PORTAL_INITIAL_USER /
+   *  SERVICE_TUNNELS_PORTAL_INITIAL_PASSWORD, or CLI --provider-set
+   *  initialUser.name=… initialUser.password=…. */
   initialUser?: { name?: string; password?: string };
   /** Per-site storage dir (P1); default = cacheDir/tmp/portal. */
   storageDir?: string;
   /** Site (auth realm) this instance belongs to. */
   site?: string;
-  /** 缺省策略(registerHost 未指定时生效):one_factor | two_factor | deny。 */
+  /** Default policy (used when registerHost does not specify one): one_factor | two_factor | deny. */
   policy?: AuthPolicy["policy"];
-  /** 会话 TTL（天，缺省 7）。 */
+  /** Session TTL (days, default 7). */
   sessionTtlDays?: number;
-  /** 会话 HMAC 密钥持久化文件（可选，仅认证模式用）：加载或生成写入该文件，
-   *  systemd 重启后会话不失效（默认 per-instance 随机——restart 全体登出）。
-   *  0600。 */
+  /** Session HMAC key persistence file (optional, auth-only mode): load it or generate and write it,
+   *  so sessions survive a systemd restart (the default is a per-instance random key — a restart logs everyone out).
+   *  0600. */
   secretFile?: string;
-  /** 监听地址（缺省 127.0.0.1）。仅认证模式跨机接入时显式传。 */
+  /** Listen address (default 127.0.0.1). Pass explicitly when serving other machines in auth-only mode. */
   host?: string;
-  /** 信任回环代理的 X-Forwarded-For（缺省 false）。仅认证模式经外部 nginx
-   *  转发时开——per-IP 封禁取 nginx 追加的真实客户端 IP（只信回环连接，
-   *  防止伪造）。 */
+  /** Trust X-Forwarded-For from a loopback proxy (default false). Enable only in auth-only mode behind an external nginx —
+   *  per-IP bans then use the real client IP appended by nginx (only loopback connections are trusted,
+   *  preventing forgery). */
   trustProxy?: boolean;
-  /** 勾选“记住我”后的会话 TTL（天，缺省 365）——仅延长完整认证
-   *  （twoFactor 完成）后的会话；1FA 会话不延长。 */
+  /** Session TTL after checking "remember me" (days, default 365) — only extends fully authenticated
+   *  (2FA completed) sessions; 1FA sessions are never extended. */
   rememberMeTtlDays?: number;
-  /** 2FA 复验周期（天，缺省 rememberMeTtlDays/7，最小 1）：周期内探针
-   *  直接放行；过期则免密码直跳 2FA 步骤页（会话仍有效时）。
-   *  biometric-2fa-design.md §5。 */
+  /** 2FA re-verification period (days, default rememberMeTtlDays/7, minimum 1): within it the probe
+   *  allows through; once expired the user goes straight to the 2FA step without a password (while the session is still valid).
+   *  biometric-2fa-design.md §5. */
   twoFactorGraceDays?: number;
-  /** 启用生物识别 2FA（P1: face；voice P2）。true = 全部；或数组枚举。
-   *  缺省关。启用 face 时首次 prepare 下载 ~8.4MB 浏览器资产到
-   *  cacheDir/bin/face-models/<ver>/（SHA-256 校验，镜像优先，
-   *  biometric-2fa-design.md §7.5）。 */
+  /** Enable biometric 2FA (P1: face; voice P2). true = all; or an explicit array.
+  *  Off by default. With face enabled, the first prepare downloads ~8.4MB of browser assets into
+  *  cacheDir/bin/face-models/<ver>/ (SHA-256 verified, mirror-first,
+   *  biometric-2fa-design.md §7.5). */
   biometrics?: boolean | Array<"face" | "voice">;
-  /** 匹配阈值：face = 128-d 向量欧氏距离上限（缺省 0.6，越小越严）；
-   *  voice = 78-d MFCC 向量余弦相似度下限（缺省 0.90，越大越严）。 */
+  /** Match thresholds: face = max Euclidean distance for the 128-d vector (default 0.6, lower is stricter);
+   *  voice = min cosine similarity for the 78-d MFCC vector (default 0.90, higher is stricter). */
   biometricThresholds?: { face?: number; voice?: number };
 }
 
-/** 人脸模板记录（templates.json，biometric-2fa-design.md §9.2）。 */
+/** Face template record (templates.json, biometric-2fa-design.md §9.2). */
 export interface FaceTemplate {
   status: "pending" | "active";
   vectors: number[][];
   threshold: number;
   enrolledAt: number;
 }
-/** 语音模板（P2，biometric-2fa-design.md §8）：78-d MFCC(mean+std) 向量。 */
+/** Voice template (P2, biometric-2fa-design.md §8): 78-d MFCC (mean+std) vector. */
 export interface VoiceTemplate {
   status: "pending" | "active";
   vectors: number[][];
@@ -114,18 +114,18 @@ export interface BiometricTemplates {
   voice?: VoiceTemplate;
 }
 
-// —— face 浏览器资产（@vladmandic/face-api 1.7.15，biometric-2fa-design.md §7.5）——
-// 下载源：自有 Gitee 镜像（国内主力）→ jsdelivr → unpkg；SHA-256 固定清单。
-// 注：registry.npmmirror.com 的 unpkg 文件 CDN 对本包 403（白名单），不可用。
+// —— face browser assets (@vladmandic/face-api 1.7.15, biometric-2fa-design.md §7.5) ——
+// Download sources: our own Gitee mirror (primary in China) → jsdelivr → unpkg; a pinned SHA-256 manifest.
+// Note: registry.npmmirror.com's unpkg file CDN returns 403 for this package (allowlist), so it is unusable.
 export const FACE_ASSETS_VERSION = "1.7.15";
-/** vendored justget/browser 版本（scripts/build-justget-browser.mjs 产物，
- *  页面用它拼 immutable 缓存参数；升级换此值即换缓存键）。 */
+/** Vendored justget/browser version (artifact of scripts/build-justget-browser.mjs;
+ *  the page uses it to build immutable cache parameters; upgrading swaps this value and thus the cache key). */
 export const JUSTGET_BROWSER_VERSION = "0.2.2";
 interface FaceAsset {
   file: string;
   sha256: string;
   size: number;
-  /** npm 包内路径（jsdelivr/unpkg 用；Gitee 镜像是平铺文件名）。 */
+  /** Path inside the npm package (used by jsdelivr/unpkg; the Gitee mirror uses flat filenames). */
   npmPath: string;
 }
 export const FACE_ASSETS: FaceAsset[] = [
@@ -147,10 +147,10 @@ function faceAssetUrls(a: FaceAsset): string[] {
     `https://cdn.jsdelivr.net/npm/@vladmandic/face-api@${FACE_ASSETS_VERSION}/${a.npmPath}`,
     `https://unpkg.com/@vladmandic/face-api@${FACE_ASSETS_VERSION}/${a.npmPath}`,
   ];
-  const mirror = process.env.SERVICE_TUNNELS_FACE_MIRROR; // {file} 占位镜像前缀，最高优先
+  const mirror = process.env.SERVICE_TUNNELS_FACE_MIRROR; // {file} placeholder mirror prefix, highest priority
   return mirror ? [mirror.replace("{file}", a.file), ...urls] : urls;
 }
-/** 128-d 描述子样本校验：1..5 组，每组恰 128 个有限数，幅值 ≤1（L2 归一化）。 */
+/** Validate 128-d descriptor samples: 1..5 groups, each exactly 128 finite numbers, magnitude ≤1 (L2 normalised). */
 export function validateFaceSamples(samples: unknown, what = "samples"): number[][] {
   if (!Array.isArray(samples) || samples.length < 1 || samples.length > 5) {
     throw new Error(`${what}: expected 1-5 vectors`);
@@ -166,7 +166,7 @@ export function validateFaceSamples(samples: unknown, what = "samples"): number[
     return v as number[];
   });
 }
-/** 匹配距离：注册向量 × 提交向量两两欧氏距离取最小（face-api 惯例）。 */
+/** Match distance: minimum pairwise Euclidean distance between enrollment and submitted vectors (face-api convention). */
 export function faceDistance(enroll: number[][], submit: number[][]): number {
   let best = Infinity;
   for (const e of enroll) {
@@ -200,8 +200,8 @@ interface PortalUserRecord {
  * logic; the parent needs an independent implementation to activate pending
  * enrollments (RFC 6238, SHA-1, 30s steps, ±1 window).
  */
-/** RFC 6238 TOTP 码生成(SHA-1 / 6 位 / 30s 步长,与 portal 校验同一实现)。
- *  offset:0=当前窗口,1=下一窗口(倒计时余量)。无需手机 app——CLI/脚本直接算。 */
+/** RFC 6238 TOTP code generation (SHA-1 / 6 digits / 30s step, the same implementation portal verifies with).
+ *  offset: 0 = current window, 1 = next window (countdown margin). No phone app needed — CLI/scripts compute it directly. */
 export function generateTotpCode(secretB32: string, offset = 0): string | null {
   const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
   const clean = String(secretB32).toUpperCase().replace(/=+$/, "");
@@ -271,7 +271,7 @@ export class PortalAuthProvider implements AuthProvider, UserManager, BiometricM
     randomDomain: true,
     multiHost: true,
     needsSessionStore: false,
-    nestedBasePath: true, // Node 服务支持任意嵌套路径
+    nestedBasePath: true, // the Node server supports arbitrary nested paths
   };
 
   #ctx: ProviderContext;
@@ -282,21 +282,21 @@ export class PortalAuthProvider implements AuthProvider, UserManager, BiometricM
   #serverFile = "";
   #port = 0;
   #policyFile = "";
-  #basePath = ""; // 内置默认交给 defaultBasePath();非空会让 expose.ts hasPath 恒真,deployBasePath 合并失效
+  #basePath = ""; // the built-in default is left to defaultBasePath(); a non-empty value makes expose.ts hasPath always true and breaks deployBasePath merging
   #deployBasePath = "";
   #host = "127.0.0.1";
   #secret = "";
   #proc: ReturnType<typeof spawn> | null = null;
-  /** 初始（break-glass）用户凭据（仅站点 0 真实用户时有效，不入库）。 */
+  /** Initial (break-glass) user credentials (valid only while the site has 0 real users; never stored in the db). */
   #initialUser: { name: string; password: string } | null = null;
-  /** 初始凭据已武装标记——防 prepare→start 双重 prepare 时重复输出。 */
+  /** Whether the initial credential has been armed — prevents duplicate output when prepare runs twice (prepare→start). */
   #armed = false;
-  // 记住我（可信设备）三参数（biometric-2fa-design.md §5）：会话 TTL 7d /
-  // remember 365d / 2FA 复验周期 = remember/7（最小 1 天）。子进程经 env 注入。
+  // Remember-me (trusted device) parameters (biometric-2fa-design.md §5): session TTL 7d /
+  // remember 365d / 2FA re-verify period = remember/7 (minimum 1 day). Injected into child processes via env.
   #ttlMs = 7 * 24 * 3600 * 1000;
   #rememberTtlMs = 365 * 24 * 3600 * 1000;
   #graceMs = 52 * 24 * 3600 * 1000;
-  // 生物识别（P1: face）——biometric-2fa-design.md §7/§9
+  // Biometrics (P1: face) — biometric-2fa-design.md §7/§9
   #bioFace = false;
   #faceThreshold = 0.6;
   #bioVoice = false;
@@ -306,11 +306,11 @@ export class PortalAuthProvider implements AuthProvider, UserManager, BiometricM
   constructor(ctx: ProviderContext, opts: PortalAuthProviderOptions = {}) {
     this.#ctx = ctx;
     this.#opts = opts;
-    // bootstrap admin 自动创建已移除：全新安装唯一初始访问途径为 break-glass
-    // 初始用户（见 #armInitialUser）。调用方可经 addUser() 显式创建真实用户。
-    // 初始（break-glass）用户：env / CLI(--provider-set) / opts.initialUser 任一
-    // 来源；未指定 name/password → 自动生成随机（每次进程启动轮换）。仅在站点
-    // 用户库为空时武装并输出（prepare 里落盘 + stdout）。
+    // Automatic bootstrap-admin creation was removed: on a fresh install the only initial access path is the break-glass
+    // user (see #armInitialUser). Callers can create real users explicitly via addUser().
+    // The initial (break-glass) user comes from env / CLI (--provider-set) / opts.initialUser —
+    // whichever is present; without name/password random values are generated (rotated on every process start). It is
+    // armed and printed only while the site's user store is empty (written to disk + stdout in prepare).
     const iuName = (opts.initialUser?.name ?? process.env.SERVICE_TUNNELS_PORTAL_INITIAL_USER ?? "").trim();
     const iuPass = opts.initialUser?.password ?? process.env.SERVICE_TUNNELS_PORTAL_INITIAL_PASSWORD ?? "";
     this.#initialUser = {
@@ -340,11 +340,11 @@ export class PortalAuthProvider implements AuthProvider, UserManager, BiometricM
     const tv = opts.biometricThresholds?.voice;
     this.#voiceThreshold = typeof tv === "number" && Number.isFinite(tv) && tv > 0 && tv <= 1 ? tv : 0.9;
     this.#templatesFile = join(this.#dir, "templates.json");
-    // 默认 per-instance random secret — NOT persisted: exposes are
+    // Default is a per-instance random secret — NOT persisted: exposes are
     // lifecycle-only, so a restart kills the tunnels and the public hosts
     // change. A persisted cookie secret would keep sessions valid only for
-    // the OLD (dead) hosts.仅认证模式传 secretFile → 密钥落盘（0600），
-    // systemd 重启会话保持。
+    // the OLD (dead) hosts. Auth-only mode passes secretFile → the key is persisted (0600) and sessions
+    // survive a systemd restart.
     if (opts.secretFile) {
       let s = "";
       try {
@@ -427,16 +427,16 @@ export class PortalAuthProvider implements AuthProvider, UserManager, BiometricM
         assets: FACE_ASSETS.map((a) => ({ file: a.file, npmPath: a.npmPath, sha256: a.sha256 })),
       }),
     );
-    // justget-browser 单文件 IIFE（构建期 esbuild 产物，随包分发）→ 随 server
-    // 一起写盘，/assets/justget-browser.js 同源提供（不依赖公网 CDN）。路径以
-    // import.meta 为锚计算绝对值，避免 .ts 模块下 CJS require.resolve 相对解析
-    // 的不可靠（vendor 在 src/vendor/，在 providers/ 之上）。
+    // justget-browser single-file IIFE (esbuild artifact from the build, shipped with the package) → written to disk
+    // with the server and served same-origin at /assets/justget-browser.js (no public CDN dependency). The path is
+    // resolved absolutely against import.meta, avoiding the unreliable relative CJS require.resolve
+    // under .ts modules (the vendor lives in src/vendor/, above providers/).
     const providerDir = dirname(fileURLToPath(import.meta.url));
     const vendorDir = dirname(providerDir); // src/
     const jgSrc = join(vendorDir, "vendor", "justget", "justget-browser.js");
     copyFileSync(jgSrc, join(this.#dir, "justget-browser.js"));
-    // 注：真实用户不再由 `prepare()` 自动创建——调用方需要显式调用 `addUser()`。
-    // 全新安装唯一初始访问途径为 break-glass（见 `#armInitialUser`）。
+    // Note: real users are no longer created automatically by `prepare()` — callers must call `addUser()` explicitly.
+    // On a fresh install the only initial access path is break-glass (see `#armInitialUser`).
     if (!this.#armed) {
       await this.#armInitialUser();
       this.#armed = true;
@@ -450,7 +450,7 @@ export class PortalAuthProvider implements AuthProvider, UserManager, BiometricM
   async #armInitialUser(): Promise<void> {
     if (!this.#initialUser) return;
     const users = await this.#readDb();
-    if (users.size > 0) return; // 站点已有任意真实用户 → 初始用户无效（不输出）
+    if (users.size > 0) return; // the site already has a real user → the initial user is dead (no output)
     mkdirSync(this.#ctx.configDir, { recursive: true });
     const file = join(this.#ctx.configDir, "initial-user.txt");
     const lines = [
@@ -532,8 +532,8 @@ export class PortalAuthProvider implements AuthProvider, UserManager, BiometricM
   async start(): Promise<AuthProviderStatus> {
     if (this.status().running) return this.status();
     await this.prepare();
-    // face 资产在真正开始服务前就绪（prepare 保持离线——库调用方可先准备
-    // 配置/脚本，不触发网络；下载只发生在 start）
+    // face assets are ready before serving really starts (prepare stays offline — library callers can prepare
+    // config/scripts without triggering network access; downloads only happen in start)
     if (this.#bioFace) await this.ensureFaceAssets();
     for (let attempt = 0; ; attempt++) {
       if (!this.#port) this.#port = await this.#ctx.pickPort();
@@ -569,8 +569,8 @@ export class PortalAuthProvider implements AuthProvider, UserManager, BiometricM
       this.#ctx.registerPid("portal", p.pid ?? 0);
       p.stdout?.on("data", (d) => this.#ctx.log(`[portal] ${String(d).trim()}`));
       p.stderr?.on("data", (d) => this.#ctx.log(`[portal] ${String(d).trim()}`));
-      // 进程退出（含被 kill）→ 清实例引用，避免僵尸状态（#proc.exitCode 对
-      // SIGKILL 保持 null → status().running 误判 true → start() 永不重建）。
+      // Process exit (including kill) → drop the instance reference, avoiding a zombie state (#proc.exitCode stays
+      // null after SIGKILL → status().running wrongly true → start() never rebuilds).
       p.once("exit", (code, signal) => {
         if (this.#proc === p) {
           this.#proc = null;
@@ -620,20 +620,20 @@ export class PortalAuthProvider implements AuthProvider, UserManager, BiometricM
     return ""; // gateway wires auth_request → {basePath}/api/authz/auth-request
   }
 
-  /** 默认 basePath：随机趣味名（避免与 app 路由冲突）。 */
+  /** Default basePath: a random friendly name (avoiding collisions with app routes). */
   defaultBasePath(): string {
     return `/portal-${randomName()}`;
   }
 
-  /** 未认证跳转：portal 登录页（next 参数带回原路径）。 */
+  /** Login redirect when unauthenticated: the portal login page (the next parameter carries the original path back). */
   loginRedirect(basePath: string, scheme: "http" | "https"): string {
     return `${scheme}://$http_host${basePath}/login?next=$request_uri`;
   }
 
   async registerHost(host: string, policy?: AuthPolicy): Promise<void> {
-    // per-host 策略:deny → 403;two_factor → 需完成 2FA 的会话;缺省 one_factor
+    // Per-host policy: deny → 403; two_factor → a session that completed 2FA; otherwise one_factor.
     this.#hosts.set(host, policy?.policy ?? this.#opts.policy ?? "one_factor");
-    // 服务端脚本按请求读 POLICY_FILE(JSON),无需重启
+    // The server script reads POLICY_FILE (JSON) per request, so no restart is needed.
     try {
       mkdirSync(this.#dir, { recursive: true });
       writeFileSync(this.#policyFile, JSON.stringify(Object.fromEntries(this.#hosts)));
@@ -688,9 +688,9 @@ export class PortalAuthProvider implements AuthProvider, UserManager, BiometricM
     // users.json is JSON (escaping-safe), but the name is also used as a
     // cookie subject + otpauth label — keep the same charset gate everywhere.
     validateUserName(name);
-    // 0→1 过渡检测：users.json 尚不存在（站点零真实用户）→ 本次是首个真实用户
-    // 创建，break-glass 凭据文件同步作废（不再残留明文密码）。注意：bootstrap
-    // admin 已彻底移除，addUser 是真实用户的唯一入口。
+    // 0→1 transition detection: users.json does not exist yet (the site has no real users) → this is the first real user
+    // being created, so the break-glass credential file is invalidated at the same time (no plaintext password left behind). Note: bootstrap
+    // admin was removed entirely; addUser is the only entry point for real users.
     const wasEmpty = !existsSync(this.#usersFile);
     const rows = await this.#readDb();
     const isNew = !rows.has(name);
@@ -709,7 +709,7 @@ export class PortalAuthProvider implements AuthProvider, UserManager, BiometricM
           this.#ctx.log(`portal: break-glass credentials cleaned (${credFile}) — first real user created`);
         }
       } catch {
-        // best-effort — 清理失败不影响建号
+        // best-effort — a cleanup failure does not affect user creation
       }
     }
     this.#ctx.log(`portal: user ${name} ${isNew ? "added" : "updated"}`);
@@ -743,7 +743,7 @@ export class PortalAuthProvider implements AuthProvider, UserManager, BiometricM
     const rows = await this.#readDb();
     if (!rows.delete(name)) throw new Error(`user ${name} not registered`);
     await this.#writeDb(rows);
-    // 生物模板随用户删除（templates.json 同步清理，避免孤儿向量）
+    // Biometric templates follow the user on delete (templates.json is cleared too, avoiding orphan vectors)
     const tpl = await this.#readTemplates();
     if (tpl[name]) {
       delete tpl[name];
@@ -752,7 +752,7 @@ export class PortalAuthProvider implements AuthProvider, UserManager, BiometricM
     this.#ctx.log(`portal: user ${name} removed`);
   }
 
-  // —— 生物识别 2FA 管理（BiometricManager，biometric-2fa-design.md §9）——
+  // —— biometric 2FA management (BiometricManager, biometric-2fa-design.md §9) ——
 
   async #readTemplates(): Promise<Record<string, BiometricTemplates>> {
     try {
@@ -785,12 +785,12 @@ export class PortalAuthProvider implements AuthProvider, UserManager, BiometricM
     };
   }
 
-  /** 注册人脸模板：写入 pending（首验门——未验证前登录不可用，对齐
-   *  totpPending 语义）。samples 来自管理界面浏览器采集（128-d 描述子）。 */
+  /** Enroll a face template: written as pending (first-verification gate — unusable for login until verified, matching
+   *  totpPending semantics). samples come from browser capture in the admin UI (128-d descriptors). */
   async biometricEnrollFace(name: string, samples: number[][]): Promise<{ pending: boolean }> {
-    // 管理端直写模板（数据层）——不检查 #bioFace：能力开关属于门户运行配置，
-    // 管理侧预设置不应依赖「先以 biometrics 开一次公开」。模板 pending，
-    // 门户以 biometrics 启动后即可用于登录验证。
+    // The admin side writes templates directly (data layer) — it does not check #bioFace: the capability switch is
+    // portal runtime configuration, so admin pre-setup must not depend on "enable biometrics in public once first".
+    // The template is pending and becomes usable for login verification once the portal starts with biometrics.
     validateUserName(name);
     const rows = await this.#readDb();
     if (!rows.has(name)) throw new Error(`user ${name} not registered`);
@@ -802,7 +802,7 @@ export class PortalAuthProvider implements AuthProvider, UserManager, BiometricM
     return { pending: true };
   }
 
-  /** 验证人脸向量；pending 模板首验成功即转 active（首验门）。 */
+  /** Verify face vectors; a pending template becomes active on first success (first-verification gate). */
   async biometricVerifyFace(name: string, vectors: number[][]): Promise<{ matched: boolean; distance: number }> {
     validateUserName(name);
     const sub = validateFaceSamples(vectors, "vectors");
@@ -828,10 +828,10 @@ export class PortalAuthProvider implements AuthProvider, UserManager, BiometricM
     this.#ctx.log(`portal: ${method} template removed for ${name}`);
   }
 
-  /** 注册语音模板（P2）：3 次朗读（数字串挑战，每次不同）→ 78-d 向量 →
-   *  质量门（两两余弦 ≥ VOICE_ENROLL_MIN_PAIR_SIM）→ pending 首验门。 */
+  /** Enroll a voice template (P2): 3 utterances (different random digit challenges) → 78-d vector →
+   *  quality gate (pairwise cosine ≥ VOICE_ENROLL_MIN_PAIR_SIM) → pending first-verification gate. */
   async biometricEnrollVoice(name: string, utterances: number[][]): Promise<{ pending: boolean }> {
-    // 管理端直写模板（数据层）——不检查 #bioVoice，同 biometricEnrollFace。
+    // The admin side writes templates directly (data layer) — it does not check #bioVoice, same as biometricEnrollFace.
     validateUserName(name);
     const rows = await this.#readDb();
     if (!rows.has(name)) throw new Error(`user ${name} not registered`);
@@ -848,7 +848,7 @@ export class PortalAuthProvider implements AuthProvider, UserManager, BiometricM
     return { pending: true };
   }
 
-  /** 验证语音向量；pending 模板首验成功即转 active。similarity = 两两余弦最大。 */
+  /** Verify voice vectors; a pending template becomes active on first success. similarity = maximum pairwise cosine. */
   async biometricVerifyVoice(name: string, vectors: number[][]): Promise<{ matched: boolean; similarity: number }> {
     validateUserName(name);
     const sub = validateVoiceSamples(vectors, "vectors");
@@ -865,14 +865,14 @@ export class PortalAuthProvider implements AuthProvider, UserManager, BiometricM
     return { matched, similarity: s };
   }
 
-  /** portal /enroll 采集页的一次性注册票（预先设置路径，biometric-2fa-design
-   *  §9.1）：HMAC(SECRET) 无状态签名——子进程用同一 SECRET 验证；10 分钟
-   *  有效。管理 UI 拿到 url 后直接开页面，采集/加密/资产全在 portal 一侧。 */
+  /** One-time enrollment ticket for the portal /enroll capture page (pre-setup path, biometric-2fa-design
+   *  §9.1): a stateless HMAC(SECRET) signature — the child process verifies with the same SECRET; valid for 10
+   *  minutes. Once the admin UI has the url it opens the page directly; capture/encryption/assets all happen on the portal side. */
   async biometricEnrollTicket(name: string, method: "face" | "voice"): Promise<{ token: string; method: string; expiresInMs: number }> {
     if (method !== "face" && method !== "voice") throw new Error(`biometric method ${method} not supported`);
-    // 签票只依赖 secret + 用户库（数据层）——不检查 #bioFace/#bioVoice：
-    // 能力开关属于门户运行配置，管理侧预设置不应依赖「先以 biometrics 开一次公开」。
-    // 若门户未启用该方法，采集页打开时会给出明确提示（子进程侧校验）。
+    // Signing a ticket only needs the secret + user db (data layer) — it does not check #bioFace/#bioVoice:
+    // the capability switch is portal runtime configuration, and admin pre-setup must not depend on "enable biometrics in public once first".
+    // If the portal has not enabled that method, the capture page shows a clear message when opened (verified on the child-process side).
     validateUserName(name);
     const rows = await this.#readDb();
     if (!rows.has(name)) throw new Error(`user ${name} not registered`);
@@ -884,12 +884,12 @@ export class PortalAuthProvider implements AuthProvider, UserManager, BiometricM
 
   // —— TOTP 2FA management ——
 
-  /** 默认 TOTP 标识（authenticator 里显示的 account@issuer）：
-   *  `<name>-<auth>-<site>@<host>` —— 站点各自独立用户库，同用户名在不同
-   *  站点/auth 下必须能区分；user/auth/site 用 `-` 连接成一段 account，
-   *  host 前保留 `@`（也是 otpauth issuer 部分）。host = 该 portal 站点注册
-   *  的第一个 host（用户实际认证的虚拟主机，如 5173-app.example.com）；
-   *  尚无 host 时省略 @host 部分。调用方可在登记时覆盖（label）。 */
+  /** Default TOTP label (account@issuer shown in authenticator apps):
+   *  `<name>-<auth>-<site>@<host>` — each site has its own user store, so the same username in different
+   *  sites/auths must stay distinguishable; user/auth/site are joined with `-` into one account
+   *  segment, keeping `@` before host (which is also the otpauth issuer part). host = the first host
+   *  registered for this portal site (the vhost the user actually authenticates against, e.g. 5173-app.example.com);
+   *  the @host part is omitted while no host exists yet. Callers can override it at registration (label). */
   defaultTotpLabel(name: string): string {
     const host = this.#hosts.keys().next().value;
     const base = `${name}-${this.type}-${this.site}`;
@@ -897,8 +897,8 @@ export class PortalAuthProvider implements AuthProvider, UserManager, BiometricM
   }
 
   /** Enroll TOTP for a user. Returns the base32 secret + otpauth URL.
-   *  `label` 为 authenticator 显示的标识（account@issuer），缺省用
-   *  defaultTotpLabel()；纯展示用途（校验只认 secret），可任意自定义。 */
+   *  `label` is the identifier shown in authenticator apps (account@issuer); it defaults to
+   *  defaultTotpLabel(). It is display-only (verification only looks at the secret) and may be customized freely. */
   async totpEnroll(name: string, label?: string): Promise<{ secret: string; otpauthUrl: string; label: string }> {
     const rows = await this.#readDb();
     const rec = rows.get(name);
@@ -910,7 +910,7 @@ export class PortalAuthProvider implements AuthProvider, UserManager, BiometricM
     rec.totpPending = secret;
     await this.#writeDb(rows);
     const finalLabel = (label ?? "").trim() || this.defaultTotpLabel(name);
-    // issuer = host 部分（最后一个 @ 之后），authenticator 按 issuer 分组/展示
+    // issuer = the host part (after the last @); authenticators group/display by issuer
     const issuer = finalLabel.includes("@") ? finalLabel.slice(finalLabel.lastIndexOf("@") + 1) : finalLabel;
     this.#ctx.log(`portal: TOTP enrolled for ${name} (label ${finalLabel})`);
     return {
@@ -1025,9 +1025,9 @@ function waitTcp(port: number, timeoutMs: number, host = "127.0.0.1"): Promise<v
   });
 }
 
-/** voice 特征维度：13 MFCC × (Δ+ΔΔ 每帧 39 维) × (mean+std) = 78。 */
+/** Voice feature dimension: 13 MFCC × (Δ+ΔΔ, 39 dims per frame) × (mean+std) = 78. */
 export const VOICE_DIM = 78;
-/** voice 样本校验：1..5 组，每组恰 VOICE_DIM 个有限数（MFCC 量级宽松）。 */
+/** Validate voice samples: 1..5 groups, each exactly VOICE_DIM finite numbers (loose MFCC magnitude bounds). */
 export function validateVoiceSamples(samples: unknown, what = "samples"): number[][] {
   if (!Array.isArray(samples) || samples.length < 1 || samples.length > 5) {
     throw new Error(`${what}: expected 1-5 vectors`);
@@ -1043,7 +1043,7 @@ export function validateVoiceSamples(samples: unknown, what = "samples"): number
     return v as number[];
   });
 }
-/** 余弦相似度。 */
+/** Cosine similarity. */
 export function cosineSim(a: number[], b: number[]): number {
   let dot = 0;
   let na = 0;
@@ -1055,7 +1055,7 @@ export function cosineSim(a: number[], b: number[]): number {
   }
   return na && nb ? dot / (Math.sqrt(na) * Math.sqrt(nb)) : 0;
 }
-/** voice 匹配：注册向量 × 提交向量余弦取最大（≥ threshold 视为同一人）。 */
+/** Voice match: maximum cosine between enrollment and submitted vectors (≥ threshold means the same person). */
 export function voiceSimilarity(enroll: number[][], submit: number[][]): number {
   let best = -1;
   for (const e of enroll) {
@@ -1066,8 +1066,8 @@ export function voiceSimilarity(enroll: number[][], submit: number[][]): number 
   }
   return best;
 }
-/** voice 注册质量门：样本两两余弦最小值（现场一致性——噪声环境/他人代录
- *  会拉低；低于 floor 的模板直接拒绝，防止写入永远验证不过的模板）。 */
+/** Voice enrollment quality gate: minimum pairwise cosine among samples (on-site consistency — noisy environments or a stand-in
+ *  recording lower it; templates below the floor are rejected outright, so we never store one that can never verify). */
 export const VOICE_ENROLL_MIN_PAIR_SIM = 0.85;
 export function voiceEnrollQuality(vectors: number[][]): number {
   let min = 1;
@@ -1080,8 +1080,8 @@ export function voiceEnrollQuality(vectors: number[][]): number {
   return min;
 }
 
-// 页面公共 JS（纯文本常量，生成时 JSON.stringify 注入）：字节转换 + 混合加密
-// （AES-256-GCM 载荷 + RSA-OAEP 包裹密钥，§7.2）+ MFCC 78-d 提取（零依赖）。
+// Shared page JS (plain-text constants, injected as JSON.stringify at generation time): byte conversion + hybrid encryption
+// (AES-256-GCM payload + RSA-OAEP wrapped key, §7.2) + MFCC 78-d extraction (zero dependencies).
 export const PAGE_CRYPTO_JS = `
 function b2u(b){var u=new Uint8Array(b.length);for(var i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return u.buffer;}
 function u2b(u){var s="";for(var i=0;i<u.length;i++)s+=String.fromCharCode(u[i]);return btoa(s);}
@@ -1196,20 +1196,20 @@ const DEPLOY = process.env.DEPLOY_BASE_PATH || "";
 const POLICY_FILE = process.env.POLICY_FILE || "";
 const POLICY_DEFAULT = process.env.POLICY_DEFAULT || "one_factor";
 const SECURE = process.env.SECURE === "1";
-// 信任上游代理转发（authonly 经外部 nginx 转发时开）：仅当连接来自回环
-// （本机 nginx）才采信 X-Forwarded-For 的最后一个 IP（nginx 追加的真实
-// 客户端地址；客户端伪造的前缀项被越过），使 per-IP 封禁作用于真实来源。
-// 缺省关闭：直连模式（无代理头）用 socket 地址，行为不变。
+// Trust upstream proxy forwarding (enabled in auth-only mode behind an external nginx): only when the connection comes from loopback
+// (the local nginx) is the last IP of X-Forwarded-For trusted (the real client address appended by nginx;
+// forged prefix entries are skipped), so per-IP bans apply to the real source.
+// Off by default: direct mode (no proxy headers) uses the socket address and behavior is unchanged.
 const TRUST_PROXY = process.env.TRUST_PROXY === "1";
-// 恒时登录校验（防用户名/密码枚举的响应时间侧信道）：无论目标用户是否存在，
-// 都执行一次成本相同的 scrypt。虚拟用户盐 + 哈希同为 64 字节派生，仅作比对
-// 垫片永不匹配。scrypt 成本参数由 hashPassword 侧固定（N=16384,r=8,p=1，
-// 64 字节输出）——这里用同一参数派生，成本一致。
+// Constant-time login verification (defends against username/password enumeration through response timing): whether or not the target user
+// exists, the same-cost scrypt is executed. The dummy user's salt + hash are both 64-byte derived values used only as a comparison
+// shim that never matches. scrypt cost parameters are fixed on the hashPassword side (N=16384, r=8, p=1,
+// 64-byte output) — the same parameters are derived here, so the cost is identical.
 const DUMMY_SALT = "st-dummy-salt-0000000000000000";
 const DUMMY_HASH = scryptSync("st-dummy-password", DUMMY_SALT, 64).toString("hex");
-// break-glass 初始用户（仅站点 0 个真实用户时可登录；不验证 2FA；站点一旦出现
-// 任意用户即失效——登录拒绝 + 已签发初始会话一并作废）。密码以 scrypt 哈希比对，
-// salt 每次进程启动随机（同一密码跨重启不可重放）。
+// break-glass initial user (can sign in only while the site has 0 real users; 2FA is not checked; once any real user
+// exists it is dead — login rejected and issued initial sessions invalidated together). The password is compared as a scrypt hash;
+// the salt is random per process start (the same password cannot be replayed across restarts).
 const INITIAL_USER = process.env.INITIAL_USER || "";
 const INITIAL_PASSWORD = process.env.INITIAL_PASSWORD || "";
 const INITIAL_SALT = randomBytes(16).toString("hex");
@@ -1220,16 +1220,16 @@ function siteHasUsers() {
 const COOKIE = "st_portal${site === "default" ? "" : "_" + site}_session";
 const COOKIE2 = "st_portal${site === "default" ? "" : "_" + site}_2fa";
 const SITE = ${JSON.stringify(site)};
-// justget/browser 版本（页面拼缓存参数用；随库升级变更）
+// justget/browser version (the page builds cache parameters with it; changes with library upgrades)
 const JGVER = ${JSON.stringify(justgetVer)};
-// face 资产配置（浏览器竞速下载用：CDN URL 模板 + sha256 校验清单）
+// face asset configuration (for browser racing downloads: CDN URL templates + sha256 verification manifest)
 const FACE_CFG = JSON.parse(${JSON.stringify(faceAssetsJson)});
-// 会话/记住我 TTL 与 2FA 复验周期（biometric-2fa-design.md §5）——父进程按
-// opts 计算后经 env 注入；缺省 7d / 365d / 52d（= 365/7，最小 1 天）。
+// Session/remember-me TTL and the 2FA re-verification period (biometric-2fa-design.md §5) — the parent process
+// computes them from opts and injects them through env; defaults 7d / 365d / 52d (= 365/7, minimum 1 day).
 const TTL_MS = Number(process.env.TTL_MS) || 7 * 24 * 3600 * 1000;
 const REMEMBER_TTL_MS = Number(process.env.REMEMBER_TTL_MS) || 365 * 24 * 3600 * 1000;
 const GRACE_MS = Number(process.env.GRACE_MS) || 52 * 24 * 3600 * 1000;
-// 生物识别（P1: face）——模板/资产/阈值经 env 注入（biometric-2fa-design.md §7）
+// Biometrics (P1: face) — templates/assets/thresholds are injected through env (biometric-2fa-design.md §7)
 const TEMPLATES_FILE = process.env.TEMPLATES_FILE || "";
 const FACE_ENABLED = process.env.FACE_ENABLED === "1";
 const FACE_THRESHOLD = Number(process.env.FACE_THRESHOLD) || 0.6;
@@ -1252,7 +1252,7 @@ function loadUsers() {
   }
 }
 
-// 生物识别模板（templates.json，父进程管理 API 原子写；此处只读、逐请求）
+// Biometric templates (templates.json, atomically written by the parent's management API; read-only here, per request)
 function loadTemplates() {
   try {
     return JSON.parse(readFileSync(TEMPLATES_FILE, "utf8"));
@@ -1260,8 +1260,8 @@ function loadTemplates() {
     return {};
   }
 }
-// /enroll 采集页写入（登录时自助注册/票注册）——与父进程同一原子写模式
-// （tmp + chmod 600 + rename；父进程管理 API 可能并发写同一文件）
+// Written by the /enroll capture page (self-enrollment or ticket enrollment at login) — the same atomic write pattern as the parent
+// (tmp + chmod 600 + rename; the parent's management API may write the same file concurrently)
 function writeTemplates(rows) {
   const tmp = TEMPLATES_FILE + "." + process.pid + ".tmp";
   writeFileSync(tmp, JSON.stringify(rows, null, 2), "utf8");
@@ -1275,9 +1275,9 @@ function sign(payload) {
 
 function issueSession(name, cookieName = COOKIE, ttl = TTL_MS, twoFactorAt = 0, initial = false) {
   // cookieName is mixed into the payload so a 2FA ticket can never be
-  // replayed as a full session cookie (or vice versa). twoFactorAt = 最近一次
-  // 2FA 完成时刻（".2fa:<epochMs>"后缀）——探针按 GRACE_MS 复验（remember me）。
-  // initial = break-glass 初始会话（".init:1" 后缀）——站点一旦有用户即失效。
+  // replayed as a full session cookie (or vice versa). twoFactorAt = the most recent
+  // 2FA completion time (a ".2fa:<epochMs>" suffix) — the probe re-verifies by GRACE_MS (remember me).
+  // initial = the break-glass initial session (a ".init:1" suffix) — invalid as soon as the site has a user.
   const payload = String(Date.now() + ttl) + "." + cookieName + "." + name
     + (initial ? ".init:1" : "")
     + (twoFactorAt ? ".2fa:" + twoFactorAt : "");
@@ -1353,10 +1353,10 @@ function verifyTotp(secretB32, code) {
   return false;
 }
 
-// —— 2FA 方法抽象（biometric-2fa-design.md §6）————————————————
-// P0：totp 唯一内置方法；face/voice 在 P1/P2 加入（availableMethods 挂勾 +
-// 专属页/路由）。方法页共享同一 COOKIE2 票据，全部 POST /login/2fa，body
-// 带 method 字段区分（缺省 totp，向后兼容旧表单）。
+// —— 2FA method abstraction (biometric-2fa-design.md §6) ————————————————
+// P0: totp is the only built-in method; face/voice arrive in P1/P2 (availableMethods hooks +
+// dedicated pages/routes). Method pages share the same COOKIE2 ticket; every POST goes to /login/2fa with the body
+// carrying a method field to disambiguate (default totp, backward compatible with old forms).
 const METHOD_LABELS = { totp: "Authenticator app (TOTP)", face: "Face recognition", voice: "Voice recognition" };
 function availableMethods(name, rec) {
   const out = [];
@@ -1372,7 +1372,7 @@ function availableMethods(name, rec) {
   return out;
 }
 
-// voice 挑战（随机 6 位数字 + nonce 单次消费；digits 展示给用户朗读）
+// Voice challenge (random 6 digits + a single-use nonce; digits are shown for the user to read aloud)
 const voiceChallenges = new Map();
 const VOICE_CHALLENGE_TTL = 5 * 60_000;
 function issueVoiceChallenge(name) {
@@ -1403,12 +1403,12 @@ function voiceEnrollQuality(vectors) {
     for (let j = i + 1; j < vectors.length; j++) { const s = cosineSim(vectors[i], vectors[j]); if (s < min) min = s; }
   return min;
 }
-// voice 向量校验：恰 78 个有限数（MFCC 量级宽松）
+// Voice vector validation: exactly 78 finite numbers (loose MFCC magnitude bounds)
 function validVoiceVec(v) {
   return Array.isArray(v) && v.length === 78 && v.every(function (x) { return typeof x === "number" && Number.isFinite(x) && Math.abs(x) <= 1e6; });
 }
-// 注册票验证（父进程 biometricEnrollTicket 的 HMAC 签名；单次消费用内存
-// Map token→expiry，超 256 条时清扫过期项——防无界增长）
+// Enrollment ticket verification (HMAC-signed by the parent's biometricEnrollTicket; single use via an in-memory
+// Map token→expiry, sweeping expired entries above 256 — preventing unbounded growth)
 const usedTickets = new Map();
 function sweepUsedTickets() {
   if (usedTickets.size <= 256) return;
@@ -1425,7 +1425,7 @@ function verifyEnrollTicket(token) {
   const b = Buffer.from(expect);
   if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
   sweepUsedTickets();
-  if (usedTickets.has(String(token))) return null; // 单次使用
+  if (usedTickets.has(String(token))) return null; // single use
   try {
     const d = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
     if (!d || !d.n || !d.m || !d.e || d.e < Date.now()) return null;
@@ -1435,8 +1435,8 @@ function verifyEnrollTicket(token) {
   }
 }
 
-// face 挑战 nonce（页面渲染时签发，5 分钟单次使用——payload 必须携带，
-// 重放旧 payload 时 nonce 已消费/过期 → 拒绝）
+// Face challenge nonce (issued when the page renders, single-use for 5 minutes — the payload must carry it;
+// replaying an old payload finds the nonce consumed/expired → rejected)
 const faceChallenges = new Map();
 const FACE_CHALLENGE_TTL = 5 * 60_000;
 function issueFaceChallenge(name) {
@@ -1449,7 +1449,7 @@ function cleanupFaceChallenges() {
   const now = Date.now();
   for (const [n, c] of faceChallenges) if (c.expires < now) faceChallenges.delete(n);
 }
-// face 匹配距离（与父进程 faceDistance 同式）：注册向量 × 提交向量两两欧氏取最小
+// Face match distance (same formula as the parent's faceDistance): minimum pairwise Euclidean distance between enrollment and submitted vectors
 function faceDistance(enroll, submit) {
   let best = Infinity;
   for (const e of enroll) {
@@ -1500,8 +1500,8 @@ function totpPage(next, error, host, remember = false, altMethods = []) {
     + alt
     + '</form>'
     + '<div id="busy"><div class="card"><div class="spin"></div><p class="t">Verifying…</p><p>Please wait</p></div></div>'
-    // 只收数字、满 6 位自动提交（submit 事件仍触发 spinner 过渡层；
-    // 按钮保留作为无 JS 兜底）。TOTP 固定 6 位纯数字（RFC 6238 默认）。
+    // Accept digits only and auto-submit at 6 (the submit event still triggers the spinner transition;
+    // the button stays as a no-JS fallback). TOTP is always 6 numeric digits (RFC 6238 default).
     + '<script>var f=document.querySelector("form");if(f)f.addEventListener("submit",function(){var o=document.getElementById("busy");if(o)o.style.display="flex";var b=f.querySelector("button");if(b){b.disabled=true;b.textContent="Verifying…";}});var i=document.querySelector("input[name=code]");if(i)i.addEventListener("input",function(){this.value=[...this.value].filter(function(c){return c>="0"&&c<="9"}).join("").slice(0,6);if(this.value.length===6&&f)f.submit();});</script>'
     + '</body></html>';
 }
@@ -1556,8 +1556,8 @@ function clearFailures(account, ip) {
   saveBrute(b);
 }
 
-// 真实客户端 IP（封禁用）：socket 回环 + TRUST_PROXY → 取 X-Forwarded-For
-// 最后一项（nginx $proxy_add_x_forwarded_for 追加的真实远端）；否则 socket 地址。
+// Real client IP (for bans): socket loopback + TRUST_PROXY → take the last entry of X-Forwarded-For
+// (the real remote appended by nginx $proxy_add_x_forwarded_for); otherwise the socket address.
 function clientIp(req) {
   const sock = String(req.socket.remoteAddress || "").replace(/^::ffff:/, "");
   if (!TRUST_PROXY || (sock !== "127.0.0.1" && sock !== "::1")) return sock;
@@ -1602,8 +1602,8 @@ function decryptRaw(keyId, encryptedB64) {
 function decryptPassword(keyId, encryptedB64) {
   return decryptRaw(keyId, encryptedB64).toString("utf8");
 }
-// 混合解密（face 向量 payload 远超 RSA-OAEP 190B 上限）：RSA 包裹一次性
-// AES-256-GCM 密钥，载荷走 AES（WebCrypto 的 AES-GCM 输出尾部含 16B tag）
+// Hybrid decryption (face vector payloads far exceed the RSA-OAEP 190B limit): RSA wraps a one-time
+// AES-256-GCM key, and the payload travels over AES (WebCrypto's AES-GCM output carries a 16B tag at the end)
 function decryptHybrid(keyId, wrappedB64, ivB64, dataB64) {
   const aesRaw = decryptRaw(keyId, wrappedB64);
   const buf = Buffer.from(dataB64, "base64");
@@ -1675,16 +1675,16 @@ function html(next, error, keyId, publicKey, host) {
     + '</body></html>';
 }
 
-// 2FA 方法选择页（多方法时）+ 零方法错误页。按钮为链接（GET /login/2fa?m=…），
-// 票据仍走 COOKIE2 cookie——无需表单。
+// 2FA method selection page (with several methods) + the zero-method error page. Buttons are links (GET /login/2fa?m=…),
+// and the ticket still travels in the COOKIE2 cookie — no form needed.
 function chooserPage(next, methods, remember, host, error, enrollMethods) {
   const err = error ? '<p style="color:#c0392b">' + error + "</p>" : "";
   const btns = (methods || []).map(function (m) {
     return '<a class="m" href="' + BASE + "/login/2fa?m=" + m + "&next=" + encodeURIComponent(next) + (remember ? "&r=1" : "") + '">'
       + METHOD_LABELS[m] + "</a>";
   }).join("");
-  // 零方法时可注册方法的「立即设置」入口（登录时自助注册，§9.1：
-  // 仅零方法账户开放——已有方法者必须先过既有因子，防密码窃贼自助加因子）
+  // "Set it up now" entry for registrable methods when there are none (self-enrollment at login, §9.1:
+  // open only to zero-method accounts — accounts with an existing method must pass it first, preventing a password thief from adding a factor)
   const enrolls = (!methods || !methods.length) && enrollMethods && enrollMethods.length
     ? '<p class="hint" style="margin-top:1.2rem">No 2FA yet — set one up now:</p>'
       + enrollMethods.map(function (m) {
@@ -1707,9 +1707,9 @@ function chooserPage(next, methods, remember, host, error, enrollMethods) {
     + '</main></body></html>';
 }
 
-// face 验证页（biometric-2fa-design.md §7.2）：浏览器本地提取 128-d 向量
-// （face-api.js + 3 模型从本站 assets 加载，原始画面不出设备），眨眼活体
-// 断言（EAR），JSON{nonce,vectors,blinked} 一次性 RSA-OAEP 加密上传。
+// Face verification page (biometric-2fa-design.md §7.2): the browser extracts the 128-d vector locally
+// (face-api.js + 3 models loaded from this site's assets; raw frames never leave the device), a blink liveness
+// assertion (EAR), and a one-time RSA-OAEP encrypted upload of JSON{nonce,vectors,blinked}.
 function facePage(next, error, host, remember, nonce, keyId, publicKey, altMethods, action, extra) {
   const err = error ? '<p style="color:#c0392b">' + error + "</p>" : "";
   const formAction = action || BASE + "/login/2fa";
@@ -1845,8 +1845,8 @@ function facePage(next, error, host, remember, nonce, keyId, publicKey, altMetho
 
 const PAGE_CRYPTO_JS = ${JSON.stringify(PAGE_CRYPTO_JS)};
 
-// voice 验证页（§8.3）：展示随机数字挑战 → 录音 → 浏览器 MFCC 提取 78-d
-// → 混合加密上传。录音手动开始/停止（最大 8s），MediaRecorder 采集。
+// Voice verification page (§8.3): shows a random digit challenge → records → extracts the 78-d MFCC in the browser
+// → hybrid-encrypted upload. Recording is started/stopped manually (max 8s), captured with MediaRecorder.
 function voicePage(next, error, host, remember, nonce, digits, keyId, publicKey, altMethods) {
   const err = error ? '<p style="color:#c0392b">' + error + "</p>" : "";
   const alt = altMethods && altMethods.length > 1
@@ -1911,8 +1911,8 @@ function voicePage(next, error, host, remember, nonce, digits, keyId, publicKey,
     + '</script></body></html>';
 }
 
-// voice 注册页（3 轮数字挑战）：每轮录音→提取 78-d；3 轮统一提交 /enroll
-// （rounds:[{nonce,vector}×3]）。登录时路径靠 cookie，票路径带 t。
+// Voice enrollment page (3 rounds of digit challenges): each round records → extracts 78-d; all 3 are submitted to /enroll at once
+// (rounds:[{nonce,vector}×3]). The login path relies on the cookie; the ticket path carries t.
 function enrollVoicePage(next, error, host, remember, keyId, publicKey, ch1, ticket, action, altMethods) {
   const err = error ? '<p style="color:#c0392b">' + error + "</p>" : "";
   const T = ticket ? JSON.stringify(ticket) : "";
@@ -1991,7 +1991,7 @@ function enrollVoicePage(next, error, host, remember, keyId, publicKey, ch1, tic
     + '</script></body></html>';
 }
 
-// 注册完成页（票路径）：采集页独立窗口直接关闭即可
+// Enrollment-complete page (ticket path): the standalone capture window can simply be closed
 function enrollDonePage(method) {
   return '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Done</title>'
     + '<style>body{font-family:system-ui;display:flex;min-height:90vh;align-items:center;justify-content:center;background:#f4f5f7}main{background:#fff;padding:2.5rem;border-radius:12px;box-shadow:0 2px 12px rgba(0,0,0,.08);text-align:center}p{color:#555}</style>'
@@ -1999,12 +1999,12 @@ function enrollDonePage(method) {
     + '<p>You can close this tab and sign in with your ' + (method === "face" ? "face" : "voice") + '.</p></main></body></html>';
 }
 
-/** 登录后跳转目标白名单：仅本站相对路径（以 / 开头且非 // 协议相对）。
- *  next 来自 URL 参数——不校验则 https://portal/login?next=https://evil.com
- *  登录成功即开放跳转（钓鱼）。 */
+/** Post-login redirect target allowlist: only site-relative paths (starting with / and not // protocol-relative).
+ *  next comes from a URL parameter — without validation https://portal/login?next=https://evil.com
+ *  would open a redirect as soon as login succeeds (phishing). */
 function safeNext(next) {
-  // charCode 判断避免模板转义（server.mjs 生成走模板字符串，字面反斜杠会被
-  // 转义破坏）：拒绝协议相对（//）与 Windows 变体（/\\）开头的跳转。
+  // charCode checks avoid template escaping issues (server.mjs generates through template strings, where literal backslashes
+  // get mangled by escaping): reject protocol-relative (//) and Windows-variant (/\\) prefixes.
   if (typeof next !== "string" || next.charCodeAt(0) !== 47 || next.charCodeAt(1) === 47 || next.charCodeAt(1) === 92) return DEPLOY || "/";
   return next;
 }
@@ -2027,14 +2027,14 @@ createServer((req, res) => {
     const cookie = (req.headers.cookie || "").split(";").map((c) => c.trim())
       .find((c) => c.startsWith(COOKIE + "="));
     const sess = cookie ? verifySession(cookie.slice(COOKIE.length + 1)) : null;
-    // 先查会话:未登录一律 401(启动探测依赖此);deny 策略在会话校验之后才 403
+    // Check the session first: unauthenticated is always 401 (startup probes depend on it); the deny policy 403s only after session validation
     if (!sess) {
       res.writeHead(401, { "Content-Type": "text/plain" });
       res.end("unauthorized");
       return;
     }
-    // break-glass 初始会话：站点一旦出现任意真实用户即作废（严格保证期间没有
-    // 真实用户）；未作废时豁免 2FA（初始用户不验证 2FA）。
+    // break-glass initial session: invalid as soon as the site has any real user (strictly guaranteeing there are no
+    // real users during that period); while valid it bypasses 2FA (the initial user does not verify 2FA).
     if (sess.initial && siteHasUsers()) {
       res.writeHead(401, { "Content-Type": "text/plain" });
       res.end("initial session expired — site now has users");
@@ -2042,20 +2042,20 @@ createServer((req, res) => {
     }
     const policy = hostPolicy((req.headers.host || "").split(":")[0]);
     if (policy === "deny") {
-      // 已登录也拒绝(策略级拒绝)——gateway 403 直达,不再 302 登录页
+      // Even a logged-in user is rejected (policy-level denial) — the gateway 403s directly, no 302 to the login page
       res.writeHead(403, { "Content-Type": "text/plain" });
       res.end("denied by policy");
       return;
     }
     if (policy === "two_factor" && !sess.initial && (!sess.twoFactorAt || Date.now() - sess.twoFactorAt > GRACE_MS)) {
-      // 2FA 复验周期（remember me 可信设备）：周期外一律 401——nginx 302 回
-      // 登录页后，GET /login 识别“会话有效但 2FA 过期”直接放行到 2FA 步骤页
+      // 2FA re-verification period (remember-me trusted device): outside it, always 401 — after nginx 302s back to
+      // the login page, GET /login sees "session valid but 2FA expired" and goes straight to the 2FA step page
       res.writeHead(401, { "Content-Type": "text/plain" });
       res.end("2fa required");
       return;
     }
-    // ?who=1：登录信息按钮数据源（JSON 回显本会话用户名/displayName/provider
-    // /登出 URL——用户名不进注入 HTML（防 XSS），由按钮 JS 运行时取此端点）。
+    // ?who=1: data source for the login info button (JSON echoing this session's username/displayName/provider
+    // /logout URL — the username never enters injected HTML (XSS), the button JS fetches this endpoint at runtime).
     if (url.searchParams.get("who") === "1") {
       const users = loadUsers();
       const rec = users[sess.name];
@@ -2073,8 +2073,8 @@ createServer((req, res) => {
     return;
   }
 
-  // 登出（登录信息按钮「退出登录」目标）：清主会话 + 2FA 中间票，回登录页。
-  // GET 可接受（登出只作用于请求者自己的会话，业界通行如 authelia）。
+  // Logout (the login info button's "sign out" target): clears the main session + the 2FA intermediate ticket, back to the login page.
+  // GET is acceptable (logout only affects the requester's own session; common practice, e.g. authelia).
   if (url.pathname === BASE + "/logout" && req.method === "GET") {
     const next = url.searchParams.get("next") || DEPLOY || "/";
     res.writeHead(302, {
@@ -2090,15 +2090,15 @@ createServer((req, res) => {
 
   if (url.pathname === BASE + "/login" && req.method === "GET") {
     const next = url.searchParams.get("next") || DEPLOY || "/";
-    // remember me（可信设备）复验路径：会话有效但 2FA 复验周期已过 → 跳过
-    // 密码、直接发 COOKIE2 票据进 2FA 步骤页；会话完全满足策略 → 直达 next。
-    // remember 属性延续：旧会话剩余寿命 > TTL_MS → 原本是 remember 会话。
+    // remember me (trusted device) re-verification path: the session is valid but the 2FA re-verification period has passed → skip
+    // the password and issue a COOKIE2 ticket straight into the 2FA step page; a session that fully satisfies the policy goes straight to next.
+    // remember attribute continuity: remaining lifetime > TTL_MS → it was a remember session.
     const sc = (req.headers.cookie || "").split(";").map((c) => c.trim()).find((c) => c.startsWith(COOKIE + "="));
     const sess = sc ? verifySession(sc.slice(COOKIE.length + 1)) : null;
     if (sess && !(sess.initial && siteHasUsers())) {
       const policy = hostPolicy((req.headers.host || "").split(":")[0]);
       if (policy === "two_factor") {
-        // break-glass 初始会话：不验证 2FA（站点无用户时直接 next）
+        // break-glass initial session: no 2FA verification (go straight to next while the site has no users)
         if (sess.initial) {
           res.writeHead(302, { Location: safeNext(next) });
           res.end();
@@ -2157,20 +2157,20 @@ createServer((req, res) => {
       }
       const users = loadUsers();
       const rec = users[name];
-      // 恒时比对：用户不存在时也执行一次 scrypt（DUMMY_SALT/HASH 同为 64 字节
-      // scrypt 派生，成本一致）——neither 报错路径可被时间差区分用户是否存在。
+      // Constant-time comparison: run the same scrypt even when the user does not exist (DUMMY_SALT/HASH are both 64-byte
+      // scrypt derivations, so the cost matches) — no error path reveals user existence through timing.
       const salt = rec ? rec.salt : DUMMY_SALT;
       const expect = Buffer.from(rec ? rec.hash : DUMMY_HASH, "hex");
       const got = scryptSync(password, salt, 64);
       const bad = expect.length !== got.length || !timingSafeEqual(expect, got);
-      // break-glass 初始用户：仅当站点 0 个真实用户 + 用户名/密码匹配才放行
-      // （不入库、不验证 2FA）。站点一旦出现任意真实用户即无效。
+      // break-glass initial user: allowed only when the site has 0 real users and the username/password match
+      // (not stored in the db, no 2FA). Invalid as soon as any real user exists on the site.
       if (bad && INITIAL_USER && name === INITIAL_USER && !siteHasUsers()) {
         const e = Buffer.from(INITIAL_HASH, "hex");
         const g = scryptSync(password, INITIAL_SALT, e.length);
         if (e.length === g.length && timingSafeEqual(e, g)) {
           clearFailures(name, ip);
-          // initial 标记会话：authz 侧站点出现用户即 401 作废
+          // initial-marked session: the authz side treats it as 401 once the site has a user
           setSession(res, name, next, COOKIE, TTL_MS, 0, true);
           return;
         }
@@ -2182,15 +2182,15 @@ createServer((req, res) => {
         return;
       }
       clearFailures(name, ip);
-      // 2FA 方法选择（biometric-2fa-design.md §6）：0 个方法 & 非 two_factor
-      // → 1FA 会话（remember 不延长弱会话）；0 个 & two_factor → 错误页；
-      // 1 个 → 直达方法页；多个 → chooser。票据固定 5 分钟，remember 随
-      // 隐藏字段透传到最终 setSession。
+      // 2FA method selection (biometric-2fa-design.md §6): 0 methods and not two_factor
+      // → 1FA session (remember never extends weak sessions); 0 methods and two_factor → error page;
+      // 1 method → straight to its page; several → chooser. Tickets last 5 minutes, and remember is passed through
+      // hidden fields to the final setSession.
       const policy = hostPolicy((req.headers.host || "").split(":")[0]);
       const methods = availableMethods(name, rec);
       const remember = params.get("remember") === "1";
       if (!methods.length && policy !== "two_factor") {
-        setSession(res, name, next); // 1FA：默认 TTL（remember 不适用）
+        setSession(res, name, next); // 1FA: default TTL (remember does not apply)
         return;
       }
       const tmp = issueSession(name, COOKIE2, 5 * 60_000);
@@ -2218,7 +2218,7 @@ createServer((req, res) => {
     return;
   }
 
-  // 2FA step page: GET renders（chooser / 单方法直达，免密码复验路径也走这）
+  // 2FA step page: GET renders (chooser / single method direct, the password-free re-verification path also comes here)
   if (url.pathname === BASE + "/login/2fa" && req.method === "GET") {
     const next = url.searchParams.get("next") || DEPLOY || "/";
     const m = url.searchParams.get("m") || "";
@@ -2227,8 +2227,8 @@ createServer((req, res) => {
       .find((c) => c.startsWith(COOKIE2 + "="));
     const sess2 = cookie ? verifySession(cookie.slice(COOKIE2.length + 1), COOKIE2) : null;
     if (!sess2) {
-      // 票据缺失/过期 → 回密码页（正常登录流程从 POST /login 直出方法页，
-      // 不经此分支）
+      // Ticket missing/expired → back to the password page (the normal login flow goes from POST /login straight to the method page,
+      // not through this branch)
       res.writeHead(302, { Location: BASE + "/login?next=" + encodeURIComponent(next) });
       res.end();
       return;
@@ -2251,7 +2251,7 @@ createServer((req, res) => {
       const ch = issueVoiceChallenge(sess2.name);
       res.end(voicePage(next, "", req.headers.host || "", remember, ch.nonce, ch.digits, keyId, publicKey, methods));
     } else {
-      // 多方法未选 → chooser（附带零方法时的「立即设置」入口）
+      // Several methods and none selected → chooser (with the "set it up now" entry when there are none)
       const em = (!methods.length && FACE_ENABLED) || (!methods.length && VOICE_ENABLED)
         ? (FACE_ENABLED && VOICE_ENABLED ? ["face", "voice"] : FACE_ENABLED ? ["face"] : ["voice"]) : [];
       res.end(chooserPage(next, methods, remember, req.headers.host || "", "", em));
@@ -2259,7 +2259,7 @@ createServer((req, res) => {
     return;
   }
 
-  // 2FA verify: POST /login/2fa，body 带 method 区分（缺省 totp，向后兼容）
+  // 2FA verify: POST /login/2fa, the body's method field disambiguates (default totp, backward compatible)
   if (url.pathname === BASE + "/login/2fa" && req.method === "POST") {
     let body = "";
     req.on("data", (c) => (body += c));
@@ -2278,9 +2278,9 @@ createServer((req, res) => {
         return;
       }
       if (method === "face") {
-        // 人脸第二因子（biometric-2fa-design.md §7.3/§7.4）：一次性 RSA 解密
-        // payload → nonce 单次消费 → 向量形状校验 → 阈值匹配（L2 距离）。
-        // 眨眼断言是客户端证据（v1 已知残余风险，锁定更严：3 次/15min）。
+        // Face as the second factor (biometric-2fa-design.md §7.3/§7.4): one-time RSA decryption of the
+        // payload → single-use nonce → vector shape validation → threshold match (L2 distance).
+        // The blink assertion is client-side evidence (a known v1 residual risk; lockout is stricter: 3/15min).
         if (!FACE_ENABLED) {
           res.writeHead(400, { "Content-Type": "text/html; charset=utf-8" });
           res.end(chooserPage(next, availableMethods(name, loadUsers()[name]), remember, req.headers.host || "", "Face verification is not enabled on this portal."));
@@ -2324,7 +2324,7 @@ createServer((req, res) => {
         const th = (face && face.threshold) || FACE_THRESHOLD;
         const d = vecOk && face ? faceDistance(face.vectors, vectors) : Infinity;
         if (!vecOk || !face || d > th) {
-          recordFailure("bio-face:" + name, ip, 3); // 比密码更严：3 次封禁 15min
+          recordFailure("bio-face:" + name, ip, 3); // stricter than passwords: 3 failures ban for 15min
           res.writeHead(401, { "Content-Type": "text/html; charset=utf-8" });
           const { keyId: k2, publicKey: p2 } = issueRsaKey();
           res.end(facePage(
@@ -2339,8 +2339,8 @@ createServer((req, res) => {
         return;
       }
       if (method === "voice") {
-        // 语音第二因子（§8.3）：nonce 单次消费 + 数字挑战 + 78-d 向量余弦匹配。
-        // 注：不校验读出内容（v1 限制，§8.4）——锁定 3 次/15min 与 face 同严。
+        // Voice as the second factor (§8.3): single-use nonce + digit challenge + 78-d vector cosine match.
+        // Note: the spoken content is not verified (v1 limitation, §8.4) — the 3/15min lockout is as strict as face's.
         if (!VOICE_ENABLED) {
           res.writeHead(400, { "Content-Type": "text/html; charset=utf-8" });
           res.end(chooserPage(next, availableMethods(name, loadUsers()[name]), remember, req.headers.host || "", "Voice verification is not enabled on this portal."));
@@ -2411,18 +2411,18 @@ createServer((req, res) => {
         return;
       }
       clearFailures(name, ip);
-      // 2FA 完成会话：remember → 365d（可配）否则默认 TTL；twoFactorAt=now
-      // 供探针按 GRACE_MS 复验（免密码直跳 2FA 页的周期也由此重新起算）
+      // 2FA-completed session: remember → 365d (configurable), otherwise the default TTL; twoFactorAt=now
+      // lets the probe re-verify by GRACE_MS (the period for skipping the password and jumping to the 2FA page is measured from here too)
       setSession(res, name, next, COOKIE, remember ? REMEMBER_TTL_MS : TTL_MS, Date.now());
     });
     return;
   }
 
-  // —— 生物识别注册采集页（§9.1 两条路径）————————————
-  // GET /enroll?m=face|voice[&t=<票>][&next=][&r=1]
-  //   票路径：父进程 biometricEnrollTicket 的 HMAC 票（预设置，管理 UI 开链接）
-  //   cookie 路径：登录中 2FA 票据 + **零方法账户**（登录时自助注册；已有方法
-  //   者必须先过既有因子——防密码窃贼自助加因子），并续签 5 分钟给采集留时间
+  // —— biometric enrollment capture page (§9.1, two paths) ————————————
+  // GET /enroll?m=face|voice[&t=<ticket>][&next=][&r=1]
+  //   ticket path: the parent's biometricEnrollTicket HMAC ticket (pre-setup; the admin UI opens the link)
+  //   cookie path: the in-login 2FA ticket + a **zero-method account** (self-enrollment at login; accounts with an existing
+  //   method must pass it first — preventing a password thief from adding a factor), renewed for 5 minutes to allow capture
   function enrollAuth(url2) {
     const t = url2.searchParams.get("t") || "";
     if (t) {
@@ -2453,7 +2453,7 @@ createServer((req, res) => {
       res.end(chooserPage(next, [], remember, req.headers.host || "", method + " enrollment is not enabled on this portal."));
       return;
     }
-    // cookie 路径只允许零方法账户（否则拒绝，引导走既有因子）
+    // The cookie path only allows zero-method accounts (others are rejected and pointed at their existing factor)
     if (auth.via === "cookie") {
       const methods = availableMethods(auth.name, loadUsers()[auth.name]);
       if (methods.length) {
@@ -2461,13 +2461,13 @@ createServer((req, res) => {
         res.end(chooserPage(next, methods, remember, req.headers.host || "", "This account already has 2FA — verify with an existing method first."));
         return;
       }
-      // 续签票据（采集耗时长于 5 分钟初始票据）
+      // Renew the ticket (capture takes longer than the initial 5 minutes)
       const tmp = issueSession(auth.name, COOKIE2, 5 * 60_000);
       res.setHeader("Set-Cookie", COOKIE2 + "=" + tmp + "; Path=/; HttpOnly; SameSite=Strict" + (SECURE ? "; Secure" : ""));
     }
     const { keyId, publicKey } = issueRsaKey();
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-    // 切换方法链接：把全部启用方法传给页面（无摄像头/麦克风时回 chooser 换一种）
+    // Method switch links: pass every enabled method to the page (with no camera/microphone it returns to the chooser)
     const alt = (FACE_ENABLED && VOICE_ENABLED ? ["face", "voice"] : FACE_ENABLED ? ["face"] : VOICE_ENABLED ? ["voice"] : []);
     if (method === "face") {
       const extra = auth.token ? '<input type="hidden" name="t" value="' + escapeAttr(auth.token) + '">' : "";
@@ -2479,7 +2479,7 @@ createServer((req, res) => {
     return;
   }
 
-  // 注册页后续轮次的挑战（voice 第 2/3 轮；cookie 或票任一鉴权）
+  // Challenges for later rounds of the enrollment page (voice rounds 2/3; authenticated by either cookie or ticket)
   if (url.pathname === BASE + "/enroll/challenge" && req.method === "GET") {
     const auth = enrollAuth(url);
     if (!auth) {
@@ -2493,8 +2493,8 @@ createServer((req, res) => {
     return;
   }
 
-  // POST /enroll：混合加密载荷写入 active 模板（现场采集 = 天然首验：样本即
-  // 模板本身，质量门代替 first-verify）。cookie 路径成功即登录（.2fa 会话）。
+  // POST /enroll: the hybrid-encrypted payload becomes the active template (on-site capture is a natural first verification:
+  // the samples are the template, so the quality gate replaces first-verify). A successful cookie-path enrollment logs the user in (.2fa session).
   if (url.pathname === BASE + "/enroll" && req.method === "POST") {
     let body = "";
     req.on("data", (c) => (body += c));
@@ -2534,7 +2534,7 @@ createServer((req, res) => {
           res.end(enrollVoicePage(next, msg, req.headers.host || "", remember, keyId, publicKey, ch1, auth.via === "ticket" ? auth.token : "", BASE + "/enroll", alt));
         }
       };
-      // 解密载荷（混合加密，§7.2）
+      // Decrypt the payload (hybrid encryption, §7.2)
       const dk = params.get("keyId") || "";
       const dw = params.get("wrapped") || "";
       const di = params.get("iv") || "";
@@ -2563,7 +2563,7 @@ createServer((req, res) => {
           fail("Capture failed — open your mouth at the camera and retry.", "face");
           return;
         }
-        // 质量门：样本两两距离 ≤ 阈值（同一次采集应高度一致）
+        // Quality gate: pairwise sample distance ≤ threshold (a single capture session should be highly consistent)
         let fq = 0;
         for (let i = 0; i < vectors.length; i++)
           for (let j = i + 1; j < vectors.length; j++) {
@@ -2607,7 +2607,7 @@ createServer((req, res) => {
       }
       if (auth.via === "ticket") usedTickets.set(auth.token, Date.now() + 600_000);
       if (auth.via === "cookie") {
-        // 登录中自助注册：直接完成 2FA 会话
+        // Self-enrollment while logged in: complete the 2FA session directly
         setSession(res, name, next, COOKIE, remember ? REMEMBER_TTL_MS : TTL_MS, Date.now());
       } else {
         res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
@@ -2617,10 +2617,10 @@ createServer((req, res) => {
     return;
   }
 
-  // face 浏览器资产（白名单严格匹配，防穿越；版本化目录，可中等缓存）
+  // Face browser assets (strict allowlist match, preventing traversal; versioned directory, medium-term cacheable)
   if (url.pathname === BASE + "/assets/justget-browser.js" && req.method === "GET") {
-    // justget-browser 单文件 IIFE（竞速下载器）——随 server 写盘，同源提供。
-    // 内容随库版本固定 → immutable；版本号查询参数由页面拼接（升级换参）。
+    // justget-browser single-file IIFE (the racing downloader) — written with the server and served same-origin.
+    // Content is fixed per library version → immutable; the page appends the version as a query parameter (a new version changes it).
     try {
       const buf = readFileSync(STATIC_DIR + "/justget-browser.js");
       res.writeHead(200, {

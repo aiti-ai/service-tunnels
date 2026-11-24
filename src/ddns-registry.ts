@@ -54,10 +54,10 @@ export interface RecordProfile {
   password?: string;
   baseUrl?: string;
   zone: string;
-  /** Record name (CNAME/A 的记录名); entries may override with `record`. */
+  /** Record name (the CNAME/A record name); entries may override with `record`. */
   record?: string;
-  /** TXT 记录名（可与 CNAME 记录名不同，如 discover-txt.example.com）；
-   *  缺省回退到 record。 */
+  /** TXT record name (may differ from the CNAME record name, e.g. discover-txt.example.com);
+   *  defaults to record. */
   txtName?: string;
   /** Default record type for tunnel CNAME / portmap A. */
   type?: "A" | "CNAME" | "TXT" | "AAAA";
@@ -78,7 +78,7 @@ export interface RegistrationEntry {
   baseUrl?: string;
   zone?: string;
   record?: string;
-  /** TXT 记录名（独立于 CNAME 记录名）；缺省回退到 record。 */
+  /** TXT record name (independent of the CNAME record name); defaults to record. */
   txtName?: string;
   /** What triggers this entry: "portmap", "ipv6", or "tunnel". */
   kind: "portmap" | "ipv6" | "tunnel";
@@ -192,8 +192,8 @@ export async function registerPortmap(
     const actions: RegistrationResult["actions"] = [];
     if (entry.ip) {
       const name = resolved.record || `${entry.name}.${resolved.zone}`;
-      // entry.type 可显式选 AAAA：portmap 只能拿到 IPv4 外部 IP（UPnP/NAT-PMP
-      // 是 IPv4 协议），IPv6 用公网探测（resolvePublicIp(6)），失败则报错。
+      // entry.type can explicitly select AAAA: portmap only yields an IPv4 external IP (UPnP/NAT-PMP
+      // are IPv4 protocols), while IPv6 uses a public probe (resolvePublicIp(6)) and errors on failure.
       const recordType = entry.type === "AAAA" ? "AAAA" : "A";
       const value = recordType === "AAAA" ? (await ip6()) ?? "" : info.externalIp;
       if (!value) {
@@ -244,7 +244,7 @@ export async function registerTunnel(
       const r = await setBeaconSafe(resolved, { name: base, type: "CNAME", value: host });
       actions.push({ type: "CNAME", name: base, value: host, ok: r.ok, error: r.error });
     }
-    // tunnel 条目：TXT 触发字段接受 txtUrl（推荐）或 txt（文档兼容）
+    // tunnel entries: the TXT trigger field accepts txtUrl (recommended) or txt (documented compatibility)
     if (entry.txtUrl || entry.txt) {
       const txtName = resolved.txtName || base;
       const r = await setBeaconSafe(resolved, { name: txtName, type: "TXT", value: info.url });
@@ -272,7 +272,7 @@ async function setBeaconSafe(
   target: { name: string; type: "A" | "AAAA" | "CNAME" | "TXT"; value: string },
 ): Promise<{ ok: boolean; error?: string }> {
   try {
-    // A / AAAA 是地址记录，走通用 upsert（beacon 的 setBeacon 只支持 CNAME/TXT）
+    // A / AAAA are address records and go through the generic upsert (beacon's setBeacon only supports CNAME/TXT)
     if (target.type === "A" || target.type === "AAAA") {
       await upsertRecord(resolved.provider as never, resolved.zone, {
         type: target.type,

@@ -109,6 +109,10 @@ export const CATALOG: Record<Lang, Record<string, string>> = {
 
     // ── daemon UI panel ─────────────────────────────────────────────
     "ui.title": "service-tunnels admin panel",
+    "ui.fab.portalLogin": "portal sign-in",
+    "ui.fab.gatewayLogin": "gateway sign-in",
+    "ui.fab.logout": "Sign out",
+    "ui.fab.basicNoSession": "HTTP Basic has no server-side session: signing out overwrites the browser cache with invalid credentials (unsupported in some browsers; close the window to sign out completely)",
     "ui.btn.disable2fa": "Disable 2FA",
     "ui.btn.enable2fa": "Enable 2FA",
     "ui.confirmClose": "Close?",
@@ -656,6 +660,10 @@ export const CATALOG: Record<Lang, Record<string, string>> = {
 
     // ── daemon UI panel ─────────────────────────────────────────────
     "ui.title": "service-tunnels 管理面板",
+    "ui.fab.portalLogin": "portal 登录",
+    "ui.fab.gatewayLogin": "网关登录",
+    "ui.fab.logout": "退出登录",
+    "ui.fab.basicNoSession": "HTTP Basic 无服务端会话：点击退出用无效凭据覆盖浏览器缓存（部分浏览器不支持，需关闭窗口彻底登出）",
     "ui.btn.disable2fa": "\u505c\u7528 2FA",
     "ui.btn.enable2fa": "\u542f\u7528 2FA",
     "ui.confirmClose": "\u5173\u95ed\uff1f",

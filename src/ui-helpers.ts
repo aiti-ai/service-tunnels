@@ -1,5 +1,5 @@
 /**
- * ui-helpers — src/ui.ts 拆出的公共后端函数（TODO-6 模块化重构）。
+ * ui-helpers — backend helpers split out of src/ui.ts (TODO-6 modularization refactor).
  */
 import type { IncomingMessage, ServerResponse } from "http";
 import type { ServiceTunnels } from "./index.ts";
@@ -8,7 +8,7 @@ export interface UiContext {
   st: ServiceTunnels;
   port: number;
   csrfToken: string;
-  /** 远程放行的 Host 白名单（无端口；空 = loopback-only）。 */
+  /** Host allowlist for remote access (no port; empty = loopback-only). */
   allowedHosts?: string[];
 }
 

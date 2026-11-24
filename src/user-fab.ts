@@ -1,42 +1,51 @@
-// 登录信息按钮（login-info FAB）——生成注入到受保护应用页面的内联脚本。
-// 设计见 docs/user-fab-inject-design.md：
-//   - 静态 JS（无用户数据）：用户名运行时 fetch /__st_auth__（JSON，防 XSS）
-//   - Shadow DOM 隔离 + all:initial（防宿主 CSS 污染）
-//   - 拖动机制移植自 aiti-devtools launcher（阈值判定/late 捕获/
-//     pointercancel 必达/四边停靠+clamp/localStorage 记忆）
-//   - iframe 内跳过渲染（window.top !== window.self）
+// Login info button (login-info FAB) — generates the inline script injected into protected app pages.
+// Design: docs/user-fab-inject-design.md:
+//   - static JS (no user data): the username is fetched at runtime from /__st_auth__ (JSON, XSS-safe)
+//   - Shadow DOM isolation + all:initial (immune to host CSS)
+//   - drag mechanics ported from the aiti-devtools launcher (threshold, late capture,
+//     guaranteed pointercancel, four-edge docking + clamp, localStorage memory)
+//   - skipped inside iframes (window.top !== window.self)
 //
-// 实现方式：FAB_JS 是纯 JS 源文本（模板字符串）——不经过 TS 编译器（保留
-// 浏览器全局语义 & 源码原样进注入 HTML；cfg 以 JSON 参数注入 IIFE）。
+// Implementation: FAB_JS is plain JS source text (a template string) — it never goes through the TS compiler (browser
+// globals keep their meaning and the source enters the injected HTML verbatim; cfg is passed to the IIFE as JSON).
+
+import { getLang, translate } from "./i18n.ts";
 
 export interface LoginFabConfig {
-  /** authelia/basic 的登出 URL（静态常量注入；portal 留空——回显 JSON 提供）。 */
+  /** Logout URL for authelia/basic (injected as a static constant; empty for portal — the whoami JSON provides it). */
   logoutUrl?: string;
-  /** basic 模式（无服务端会话，登出走无效凭据覆盖/提示）。 */
+  /** Basic mode (no server-side session; logout overwrites the browser cache with invalid credentials). */
   basic?: boolean;
 }
 
-/** fab JS 的 URL 路径（nginx internal location serve 静态文件）。 */
+/** URL path of the fab JS (served as a static file by an nginx internal location). */
 export const FAB_JS_PATH = "/__st_fab__.js";
 
-/** 注入 HTML：外链 script（src 指向 nginx internal 静态文件；cfg 经查询串
- *  传递或内联常量——v1 内联到 JS 文件尾部，见 loginFabFile）。
- *  外链而非内联的原图：nginx map 参数长度有限（~8KB 限制，内联 10KB JS 会
- *  too long parameter 报错），且外链绕过宿主页面的严格 CSP script-src
- *  限制（同源脚本通常被 nonce/hash 白名单放行）。 */
+/** Injected HTML: an external script (src points at the nginx internal static file; cfg travels in the query string
+ *  or an inline constant — v1 inlines it at the end of the JS file, see loginFabFile).
+ *  Why external rather than inline: nginx map parameters are length-limited (~8KB; inlining 10KB of JS raises
+ *  "too long parameter"), and an external file bypasses the host page's strict CSP script-src
+ *  restrictions (same-origin scripts are usually allowed via a nonce/hash allowlist). */
 export function loginFabScript(_cfg: LoginFabConfig = {}): string {
   return '<script id="__st_fab__" src="' + FAB_JS_PATH + '"></script>';
 }
 
-/** fab JS 文件内容（cfg 静态常量内联尾部——服务端常量，无用户输入）。 */
+/** fab JS file content (cfg constants appended inline — server constants, no user input). */
 export function loginFabFile(cfg: LoginFabConfig = {}): string {
-  return "(" + FAB_JS + ")(" + JSON.stringify(cfg) + ");\n";
+  const lang = getLang();
+  const labels = {
+    portalLogin: translate(lang, "ui.fab.portalLogin"),
+    gatewayLogin: translate(lang, "ui.fab.gatewayLogin"),
+    logout: translate(lang, "ui.fab.logout"),
+    basicNoSession: translate(lang, "ui.fab.basicNoSession"),
+  };
+  return "(" + FAB_JS + ")(" + JSON.stringify({ ...cfg, labels }) + ");\n";
 }
 
 const FAB_JS = String.raw`
 function (cfg) {
   "use strict";
-  // iframe 内跳过（避免嵌套页多个重叠 FAB）
+  // skipped inside iframes (avoiding several overlapping FABs on nested pages)
   try { if (window.top !== window.self) return; } catch (e) { return; }
 
   fetch("/__st_auth__", { credentials: "same-origin" })
@@ -44,19 +53,21 @@ function (cfg) {
       if (!r.ok) return null;
       var ct = r.headers.get("content-type") || "";
       if (ct.indexOf("application/json") >= 0) return r.json();
-      // authelia/basic：头拼装
+      // authelia/basic: assemble from headers
       var user = r.headers.get("x-st-auth-user") || r.headers.get("remote-user") || "";
       if (!user) return null;
       return { user: user, displayName: user, provider: "gateway", logoutUrl: cfg.logoutUrl || "", basic: !!cfg.basic };
     })
     .then(function (info) { if (info && info.user) boot(info); })
-    .catch(function () { /* 网络错误/超时 → 不渲染 */ });
+    .catch(function () { /* network error/timeout → render nothing */ });
+
+  function lbl(k) { return (cfg.labels && cfg.labels[k]) || ""; }
 
   function boot(info) {
     var STORAGE = "st_fab_pos";
     var EDGE_MARGIN = 16;
     var FAB_SIZE = 40;
-    var DRAG_THRESHOLD = 6; // 超过此位移才算拖动（纯点击留给展开）
+    var DRAG_THRESHOLD = 6; // movement beyond this counts as a drag (a pure click expands)
 
     var host = document.createElement("div");
     host.id = "__st_fab_host__";
@@ -97,7 +108,7 @@ function (cfg) {
     var open = false;
 
     fab.addEventListener("click", function () {
-      if (dragMoved) return; // 拖动后的松手不算点击
+      if (dragMoved) return; // releasing after a drag is not a click
       toggle();
     });
 
@@ -107,13 +118,13 @@ function (cfg) {
       panel.id = "panel";
       var u = document.createElement("div");
       u.className = "u";
-      u.textContent = info.user; // textContent——从不 innerHTML（防 XSS）
+      u.textContent = info.user; // textContent — never innerHTML (XSS-safe)
       var d = document.createElement("div");
       d.className = "d";
       d.textContent = info.displayName && info.displayName !== info.user ? info.displayName : "";
       var p = document.createElement("span");
       p.className = "p";
-      p.textContent = info.provider === "portal" ? "portal 登录" : "网关登录";
+      p.textContent = info.provider === "portal" ? lbl("portalLogin") : lbl("gatewayLogin");
       panel.appendChild(u);
       if (d.textContent) panel.appendChild(d);
       panel.appendChild(p);
@@ -121,7 +132,7 @@ function (cfg) {
       if (info.basic) {
         var hint = document.createElement("div");
         hint.className = "hint";
-        hint.textContent = "HTTP Basic 无服务端会话：点击退出用无效凭据覆盖浏览器缓存（部分浏览器不支持，需关闭窗口彻底登出）";
+        hint.textContent = lbl("basicNoSession");
         panel.appendChild(hint);
         panel.appendChild(mkBtn(function () {
           fetch("/__st_auth__", {
@@ -144,7 +155,7 @@ function (cfg) {
       var b = document.createElement("button");
       b.className = "out";
       b.type = "button";
-      b.textContent = "退出登录";
+      b.textContent = lbl("logout");
       b.addEventListener("click", fn);
       return b;
     }
@@ -170,7 +181,7 @@ function (cfg) {
       panel.style.top = y + "px";
     }
 
-    // ── 拖动（移植 aiti-devtools makePointerDrag 核心）──
+    // ── dragging (ported from the aiti-devtools makePointerDrag core) ──
     var pos = loadPos();
     var dragMoved = false;
     var drag = null;
@@ -207,7 +218,7 @@ function (cfg) {
       drag = null;
       fab.classList.remove("dragging");
       if (!moved) return;
-      // 四边停靠：吸附最近边 + 沿边 clamp
+      // four-edge docking: snap to the nearest edge + clamp along it
       var r = fab.getBoundingClientRect();
       var dists = [
         { edge: "left", d: r.left },
@@ -226,7 +237,7 @@ function (cfg) {
       applyPos();
     }
 
-    // pointercancel/lostpointercapture 必达结束（触屏系统手势取消时手势残留会卡死）
+    // pointercancel/lostpointercapture always end the gesture (a leftover gesture freezes the UI when an OS touch gesture cancels it)
     window.addEventListener("pointerup", endDrag);
     window.addEventListener("pointercancel", endDrag);
     fab.addEventListener("lostpointercapture", endDrag);

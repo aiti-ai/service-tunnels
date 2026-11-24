@@ -170,9 +170,9 @@ export interface TunnelManagerOptions {
   onEvent?: (evt: { type: "start" | "url" | "stop" | "error"; name: string; url?: string | null; error?: string }) => void;
   /** Called after a tunnel process spawns (pid registration for cleanup). */
   registerPid?: (role: string, pid: number) => void;
-  /** ssh -R URL 合成延迟(ms)。默认 11s=ConnectTimeout 10s+余量(不可达主机在
-   * 该窗口内退出则永不报 URL,避免假成功)。可达主机无需等满——测试/局域网
-   * 可注入小值让 URL 秒级出现。 */
+  /** ssh -R URL synthesis delay (ms). Default 11s = ConnectTimeout 10s + margin (an unreachable host that
+   *  exits within that window never reports a URL, preventing false success). Reachable hosts need not wait the full time — tests/LANs
+   *  can inject a small value so the URL appears within seconds. */
   sshUrlSynthDelayMs?: number;
 }
 
@@ -235,7 +235,7 @@ export function extractTunnelUrl(output: string, type?: string): string | null {
   if (type === "command" || isCustomTunnelType(type ?? "")) {
     const m = /ST_TUNNEL_URL[\s:=]+["']?([^\s"'<>]+)["']?/i.exec(output);
     if (m && m[1]) {
-      const raw = m[1].replace(/[.,;]+$/, ""); // echo 尾随标点/CRLF 残留
+      const raw = m[1].replace(/[.,;]+$/, ""); // trailing punctuation/CRLF residue from echo
       if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(raw)) return raw;
       if (/^[^\s/]+(:\d+)?(\/.*)?$/.test(raw)) return `http://${raw}`;
       return raw;
@@ -305,21 +305,21 @@ function sshSpec(opts: {
   if (opts.forwardOnly !== false) args.push("-N");
   args.push("-R", opts.forward);
   if (opts.batch !== false) args.push(
-    // 无交互隧道: 密钥认证失败立即退出(而非挂起等密码), 防止无 tty 挂死
+    // Non-interactive tunnel: exit immediately on key-auth failure (instead of hanging on a password prompt), preventing a hang without a tty
     "-o", "BatchMode=yes",
-    // 主机密钥: 首次自动接受(隧道目标多为自建/测试服务器)
+    // Host keys: auto-accept on first use (tunnel targets are usually self-hosted/test servers)
     "-o", "StrictHostKeyChecking=accept-new",
     "-o", "ConnectTimeout=10",
-    // keepalive: 30s 探测 + 3 次未应答判定断线(~90s), 长隧道不因空闲被掐断
+    // Keepalive: a 30s probe with 3 unanswered attempts declares the link dead (~90s), so long tunnels are not dropped while idle
     "-o", "ServerAliveInterval=30",
     "-o", "ServerAliveCountMax=3",
     "-o", "TCPKeepAlive=yes",
-    // 转发端口绑定失败立即退出(而非静默继续)
+    // Exit immediately when binding the forwarded port fails (instead of silently continuing)
     "-o", "ExitOnForwardFailure=yes",
-    // Windows OpenSSH 在 stderr 非控制台(daemon/测试重定向)时, banner 失败
-    // 路径(Connection refused 等)会永久挂起——即使 stderr inherit 到同样
-    // 重定向的父进程也不救。LogLevel=QUIET 抑制 stderr 输出, 失败路径正常
-    // 退出(实测 refused 从挂起→2s 退出), URL 合成窗口逻辑恢复正确性。
+    // When stderr is not a console (daemon/test redirection), Windows OpenSSH hangs forever on banner failure
+    // paths (Connection refused etc.) — even inheriting a similarly redirected parent stderr does not help.
+    // LogLevel=QUIET suppresses stderr output so failure paths exit normally
+    // (measured: refused went from hanging to exiting in 2s), restoring the correctness of the URL synthesis window logic.
     ...(process.platform === "win32" ? ["-o", "LogLevel=QUIET"] : []),
   );
   if (opts.port) args.push("-p", String(opts.port));
@@ -504,7 +504,7 @@ export class TunnelManager {
         // scheme depends on the LOCAL target's protocol (ssh -R forwards the
         // remote port to <targetHost>:<target>) — probe it, default http. TCP
         // forwards get a `tcp://` URL (raw transport, no scheme).
-        // cfg.host 可能是 IPv6 字面量（2001:db8::1）——URL 里必须加方括号。
+        // cfg.host may be an IPv6 literal (2001:db8::1) — brackets are required in a URL.
         const targetHost = cfg.targetHost ?? "127.0.0.1";
         const remoteHost = cfg.host;
         const synthUrl = () =>
@@ -641,11 +641,11 @@ export class TunnelManager {
         // user/port/remotePort) configure it; remote forward defaults to the
         // local target port. (For the serveo.net hosted service use "serveo".)
         if (!cfg.host) throw new Error(`tunnel '${cfg.name}': type "ssh" requires host`);
-        // IPv6 字面量主机在 user@host 里必须带方括号（OpenSSH 语法）。
+        // IPv6 literal hosts must be bracketed in user@host (OpenSSH syntax).
         const dest = cfg.user ? `${cfg.user}@${bracketHost(cfg.host)}` : bracketHost(cfg.host);
         const remotePort = cfg.remotePort ?? target;
-        // -R 的本地连接侧（host:hostport）也按 targetHost 走：app 只绑 ::1 时
-        // 必须把本地侧指到 [::1]，否则 ssh 连 127.0.0.1 拿不到。
+        // The local side of -R (host:hostport) also follows targetHost: when the app binds only ::1,
+        // the local side must point at [::1], otherwise ssh connecting to 127.0.0.1 finds nothing.
         const localTarget = formatHostPort(cfg.targetHost ?? "127.0.0.1", target);
         return sshSpec({ forward: `${remotePort}:${localTarget}`, dest, port: cfg.port, extra: cfg.args });
       }
@@ -656,8 +656,8 @@ export class TunnelManager {
         // forwardOnly:false — serveo prints the URL via its forced session
         // command, which `-N` would suppress.
         const host = cfg.host ?? "serveo.net";
-        // serveo 匿名服务:ssh 默认用本机用户名(wind@serveo.net)会被拒——
-        // serveo 官方接受固定用户名 "user"(任意值即可);显式配置 user 时优先
+        // serveo's anonymous service: ssh defaults to the local username (wind@serveo.net), which is rejected —
+        // serveo accepts the fixed username "user" (any value works); an explicitly configured user wins
         const dest = cfg.user ? `${cfg.user}@${bracketHost(host)}` : `user@${bracketHost(host)}`;
         const localTarget = formatHostPort(cfg.targetHost ?? "127.0.0.1", target);
         return sshSpec({ forward: `80:${localTarget}`, dest, port: cfg.port, extra: cfg.args, forwardOnly: false, batch: false });
@@ -680,22 +680,22 @@ export class TunnelManager {
         return { bin, args };
       }
       case "natapp": {
-        // natapp 中国国内内网穿透: -authtoken 认证, -weburl 本地端口。
-        // 免费版输出随机 natappfree.cc 域名;VIP 可加 -server 绑定自定义域名。
-        // 客户端无公开直链(官网 get.sh 安装脚本分发),缺失时给出安装命令。
+        // natapp China-friendly tunneling: -authtoken auth, -weburl local port.
+        // The free tier prints a random natappfree.cc domain; VIP adds -server to bind a custom domain.
+        // The client has no public direct link (distributed by the official get.sh install script); print the install command when missing.
         let bin: string;
         try {
           bin = await tool("natapp");
         } catch {
           throw new Error(
-            `tunnel '${cfg.name}': natapp 客户端未安装。安装: 注册 https://natapp.cn 后执行 ` +
-              `curl -fsSL 'https://natapp.cn/get.sh?authtoken=<你的token>' | bash (Linux/macOS) ` +
-              `或官网下载页 get.ps1 (Windows);或 toolPaths.natapp 指定路径`,
+            `tunnel '${cfg.name}': natapp client is not installed. Install it: sign up at https://natapp.cn then run ` +
+              `curl -fsSL 'https://natapp.cn/get.sh?authtoken=<your-token>' | bash (Linux/macOS) ` +
+              `or the get.ps1 download on the website (Windows); or point toolPaths.natapp at a path`,
           );
         }
         const token = cfg.token ?? process.env.SERVICE_TUNNELS_NATAPP_TOKEN;
         if (!token) {
-          throw new Error(`tunnel '${cfg.name}': natapp requires token (authtoken, 注册 https://natapp.cn 获取)`);
+          throw new Error(`tunnel '${cfg.name}': natapp requires token (authtoken, get one at https://natapp.cn)`);
         }
         const args = [`-authtoken=${token}`, `-weburl=${target}`];
         if (cfg.server) args.push(`-server=${cfg.server}`);
@@ -733,9 +733,9 @@ export class TunnelManager {
   }
 
   async #writeFrpcIni(cfg: TunnelConfig, target: number, domain: string | undefined): Promise<string> {
-    // frpc server 地址可能是 host[:port] 或 [ipv6][:port]——用 parseHostPort
-    // 拆（split(":") 会把 [2001:db8::1]:7000 拆坏）。local_ip 同理按
-    // targetHost 走（app 只绑 ::1 时指到 ::1）。
+    // The frpc server may be host[:port] or [ipv6][:port] — split with parseHostPort
+    // (split(":") breaks [2001:db8::1]:7000). local_ip follows targetHost the same way
+    // (point at ::1 when the app binds only ::1).
     const { host: serverHost, port: serverPortRaw } = parseHostPort(
       cfg.server ?? process.env.SERVICE_TUNNELS_FRPC_SERVER ?? "127.0.0.1:7000",
     );
@@ -784,16 +784,16 @@ export interface ParamSpec {
   placeholder?: string;
   required?: boolean;
   options?: Array<{ value: string; label?: string; labelKey?: string }>;
-  // 多语(0.3.27+):稳定翻译 id,由 withSchemaI18nKeys() 自动注入——
-  // 调用方按 id 翻译,未命中回退内置中文。形态
+  // i18n (0.3.27+): stable translation ids injected by withSchemaI18nKeys() —
+  // callers translate by id, falling back to the built-in English default. Shapes
   //   tunnel.<type>.<key>.label / auth.<type>.<key>.description / ...
   labelKey?: string;
   descriptionKey?: string;
   placeholderKey?: string;
   linkTitleKey?: string;
-  /** 预定义/固定参数（provider 名、端点等）：表单只读展示，不可编辑。 */
+  /** Predefined/fixed parameters (provider name, endpoints etc.): read-only in forms, not editable. */
   fixed?: boolean;
-  /** 固定参数的当前值（fixed 时展示；普通参数仍用 default 预填）。 */
+  /** Current value of a fixed parameter (displayed when fixed; normal parameters still prefill from default). */
   value?: string;
 }
 
@@ -931,7 +931,7 @@ export const TUNNEL_META: Record<TunnelType, TunnelMeta> = {
   cloudflared: { favorite: true },
   localtunnel: { favorite: true },
   bore: { favorite: true },
-  // natapp 需 natapp.cn 付费 authtoken(非零账号/即开即用)——不标星
+  // natapp needs a paid natapp.cn authtoken (not zero-account/instant) — never starred
   natapp: {},
   // `command` runs a raw shell command as the tunnel — dangerous by design;
   // consumers that expose a one-click tunnel picker must hide it (meta flag).

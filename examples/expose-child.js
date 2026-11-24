@@ -1,15 +1,15 @@
 /**
- * 最简示例 2/2 —— 启动一个子服务端口，再 expose · JS 版
+ * Minimal example 2/2 — start a child service port, then expose it · JS version
  *
- * 运行（仓库内，先 npm run build）：
+ * Run (inside the repo, build first):
  *   node examples/expose-child.js
- * 发布安装后改用：
+ * After installing from npm, use instead:
  *   import { createServiceTunnels } from "service-tunnels";
  */
 import { createServiceTunnels } from "../dist/index.js";
 import { spawn } from "node:child_process";
 
-// 1. 启动子服务（监听随机端口，把端口写到 stdout）
+// 1. Start the child service (listens on a random port and prints the port to stdout)
 const child = spawn(process.execPath, ["-e", `
   const http = require("http");
   http.createServer((q, s) => s.end("hello from child")).listen(0, "127.0.0.1", function () {
@@ -17,7 +17,7 @@ const child = spawn(process.execPath, ["-e", `
   });
 `], { stdio: ["ignore", "pipe", "inherit"] });
 
-// 2. 读到子服务端口
+// 2. Read the child service port
 const port = await new Promise((resolve, reject) => {
   child.stdout.once("data", (d) => {
     const m = d.toString().match(/PORT=(\d+)/);
@@ -28,8 +28,8 @@ const port = await new Promise((resolve, reject) => {
 });
 console.log("Child service port:", port);
 
-// 3. expose（portal 认证的公网隧道）
+// 3. expose it (public tunnel with portal auth)
 const st = createServiceTunnels();
 const res = await st.auth.expose(port, { auth: "portal" });
 console.log("Public URL:", res.url ?? "(no URL)");
-// 保持运行，Ctrl+C 退出（子进程同进程组一并退出）
+// Keep running; Ctrl+C exits (the child is in the same process group and exits with it)

@@ -18,8 +18,8 @@ export interface PortmapAddRequest {
   /** Finite lease in seconds (default 1800). Renewed at half-life. */
   leaseSeconds?: number;
   description?: string;
-  /** 718 冲突时先 Delete 再重试一次（仅当 externalPort 是本方持久化的——
-   *  daemon 重启恢复场景；普通冲突不启用，避免误删他人映射）。 */
+  /** Delete and retry once on a 718 conflict (only when externalPort is persisted by us —
+   *  the daemon-restart recovery scenario; ordinary conflicts never enable it, to avoid deleting someone else's mapping). */
   forceReplace?: boolean;
 }
 
@@ -83,8 +83,8 @@ export class UpnpBackend {
     const maxAttempts = req.externalPort ? (req.forceReplace ? 2 : 1) : 8;
     let lastError: PortmapError | null = null;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
-      // forceReplace 重试（attempt>0）时仍用请求的 externalPort——删除旧映射
-      // 后重加必须保持同一外部端口（daemon 恢复场景端口不能变）。
+      // The forceReplace retry (attempt>0) still uses the requested externalPort — after deleting the old mapping
+      // it must be re-added with the same external port (the port cannot change in the daemon recovery scenario).
       const externalPort = req.externalPort ? req.externalPort : randomDynamicPort();
       const r = await soapRequest(
         this.service,
@@ -110,10 +110,10 @@ export class UpnpBackend {
       const code = /<errorCode>\s*(\d+)/i.exec(r.data)?.[1] ?? String(r.error ?? r.status);
       lastError = new PortmapError(`AddPortMapping ${externalPort} failed (code ${code})`, code);
       // 718 conflict / 725 lease unsupported → try another port; anything else is fatal.
-      // 显式 externalPort 时不重试（调用方指定了端口，冲突即失败）。
+      // No retry with an explicit externalPort (the caller chose the port; a conflict is a failure).
       if (code !== "718" || req.externalPort) {
-        // forceReplace（daemon 重启恢复）：externalPort 是本方持久化的，718 = 旧映射
-        // 内部目标已变（新 transport 端口）——先 Delete 旧映射再重试一次。
+        // forceReplace (daemon restart recovery): externalPort is persisted by us; 718 = the old mapping's
+        // internal target changed (new transport port) — delete the old mapping and retry once.
         if (code === "718" && req.externalPort && req.forceReplace) {
           await this.remove(externalPort, protocol);
           continue;

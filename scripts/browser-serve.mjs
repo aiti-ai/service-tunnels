@@ -1,7 +1,7 @@
 /**
- * 浏览器验证用后台：mock IdP + oauth2-proxy expose（proxy 模式），保持运行。
- * 运行：node --experimental-strip-types scripts/browser-serve.mjs
- * 输出 localUrl 后保持进程存活，Ctrl+C 退出。
+ * Browser-verification harness: mock IdP + oauth2-proxy expose (proxy mode), kept running.
+ * Run: node --experimental-strip-types scripts/browser-serve.mjs
+ * After printing localUrl it keeps the process alive; exit with Ctrl+C.
  */
 import { startMockIdp } from "./mock-idp.mjs";
 import { createServiceTunnels } from "../src/index.ts";
@@ -45,16 +45,16 @@ console.log(`URL=${res.localUrl}`);
 console.log(`VERIFY_PATH=${idp.verificationPath}`);
 console.log(`VERIFY_CONTENT=${idp.verificationContent}`);
 
-// 模拟用户已在 IdP 填好回调（动态域名）→ 后续授权时域名验证也会通过
+// Simulate the user having registered the callback in the IdP (dynamic domain) → later authorizations also pass domain verification
 const cbUrl = `${new URL(res.localUrl).origin}/oauth2/callback`;
 idp.registerCallback(cbUrl);
 console.log(`CALLBACK_REGISTERED=${cbUrl}`);
 
-// 保持存活
+// keep alive
 process.on("SIGINT", async () => {
   await st.shutdown().catch(() => {});
   app.close();
   idp.close();
   process.exit(0);
 });
-await new Promise(() => {}); // 常驻
+await new Promise(() => {}); // stay resident

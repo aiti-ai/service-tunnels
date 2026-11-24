@@ -19,7 +19,7 @@ import type { ParamSpec } from "../tunnels.ts";
  *      snake); `{{token}}` in a value becomes a required form field, `{{token:default}}`
  *      an optional one with a default (reusing the ParamSpec default prefill). Fixed values (no placeholder)
  *      are carried as-is. Keys may be any oauth2-proxy config option (provider/scope/…).
- *      gitlab_url/github_org/command/...）。
+ *      gitlab_url/github_org/command/...).
  *
  * Credential source priority (high → low):
  *   1. form / CLI --provider-set / site providerParams (runtime override)
@@ -85,7 +85,7 @@ export interface OAuth2VariantCredsFile {
 
 /** Environment-variable prefix for custom variants (similar to SERVICE_TUNNELS_TUNNEL_COMMAND_*).
  *  Example: SERVICE_TUNNELS_OAUTH2_VARIANT_MYIDP="provider=oidc;..." → type
- *  oauth2-myyidp。 */
+ *  oauth2-myyidp. */
 export const OAUTH2_VARIANT_ENV_PREFIX = "SERVICE_TUNNELS_OAUTH2_VARIANT_";
 
 /** Charset for custom variant type names (letters/digits/_/-, lowercase, not starting with -). */
@@ -165,7 +165,7 @@ export const OAUTH2_VARIANTS: OAuth2VariantDef[] = [
     scope: "openid,email,profile",
     flags: { azure_tenant: "common" },
     form: [
-      { key: "clientId", label: "Client ID（Application ID）", required: true },
+      { key: "clientId", label: "Client ID (Application ID)", required: true },
       { key: "clientSecret", label: "Client Secret", type: "password", required: true },
       {
         key: "azureTenant",
@@ -241,7 +241,7 @@ export const OAUTH2_VARIANTS: OAuth2VariantDef[] = [
 const RESERVED_IDS = new Set([...OAUTH2_VARIANTS.map((v) => v.id), "oauth2", "oauth2-proxy"]);
 
 /** Declaration key normalization → oauth2-proxy TOML key (snake_case). Friendly aliases are mapped:
- *  issuerUrl/issuer-url/issuer_url → oidc_issuer_url；clientId/client-id →
+ *  issuerUrl/issuer-url/issuer_url → oidc_issuer_url; clientId/client-id →
  *  client_id etc. (case/hyphen/underscore all accepted). */
 function normalizeLineKey(raw: string): string {
   const snake = raw.toLowerCase().replace(/-/g, "_");

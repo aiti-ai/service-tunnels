@@ -1,25 +1,25 @@
 /**
- * @service-tunnels/vite — Vite 插件参考实现（L2 库内嵌）
+ * @service-tunnels/vite — Vite plugin reference implementation (L2, in-process library)
  *
- * 场景：`npm run dev` 起 Vite 后，把 dev server 端口一键暴露到公网。
+ * Scenario: after `npm run dev` starts Vite, expose the dev server port to the public internet in one option.
  *
- * 用法（vite.config.ts）：
+ * Usage (vite.config.ts):
  *   import { serviceTunnels } from "./service-tunnels-vite.mjs";
  *   export default defineConfig({ plugins: [serviceTunnels({ auth: "auto" })] });
  *
- * 或在命令行开启（零代码改动）：SERVICE_TUNNELS_EXPOSE=1 npm run dev
+ * Or enable it from the command line (no code changes): SERVICE_TUNNELS_EXPOSE=1 npm run dev
  *
- * 行为：
- *  - configureServer 拿到 httpServer 真实端口后暴露；
- *  - 默认 `auth: "auto"`（Windows→portal 零二进制，Linux/macOS→authelia），
- *    公网 URL 不裸奔；
- *  - 默认隧道 cloudflared（零账号）；可配 tunnelType（ngrok/natapp/bore…）；
- *  - 输出通道打印 URL / loginUrl；dev server 关闭时自动 shutdown 清理。
+ * Behavior:
+ *  - exposes the real httpServer port received in configureServer;
+ *  - `auth: "auto"` by default (Windows → portal with zero binaries, Linux/macOS → authelia),
+ *    so the public URL is never unauthenticated;
+ *  - cloudflared by default (no account); tunnelType is configurable (ngrok/natapp/bore…);
+ *  - prints the URL / loginUrl; shutdown on dev-server close cleans everything up.
  *
- * 安全：
- *  - 端口归属由库校验（同 OS 用户）；auth none 需显式 opts.auth === "none"
- *    且主机 allow-auth-none 允许；
- *  - 无遥测；config/cache 落在用户目录（0600）。
+ * Security:
+ *  - port ownership is verified by the library (same OS user); auth none requires an explicit opts.auth === "none"
+ *    and a host that allows auth-none;
+ *  - no telemetry; config/cache live in the user directory (0600).
  */
 import { createServiceTunnels } from "service-tunnels";
 
@@ -60,7 +60,7 @@ export function serviceTunnels(opts = {}) {
           resolve();
         });
       });
-      // 清理：dev server 停止 / 进程退出 / 热重载
+      // cleanup: dev server stopped / process exited / hot reload
       server.httpServer?.on("close", () => void shutdown());
       process.once("exit", () => void shutdown());
     },

@@ -26,31 +26,31 @@ import {
  * Config: OIDC issuer/clientId/clientSecret (from provider options or
  * config.json auth.oidc). Binary auto-downloaded (tools.ts "oauth2-proxy").
  *
- * 变体路径（oauth2-variants.ts）：`variant` 选项把本类注册成 oauth2-<name>
- * 类型（oauth2-github/google/keycloak/...）——端点/scope/flags 由变体定义
- * 携带，凭据由 表单/CLI/配置档 auth.oauth2 合并（docs/oauth2-variants.md）。
+ * Variant path (oauth2-variants.ts): the `variant` option registers this class as oauth2-<name>
+ * types (oauth2-github/google/keycloak/…) — endpoints/scope/flags come from the variant definition
+ * and credentials are merged from the form/CLI/config profile auth.oauth2 (docs/oauth2-variants.md).
  */
 
 export interface OAuth2ProxyProviderOptions {
   port?: number;
-  /** 变体 id（oauth2-github/google/...，见 oauth2-variants.ts）。缺省 = 原始
-   *  oidc 手工配置路径（表单填 issuerUrl/clientId/clientSecret）。 */
+  /** Variant id (oauth2-github/google/…, see oauth2-variants.ts). When absent, the raw
+   *  oidc manual configuration path (the form supplies issuerUrl/clientId/clientSecret). */
   variant?: string;
   oidc?: {
     issuerUrl: string;
     clientId: string;
     clientSecret: string;
     cookieSecret?: string;
-    /** 预登录设置页 + 域名验证文件（IdP 联动：回调白名单 / 域名所有权校验）。 */
+    /** Pre-login setup page + domain verification files (IdP integration: callback allowlist / domain ownership check). */
     setup?: {
-      /** 登录前显示设置提示页（缺省 true）。 */
+      /** Show the setup hint page before login (default true). */
       infoPage?: boolean;
-      /** 域名所有权验证文件列表：IdP 抓取 http://<host>/<path> 校验内容。 */
+      /** List of domain ownership verification files: the IdP fetches http://<host>/<path> and checks the content. */
       verification?: Array<{ path: string; content: string }>;
     };
   };
-  /** 变体扁平参数（表单/CLI/站点 providerParams 注入；issuerUrl/cookieSecret
-   *  也在内，见 resolveOAuth2VariantParams）。 */
+  /** Flattened variant parameters (injected by the form/CLI/site providerParams; issuerUrl/cookieSecret
+   *  are included too, see resolveOAuth2VariantParams). */
   [formKey: string]: unknown;
   /** Per-site storage dir (P1); default = cacheDir/tmp/oauth2-proxy. */
   storageDir?: string;
@@ -73,13 +73,13 @@ function alive(pid: number): boolean {
 }
 
 export class OAuth2ProxyProvider implements AuthProvider {
-  /** 变体 id（oauth2-github/...）；原始路径 = "oauth2-proxy"。 */
+  /** Variant id (oauth2-github/…); the raw path uses "oauth2-proxy". */
   readonly type: string;
-  /** 变体定义（原始路径为 null）。 */
+  /** Variant definition (null on the raw path). */
   readonly variant: OAuth2VariantDef | null;
   /** Site (auth realm) this instance belongs to ("default" when absent). */
   readonly site: string;
-  /** /oauth2/ 协议：探针 /oauth2/auth、登录/回调直达侧车。 */
+  /** /oauth2/ protocol: probes /oauth2/auth, and login/callback go straight to the sidecar. */
   readonly gatewayMode = "oauth2-proxy" as const;
   readonly authzPath = "/oauth2/auth";
   readonly providerPaths = ["/oauth2"];
@@ -104,8 +104,8 @@ export class OAuth2ProxyProvider implements AuthProvider {
     this.#port = opts.port ?? 0;
     this.#dir = opts.storageDir ?? join(ctx.cacheDir, "tmp", "oauth2-proxy");
     this.site = opts.site ?? "default";
-    // 变体实例：type = 变体 id（registry 按 type#site 缓存 → 每个变体独立
-    // 侧车实例与配置）；原始路径保持 "oauth2-proxy"（向后兼容）。
+    // Variant instance: type = the variant id (the registry caches by type#site → each variant gets its own
+    // sidecar instance and config); the raw path stays "oauth2-proxy" (backward compatible).
     this.variant = opts.variant ? (oauth2Variant(opts.variant) ?? null) : null;
     this.type = this.variant ? this.variant.id : "oauth2-proxy";
   }
@@ -121,8 +121,8 @@ export class OAuth2ProxyProvider implements AuthProvider {
   async validate(): Promise<string[]> {
     const problems: string[] = [];
     if (this.variant) {
-      // 变体路径：必填参数（表单 required）必须已由 表单/CLI/配置档 携带 ——
-      // 缺哪个提示到哪补（config.json auth.oauth2 或 --provider-set/表单）。
+      // Variant path: required parameters (form required) must already be carried by the form/CLI/config profile —
+      // the error says which one is missing and where to supply it (config.json auth.oauth2 or --provider-set/the form).
       const { values } = resolveOAuth2VariantParams(
         this.variant,
         this.#ctx.configDir,
@@ -149,9 +149,9 @@ export class OAuth2ProxyProvider implements AuthProvider {
     return problems;
   }
 
-  /** 当前路径的解析后参数（变体 = 配置档/表单合并；原始路径 = opts.oidc）。
-   *  自定义变体（环境变量注册）：从声明行里找 client_id / oidc_issuer_url
-   *  并替换占位符（设置页展示用）。 */
+  /** Resolved parameters for the current path (variant = profile/form merge; raw path = opts.oidc).
+   *  Custom variants (environment-registered): look up client_id / oidc_issuer_url in the declaration lines
+   *  and substitute placeholders (for the setup page). */
   #params(): { clientId: string; issuerUrl: string } {
     if (this.variant) {
       const { values } = resolveOAuth2VariantParams(
@@ -182,17 +182,17 @@ export class OAuth2ProxyProvider implements AuthProvider {
     return "";
   }
 
-  /** 默认 basePath：固定 /oauth2-proxy（oauth2-proxy 自身用固定 /oauth2/）。 */
+  /** Default basePath: the fixed /oauth2-proxy (oauth2-proxy itself uses the fixed /oauth2/). */
   defaultBasePath(): string {
     return "/oauth2-proxy";
   }
 
-  /** 登录页展示地址：oauth2-proxy 自己的 /oauth2/start。 */
+  /** Login page display address: oauth2-proxy's own /oauth2/start. */
   loginUrl(url: string): string {
     return `${url}/oauth2/start`;
   }
 
-  /** 未认证跳转：预登录设置页（infoPage 开启时）否则 oauth2-proxy 的 /oauth2/start。 */
+  /** Unauthenticated redirect: the pre-login setup page (when infoPage is on), otherwise oauth2-proxy's /oauth2/start. */
   loginRedirect(_basePath: string, scheme: "http" | "https"): string {
     const infoPath = this.setupConfig()?.infoPath;
     return infoPath
@@ -207,19 +207,19 @@ export class OAuth2ProxyProvider implements AuthProvider {
     mkdirSync(dir, { recursive: true });
     const t = (s: string) => tomlEscape(s);
     if (this.variant) {
-      // 变体路径：端点/scope/flags 来自变体定义（内置常量），凭据来自
-      // 表单/CLI/配置档（resolveOAuth2VariantParams）。Fail-closed 校验在
-      // 配置写入前：所有进 TOML 的值必须无控制字符（newline 会注入 TOML
-      // 指令，同 frpc INI 注入同类）并 TOML 转义。
+      // Variant path: endpoints/scope/flags come from the variant definition (built-in constants) and credentials from
+      // the form/CLI/config profile (resolveOAuth2VariantParams). Fail-closed validation happens before
+      // the config is written: every value going into TOML must be free of control characters (a newline would inject a TOML
+      // directive, the same class as frpc INI injection) and is TOML-escaped.
       const { values } = resolveOAuth2VariantParams(
         this.variant,
         this.#ctx.configDir,
         this.#opts as unknown as Record<string, unknown>,
       );
       if (this.variant.lines) {
-        // 环境变量注册的自定义变体：按声明行逐行替换占位符写 conf。
-        // 缺必填 token → 抛错（fail-fast）；值过控制字符校验 + TOML 转义；
-        // 空值行跳过（可选字段留空）；列表型键（github_org 等）写 TOML 数组。
+        // Environment-registered custom variant: substitute placeholders line by line from the declaration and write the conf.
+        // A missing required token → throw (fail-fast); values pass control-character validation + TOML escaping;
+        // empty lines are skipped (optional fields left blank); list keys (github_org etc.) are written as TOML arrays.
         const missing = missingVariantParams(this.variant, values);
         if (missing.length) {
           throw new Error(
@@ -234,7 +234,7 @@ export class OAuth2ProxyProvider implements AuthProvider {
         ];
         for (const line of this.variant.lines) {
           const text = substituteVariantTemplate(line.template, values);
-          if (!text) continue; // 可选字段留空 → 不写该行
+          if (!text) continue; // an optional field left empty → do not write the line
           validateOidcSecret(text, `${this.variant.id} ${line.key}`);
           lines.push(
             isListConfigKey(line.key)
@@ -252,7 +252,7 @@ export class OAuth2ProxyProvider implements AuthProvider {
         // Local-side gateway (nginx/node proxy talk to us over 127.0.0.1 http).
         // cookie_secure=true (default) would force https redirect URIs and the
         // Secure cookie attribute — breaking plain-http local testing.
-        // 自定义声明可显式写 cookie_secure 覆盖此默认。
+        // A custom declaration may set cookie_secure explicitly to override this default.
         if (!this.variant.lines.some((l) => l.key === "cookie_secure")) lines.push(`cookie_secure = false`);
         writeFileSync(join(dir, "oauth2-proxy.conf"), lines.join("\n") + "\n", "utf8");
         return this.status();
@@ -281,19 +281,19 @@ export class OAuth2ProxyProvider implements AuthProvider {
         // cookie_secure=true (default) would force https redirect URIs and the
         // Secure cookie attribute — breaking plain-http local testing.
         `cookie_secure = false`);
-      // 固定额外配置（变体定义,可覆盖）+ 表单 flag 字段（org → github_org 等；
-      // list:true 的键写 TOML 数组,值逗号分隔）。有表单字段覆盖的 flag
-      // （gitlabUrl→gitlab_url、azureTenant→azure_tenant）由这里统一写：
-      // 字段留空 → 回落变体常量；填写 → 用户值优先。无表单字段的 flag
-      // 同样支持显式 opts 覆盖。
+      // Fixed extra config (variant definition, overridable) + form flag fields (org → github_org etc.;
+      // keys with list:true become TOML arrays, values comma-separated). Flags that have a form field
+      // (gitlabUrl→gitlab_url, azureTenant→azure_tenant) are written here uniformly:
+      // an empty field falls back to the variant constant; a filled value wins. Flags without a form field
+      // also support explicit opts overrides.
       for (const [k, v] of Object.entries(this.variant.flags ?? {})) {
         const spec = this.variant.form.find((s) => s.flag === k);
         const val = (spec ? values[spec.key] : values[k]) || v;
         lines.push(`${k} = "${t(val)}"`);
       }
       for (const spec of this.variant.form) {
-        if (!spec.flag) continue; // issuerUrl/clientId/clientSecret 已单独处理
-        if (this.variant.flags && Object.keys(this.variant.flags).includes(spec.flag)) continue; // 已由 flags 循环写(含常量回落)
+        if (!spec.flag) continue; // issuerUrl/clientId/clientSecret are handled separately
+        if (this.variant.flags && Object.keys(this.variant.flags).includes(spec.flag)) continue; // already written by the flags loop (incl.
         const v = values[spec.key];
         if (!v) continue;
         lines.push(
@@ -311,8 +311,8 @@ export class OAuth2ProxyProvider implements AuthProvider {
     // (a newline in clientSecret would inject TOML directives — same class as
     // the frpc INI injection). Values are additionally TOML-escaped below.
     validateOidcOptions(oidc);
-    // provider 名用户可写（默认通用 OIDC）——只允许字母/数字/连字符
-    // （oauth2-proxy provider 名的合法字符集），防 TOML 注入 + 非法值 fail-fast。
+    // The provider name is user-writable (generic OIDC by default) — only letters/digits/hyphens
+    // (the valid character set for oauth2-proxy provider names), preventing TOML injection + failing fast on invalid values.
     const provider = (this.#opts.provider as string | undefined) ?? "oidc";
     if (!/^[a-zA-Z0-9][a-zA-Z0-9-]*$/.test(provider)) {
       throw new Error(
@@ -353,8 +353,8 @@ export class OAuth2ProxyProvider implements AuthProvider {
     );
     child.stderr?.on("data", (c) => this.#ctx.log(`oauth2-proxy: ${c.toString().trim()}`));
     this.#child = child;
-    // 变体实例用自身 type 作角色（oauth2-github/...）——同 site 多个变体时
-    // 各自端口独立登记，互不覆盖/互不注销；原始路径保持 "oauth2-proxy"。
+    // A variant instance uses its own type as the role (oauth2-github/…) — with several variants on one site
+    // each port is registered independently, so they never overwrite or deregister each other; the raw path stays "oauth2-proxy".
     this.#ctx.registerInternal(this.type, this.#port);
     this.#ctx.registerPid(this.type, child.pid ?? 0);
     // wait for readiness (TCP probe)
@@ -383,8 +383,8 @@ export class OAuth2ProxyProvider implements AuthProvider {
     // oauth2-proxy accepts all hosts reaching it; nothing per-host to register
   }
 
-  /** 免认证直达内容（由 proxy/gateway 接线）：域名验证文件 + 预登录设置页。
-   *  原始路径：setup 缺省关闭；变体路径：恒开启（IdP 联动设置提示）。 */
+  /** Auth-free direct content (wired by proxy/gateway): domain verification files + the pre-login setup page.
+   *  Raw path: setup off by default; variant path: always on (IdP integration setup hint). */
   setupConfig(): import("../auth-provider.ts").ProviderSetup | undefined {
     const setup = this.variant ? undefined : this.#opts.oidc?.setup;
     if (!this.variant && !setup) return undefined;
@@ -440,12 +440,12 @@ function randomSecret(len: number): string {
   return out;
 }
 
-/** HTML 转义（配置内容注入页面时防 XSS）。 */
+/** HTML escaping (prevents XSS when config content is injected into the page). */
 function esc(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
-/** 验证文件列表归一化：库 API 传数组 / CLI 点号键传 {0:{},1:{}} 皆可。 */
+/** Normalize the verification list: the library API takes an array, the CLI dotted keys pass {0:{},1:{}} — both work. */
 function normalizeVerification(v: unknown): Array<{ path: string; content: string }> {
   if (Array.isArray(v)) {
     return v.filter((x): x is { path: string; content: string } => Boolean(x && typeof x === "object" && (x as { path?: string }).path && (x as { content?: string }).content));

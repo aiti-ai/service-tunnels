@@ -12,7 +12,7 @@
  *     `window.__stShared` at runtime and falls back to its local implementation when
  *     missing (equivalence pinned by test/ui-shared.test.mjs, drift turns the test red).
  *   - pi-web extension: `import { modeOf, identityView, … } from
- *     "service-tunnels/src/ui-shared.ts"`（package.json exports `./src/*.ts`）。
+ *     "service-tunnels/src/ui-shared.ts"` (package.json exports `./src/*.ts`).
  *
  * i18n convention: this module never looks up any language table — human-readable copy always returns an i18n key
  * (ui.doctor.* etc., authoritative table in src/i18n.ts CATALOG) and renderers translate it with their own tr()/translate().

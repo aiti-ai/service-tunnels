@@ -26,7 +26,7 @@ export interface BasicAuthProviderOptions {
 }
 
 
-/** md5-crypt (APR1) — 与 `openssl passwd -apr1` / Apache htpasswd 兼容。 */
+/** md5-crypt (APR1) — compatible with `openssl passwd -apr1` / Apache htpasswd. */
 export function md5Crypt(password: string, salt: string): string {
   const magic = "$apr1$";
   const md5 = (d: string | Buffer) => createHash("md5").update(d as Buffer).digest();
@@ -63,11 +63,11 @@ export function md5Crypt(password: string, salt: string): string {
 }
 
 /**
- * 校验 HTTP Basic 凭证是否命中 htpasswd 文件(APR1 hash;其他 hash 类型一律
- * 拒绝,防误放行)。用于决策 API 进程内校验 basic 认证——嵌入方宿主应用的
- * Next middleware 无法在 rewrite 时保留 vhost Host,nginx gateway 的
- * server_name 匹配不到会落到默认 server,绕过 auth_basic;故 basic 改在
- * 决策层校验,通过后直接 pipe 到服务。
+ * Verify whether HTTP Basic credentials match the htpasswd file (APR1 hash; every other hash type is
+ * rejected, preventing accidental access). Used to verify basic auth in-process in the decision API — an embedder host
+ * app's Next middleware cannot preserve the vhost Host during a rewrite, so the nginx gateway's
+ * server_name does not match and falls to the default server, bypassing auth_basic; hence basic auth is verified at the
+ * decision layer and piped straight to the service after success.
  */
 export function verifyHtpasswd(authorization: string | undefined, htpasswdFile: string): boolean {
   if (!authorization || !authorization.startsWith("Basic ")) return false;
@@ -84,10 +84,10 @@ export function verifyHtpasswd(authorization: string | undefined, htpasswdFile: 
   }
   if (!line) return false;
   const hash = line.slice(line.indexOf(":") + 1);
-  if (!hash.startsWith("$apr1$")) return false; // 仅 APR1(nginx auth_basic 支持的) —— 其余 fail-closed
+  if (!hash.startsWith("$apr1$")) return false; // APR1 only (what nginx auth_basic supports) — everything else is fail-closed
   const m = /^\$apr1\$([^$]{1,8})\$([^$]{1,64})$/.exec(hash);
   if (!m) return false;
-  // md5Crypt 返回完整 $apr1$salt$hash,与 htpasswd 的 hash 段比较
+  // md5Crypt returns the full $apr1$salt$hash; compare against htpasswd's hash segment
   return timingSafeEqualStrings(md5Crypt(password, m[1]!).split("$").pop()!, m[2]!);
 }
 
@@ -99,10 +99,10 @@ function timingSafeEqualStrings(a: string, b: string): boolean {
 
 export class BasicAuthProvider implements AuthProvider, UserManager {
   readonly type = "basic";
-  /** nginx auth_basic：无 forward-auth 探针、无 basePath、无登录页。 */
+  /** nginx auth_basic: no forward-auth probe, no basePath, no login page. */
   readonly gatewayMode = "basic" as const;
 
-  /** basic 无 basePath（nginx auth_basic 不需要）。 */
+  /** basic has no basePath (nginx auth_basic does not need one). */
   defaultBasePath(): string {
     return "";
   }
@@ -253,7 +253,7 @@ export class BasicAuthProvider implements AuthProvider, UserManager {
   }
 
   async setDisplayName(_name: string, _displayName: string): Promise<void> {
-    // htpasswd 无 displayName 存储（listUsers 的 displayName === name）
+    // htpasswd stores no displayName (listUsers reports displayName === name)
     throw new Error("basic auth provider does not support display names");
   }
 

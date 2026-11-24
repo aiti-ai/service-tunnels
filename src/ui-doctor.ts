@@ -1,18 +1,18 @@
 /**
- * ui-doctor — 网络体检（netcheck）UI 骨架：job 单例 + SSE 事件流。
+ * ui-doctor — network check (netcheck) UI skeleton: job singleton + SSE event stream.
  *
- * 库 netcheck 实现未落（设计稿 docs/netcheck-design.md 已定稿）。本模块把
- * 双端契约先冻在 UI 侧：
- *   - 事件形状 NetcheckEvent（设计稿 §5.1），渲染统一走 ui-shared.ts
- *     netcheckEventView()（键名 ui.doctor.ev.<type>）；
- *   - POST /api/doctor-start（409 单例）/ POST /api/doctor-stop /
- *     GET /api/doctor-events（SSE：Last-Event-ID 环形缓冲 500 续传、心跳 20s、
- *     连接上限 8 → 503）。
+ * The library netcheck implementation is not in yet (the design doc docs/netcheck-design.md is finalized). This module freezes the
+ * two-sided contract on the UI side first:
+ *   - event shape NetcheckEvent (design doc §5.1); rendering always goes through ui-shared.ts
+ *     netcheckEventView() (key names ui.doctor.ev.<type>);
+ *   - POST /api/doctor-start (409 singleton) / POST /api/doctor-stop /
+ *     GET /api/doctor-events (SSE: Last-Event-ID resume from a 500-event ring buffer, 20s heartbeat,
+ *     connection cap 8 → 503).
  *
- * 事件源：st.netcheck.run(opts, onEvent) 存在即真实接入；否则 mock 序列
- * （200ms/事件）。**mock 仅在 ST_UI_DOCTOR_MOCK=1 时对 UI 开放**（/api/status
- * 的 netcheck 能力位同步点亮）——生产默认隐藏 doctor tab，实现落库后自动切换
- * 真实事件源，UI 零改动。
+ * Event source: when st.netcheck.run(opts, onEvent) exists it is wired for real; otherwise a mock sequence
+ * (200ms/event). **The mock is only exposed to the UI when ST_UI_DOCTOR_MOCK=1** (the /api/status
+ * netcheck capability flag lights up accordingly) — production hides the doctor tab by default, and once the
+ * real event source lands it switches over with zero UI changes.
  */
 import type { ServerResponse } from "http";
 import type { ServiceTunnels } from "./index.ts";
@@ -39,12 +39,12 @@ export interface DoctorHub {
   running(): boolean;
 }
 
-/** mock 模式开关（dev/test 专用；生产不设 → doctor tab 隐藏）。 */
+/** Mock mode switch (dev/test only; unset in production → the doctor tab is hidden). */
 export function doctorMockEnabled(): boolean {
   return process.env.ST_UI_DOCTOR_MOCK === "1";
 }
 
-/** netcheck 能力探测：真实实现优先，mock 开关兜底（仅 UI 门控用）。 */
+/** netcheck capability probe: real implementation first, mock switch as fallback (used for UI gating only). */
 export function doctorAvailable(st: ServiceTunnels): boolean {
   return typeof (st as { netcheck?: NetcheckLike }).netcheck?.run === "function" || doctorMockEnabled();
 }
@@ -88,7 +88,7 @@ export function createDoctorHub(st: ServiceTunnels): DoctorHub {
     return { started: true, mock: true };
   }
 
-  /** mock 事件序列（quick 形态：画像 → 初步建议 → 实测 → 确认 → 汇总）。 */
+  /** Mock event sequence (quick shape: profile → initial advice → measurements → confirmation → summary). */
   async function runMock(): Promise<void> {
     const events: DoctorEvent[] = [
       { type: "phase-start", phase: "A", label: "Environment", total: 3 },
@@ -143,7 +143,7 @@ export function createDoctorHub(st: ServiceTunnels): DoctorHub {
     };
     subs.add(sub);
     res.write(": connected\n\n");
-    // Last-Event-ID 续传：重放缓冲中 id 更大的事件（EventSource 重连自动带）
+    // Last-Event-ID resume: replay buffered events with a larger id (EventSource reconnects send it automatically)
     const last = Number(lastEventId ?? 0) || 0;
     if (last > 0) {
       for (const entry of buffer) {

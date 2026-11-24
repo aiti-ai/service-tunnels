@@ -38,7 +38,7 @@ import type { AuthPolicy, AuthProvider } from "./auth-provider.ts";
 export interface ProxyBinding {
   /** App port behind the vhost. */
   port: number;
-  /** IP 直连（mode portmap）的 transport 监听端口——Host 为 IP:此端口时映射到 port。 */
+  /** Transport listen port for IP-direct access (mode portmap) — a Host of IP:this-port maps to port. */
   ipDirectPort?: number;
   /** "" = open form; else the dash label (e.g. "portal", "host", "auth"). */
   label: string;
@@ -49,19 +49,19 @@ export interface ProxyBinding {
   policy?: AuthPolicy;
   /** Extra provider options (schema-driven form params, dotted keys nested). */
   providerParams?: Record<string, unknown>;
-  /** 认证放行白名单（URL 路径前缀）：这些路径跳过认证直接转发应用。 */
+  /** Auth bypass allowlist (URL path prefixes): these paths skip auth and forward straight to the app. */
   bypassPaths?: string[];
-  /** 该 vhost 真实服务的 base path(默认继承 ProxyManagerOptions.serviceBasePath)。 */
+  /** Base path of the real service behind this vhost (defaults to ProxyManagerOptions.serviceBasePath). */
   serviceBasePath?: string;
-  /** 本地 app 上游监听地址（覆盖 ProxyManagerOptions.targetHost；app 只绑
-   *  ::1 时传 ::1——转发映射的目标地址随之改变）。 */
+  /** Local app upstream listen address (overrides ProxyManagerOptions.targetHost; pass
+   *  ::1 when the app binds only ::1 — the forwarding target follows it). */
   targetHost?: string;
 }
 
 export interface ProxyManagerOptions {
   /** Accepted virtual-host suffixes (default DEFAULT_SUFFIXES). */
   suffixes?: string[];
-  /** Response transform hook（透传 proxy）：text/html 响应 </head> 前注入 HTML 片段（通用注入） */
+  /** Response transform hook (proxy passthrough): inject an HTML fragment before `</head>` in text/html responses (generic injection) */
   transformResponse?: (info: { port: number; url: string; method: string }) => string | { html: string; position?: "head" | "prepend" } | null;
   /**
    * User's wildcard-DNS base domain (e.g. "example.com"): an ADDITIONAL
@@ -78,22 +78,22 @@ export interface ProxyManagerOptions {
    *  (e.g. portal "/portal/login") are MERGED under it: "/dev/portal/login",
    *  plain "/portal/login" when unset. */
   basePath?: string;
-  /** 真实服务的默认 base path(转发映射,见 mapServicePath):URL 带 basePath
-   *  (/dev),服务端服务默认在根("/")。per-expose 可覆盖(ExposeOptions.serviceBasePath)。 */
+  /** Default base path of the real service (forwarding map, see mapServicePath): the URL carries basePath
+   *  (/dev) while the service serves at the root ("/") by default. Per-expose override via ExposeOptions.serviceBasePath. */
   serviceBasePath?: string;
   /** Optional Basic password gate for OPEN vhosts. */
   password?: string;
-  /** IP:port 直连（mode portmap 的外部入口），见 ServiceHostResolveContext.allowIpDirect。 */
+  /** IP:port direct access (the external entry point of mode portmap), see ServiceHostResolveContext.allowIpDirect. */
   allowIpDirect?: boolean;
   /** Allow-list source (discovery). Default: allow all (caller must gate). */
   isPortAllowed?: (port: number) => boolean;
-  /** 本地 app 上游监听地址（127.0.0.1 缺省；app 只绑 ::1 时传 ::1）。
-   *  per-binding 可覆盖（ProxyBinding.targetHost）。 */
+  /** Local app upstream listen address (127.0.0.1 by default; pass ::1 when the app binds only ::1).
+   *  Overridable per binding (ProxyBinding.targetHost). */
   targetHost?: string;
-  /** 内部可信客户端 token 旁路（见 ServiceHostResolveContext.verifyInternalToken）。
-   *  createServiceTunnels 自动 wire st.internal.verify；自建 manager 按需传入。 */
+  /** Internal trusted-client token bypass (see ServiceHostResolveContext.verifyInternalToken).
+   *  createServiceTunnels wires st.internal.verify automatically; custom managers pass it as needed. */
   verifyInternalToken?: (authorization: string | undefined) => boolean;
-  /** 进程凭证旁路（Linux，预留；见 ServiceHostResolveContext.verifyInternalProcess）。 */
+  /** Process-credential bypass (Linux, reserved; see ServiceHostResolveContext.verifyInternalProcess). */
   verifyInternalProcess?: (remoteAddress: string | undefined) => boolean;
   /** Auth provider registry (lazy provider starts). */
   registry?: AuthRegistry;
@@ -104,8 +104,8 @@ export interface ProxyManagerOptions {
   /** Unregister the internal role on stop() (avoid stale registry entries when
    *  multiple ProxyManager instances share one InternalRegistry). */
   unregisterInternal?: (role: string) => void;
-  /** 自定义 internal role（默认 "proxy"）。多 ProxyManager 实例共享同一
-   *  InternalRegistry 时必须用唯一 role，否则会互相覆盖同一 role 条目。 */
+  /** Custom internal role (default "proxy"). When several ProxyManager instances share one
+   *  InternalRegistry, each must use a unique role, otherwise they overwrite each other's entry. */
   internalRole?: string;
   /** Registered site names (label → site). P1: live getter over sites.json. */
   getSites?: () => Record<string, unknown>;
@@ -122,9 +122,9 @@ export interface ProxyManagerStatus {
 
 /** Local login-redirect template for the given provider (local http scheme). */
 export function localLoginRedirect(provider: string, basePath: string): string {
-  // 仅作未实现 loginRedirect 的插件 provider 的兜底——内置 provider 全部自描述
+  // Fallback only for plugin providers that do not implement loginRedirect — every built-in provider self-describes
   const p = basePath.replace(/\/+$/, "") || "";
-  return `http://$http_host${p}/login?next=$request_uri`; // portal 风格默认
+  return `http://$http_host${p}/login?next=$request_uri`; // portal-style default
 }
 
 /** Split "host:port" (base domain form) into host + valid port ("" if none). */
@@ -191,10 +191,10 @@ export class ProxyManager {
     const key = `${b.port}:${b.label}`;
     const prev = this.#bindings.get(key);
     this.#bindings.set(key, b);
-    // 同 port:label 的绑定被替换且 provider 变化(如 portal → basic)→ 该 host
-    // 在网关上的注册缓存作废:否则 #resolveSite 的 basic/forward-auth 分支看到
-    // #registered.has(key) 恒真会跳过 registerHost,新 provider 的鉴权配置
-    // (auth_basic / auth_request)永远不会写入 nginx → 默认 server 无鉴权直通。
+    // The binding for the same port:label is replaced and the provider changed (e.g. portal → basic) → the host's
+    // gateway registration cache is invalidated: otherwise #resolveSite's basic/forward-auth branch sees
+    // #registered.has(key) as always true and skips registerHost, so the new provider's auth config
+    // (auth_basic / auth_request) is never written into nginx → the default server passes traffic unauthenticated.
     if (prev && prev.provider !== b.provider) {
       for (const k of [...this.#registered]) {
         if (k.startsWith(`${key}:`)) this.#registered.delete(k);
@@ -356,7 +356,7 @@ export class ProxyManager {
       s.closeAllConnections?.();
       s.close(() => resolve());
     });
-    // 关闭后注销 internal role（避免多 ProxyManager 实例同 role 覆盖残留）
+    // Deregister the internal role on close (avoiding leftover entries when several ProxyManager instances share a role)
     this.#opts.unregisterInternal?.(role);
   }
 
@@ -385,7 +385,7 @@ export class ProxyManager {
     });
   }
 
-  /** transportPort → appPort（mode portmap 的 IP 直连映射）。 */
+  /** transportPort → appPort (the IP-direct mapping of mode portmap). */
   #resolveIpDirectPort(transportPort: number): number | null {
     for (const b of this.#bindings.values()) {
       if (b.ipDirectPort === transportPort) return b.port;
@@ -393,7 +393,7 @@ export class ProxyManager {
     return null;
   }
 
-  /** appPort → vhost 形式（IP 直连命中的 binding 对应的 vhost）。 */
+  /** appPort → vhost form (the vhost corresponding to an IP-direct hit). */
   #resolveIpDirectVhost(port: number): string | null {
     for (const b of this.#bindings.values()) {
       if (b.port === port) return this.vhost(b.port, b.label);
@@ -401,9 +401,9 @@ export class ProxyManager {
     return null;
   }
 
-  /** IP 直连专用 site 解析：open binding 优先；查不到时允许命中 labeled binding
-   *  （IP 无 label 语义——portmap + auth 的 binding 是 label="auth"），
-   *  走 labeled 分支（site auth 照常生效）。open 形式的 vhost 请求不受影响。 */
+  /** Site resolution dedicated to IP-direct access: open bindings first; when none matches, labeled bindings are
+   *  allowed to match (an IP has no label semantics — a portmap + auth binding is label="auth"),
+   *  going through the labeled branch (site auth still applies). Open-form vhost requests are unaffected. */
   async #resolveIpDirectSite(
     port: number,
     _site: string | undefined,
@@ -458,9 +458,9 @@ export class ProxyManager {
   ): Promise<ProxySiteBackend | null> {
     const log = this.#opts.log ?? (() => {});
     if (site === undefined) {
-      // open form: needs an open binding;携带 binding 的 serviceBasePath——
-      // open vhost 也可以部署在前缀下(如 vite base=/dev/:公共 URL 带 deployBasePath,
-      // 服务自身也 serve 在同一前缀),forward 映射剥前缀后要接回。
+      // open form: needs an open binding; carries the binding's serviceBasePath —
+      // an open vhost may also be deployed under a prefix (e.g. vite base=/dev/: the public URL carries deployBasePath
+      // and the service itself serves under the same prefix), so the forward mapping must re-attach it after stripping.
       const b = this.#bindings.get(`${port}:`);
       return b ? { serviceBasePath: b.serviceBasePath, targetHost: b.targetHost } : null;
     }
@@ -468,11 +468,11 @@ export class ProxyManager {
       ? this.#bindings.get(`${port}:${label}`)
       : this.#findBySite(port, site);
     if (!binding || binding.site !== site) return null;
-    // provider 为空 → open labeled binding(如嵌入方 auth=none):无认证,直接
-    // 开放,不经过 provider 创建(registry.create("") 会抛 unknown provider)。
-    // serviceBasePath 必须保留:labeled vhost 是应用的完整入口(如 basePath
-    // 应用部署在 /dev),pipe 映射剥 deploy 前缀后要接回服务自身路径,否则
-    // 转发丢 /dev → Next 404 + 尾斜杠重定向死循环。
+    // Empty provider → open labeled binding (e.g. an embedder's auth=none): no auth, exposed
+    // directly without provider creation (registry.create("") would throw unknown provider).
+    // serviceBasePath must be preserved: a labeled vhost is the app's full entry point (e.g. a basePath
+    // app deployed at /dev), and the pipe mapping must re-attach the service's own path after stripping the deploy
+    // prefix, otherwise forwarding loses /dev → Next 404 + a trailing-slash redirect loop.
     if (!binding.provider) return { serviceBasePath: binding.serviceBasePath, targetHost: binding.targetHost };
     // registration is PER HOST: one binding serves both the default localhost
     // vhost and the base-domain vhost, and authelia cookie domains / nginx
@@ -480,7 +480,7 @@ export class ProxyManager {
     const key = `${port}:${label}:${vhost}`;
     try {
       const provider = await this.#ensureProvider(binding);
-      // basic：provider 自描述（nginx auth_basic，无 forward-auth 探针）
+      // basic: provider self-description (nginx auth_basic, no forward-auth probe)
       if ((provider.gatewayMode ?? "forward-auth") === "basic") {
         const gw = await this.#ensureGateway();
         const htpasswd = (provider as unknown as { htpasswdFile?: string }).htpasswdFile;
@@ -490,8 +490,8 @@ export class ProxyManager {
         }
         return { basicGatewayPort: gw.port, htpasswdFile: htpasswd, serviceBasePath: binding.serviceBasePath, targetHost: binding.targetHost };
       }
-      // token：provider 自描述（nginx auth_request → Bearer 探针；决策 API
-      // 进程内校验，见 proxy.ts gateBackend）
+      // token: provider self-description (nginx auth_request → Bearer probe; the decision API
+      // verifies in-process, see proxy.ts gateBackend)
       if ((provider.gatewayMode ?? "forward-auth") === "token") {
         const gw = await this.#ensureGateway();
         const authPort = (provider as unknown as { port?: number }).port ?? 0;
@@ -512,10 +512,10 @@ export class ProxyManager {
       const fw: ProxyAuth = {
         port: authPort,
         basePath,
-        // 未认证跳转：provider 自描述（oauth2-proxy 会先到预登录设置页）
+        // Login redirect when unauthenticated: provider self-description (oauth2-proxy goes to the pre-login setup page first)
         loginRedirect: provider.loginRedirect?.(basePath, "http") ?? localLoginRedirect(binding.provider, basePath),
-        // 协议适配全由 provider 自描述：oauth2-proxy 探 /oauth2/auth、登录/回调
-        // 直达侧车、域名验证文件 + 设置页免认证直达。
+        // Protocol adaptation is entirely provider self-description: oauth2-proxy probes /oauth2/auth, login/callback go
+        // straight to the sidecar, domain verification files + the setup page are served without auth.
         ...(provider.authzPath ? { authzPath: provider.authzPath } : {}),
         ...(provider.providerPaths ? { providerPaths: provider.providerPaths } : {}),
         ...(o2Setup ? { setup: o2Setup } : {}),

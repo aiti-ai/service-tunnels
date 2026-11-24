@@ -146,7 +146,7 @@ export class AutheliaProvider implements AuthProvider {
     this.#ctx = ctx;
     this.#opts = opts;
     this.#port = opts.port ?? 0;
-    this.#basePath = opts.basePath ?? ""; // 内置默认交给 defaultBasePath();非空会让 deployBasePath 合并失效
+    this.#basePath = opts.basePath ?? ""; // the built-in default is left to defaultBasePath(); a non-empty value breaks deployBasePath merging
     this.#tmpDir = opts.storageDir ?? join(ctx.cacheDir, "tmp", "authelia");
     this.#dataDir = opts.dataDir ?? join(ctx.cacheDir, "data", "authelia");
     this.#mainConfig = join(this.#tmpDir, "configuration.yml");
@@ -239,12 +239,12 @@ export class AutheliaProvider implements AuthProvider {
     return "";
   }
 
-  /** 未认证跳转：authelia 门户根（rd 参数），不是 /login（authelia 无此入口）。 */
+  /** Unauthenticated redirect: the authelia portal root (rd parameter), not /login (authelia has no such entry point). */
   loginRedirect(basePath: string, scheme: "http" | "https"): string {
     return `${scheme}://$http_host${basePath}/?rd=${scheme}://$http_host$request_uri`;
   }
 
-  /** 默认 basePath：authelia server.address 只允许 [a-z0-9]（无横线）。 */
+  /** Default basePath: authelia's server.address only allows [a-z0-9] (no hyphens). */
   defaultBasePath(): string {
     return `/authelia${randomAlnum(8)}`;
   }

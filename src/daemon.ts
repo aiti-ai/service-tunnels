@@ -112,8 +112,8 @@ export function startDaemon(
   }
 
   const logPath = opts.logFile ?? `${stateFile}.daemon.log`;
-  // 修复死代码：daemon 后台模式 stderr 落盘（此前 stdio 全 ignore——console.error
-  // 全丢，CLI 报错时 "check daemon logs" 却无日志可看）。
+  // Dead-code fix: daemon background mode writes stderr to disk (previously stdio was fully ignored — every console.error
+  // was dropped, so "check daemon logs" showed nothing when the CLI errored).
   const logFd = openSync(logPath, "a");
   const child = spawnNode(opts.nodePath, [DAEMON_SERVER, stateFile, daemonSock, configDir, cacheDir], {
     detached: true,

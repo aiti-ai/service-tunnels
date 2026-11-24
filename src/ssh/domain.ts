@@ -3,11 +3,11 @@
  *
  * Layout (mirrors the basic provider's htpasswd-file-as-user-db model):
  *   <dir>/                    0700
- *   ├── authorized_keys       授权公钥（authorized_keys 格式，0600）
- *   ├── host_ed25519_key      host key（缺则自动生成，0600）
- *   ├── host_rsa_key          2048 位（缺则自动生成）
- *   ├── host_ecdsa_key        P-256（缺则自动生成）
- *   └── meta.json             domain 元数据（固定转发目标等）
+ *   ├── authorized_keys       authorized public keys (authorized_keys format, 0600)
+ *   ├── host_ed25519_key      host key (auto-generated when missing, 0600)
+ *   ├── host_rsa_key          2048-bit (auto-generated when missing)
+ *   ├── host_ecdsa_key        P-256 (auto-generated when missing)
+ *   └── meta.json             domain metadata (fixed forwarding targets etc.)
  *
  * Keys are never encrypted (vendor keygen rejects passphrases); files are
  * written atomically (tmp + rename) and permission-restricted.
@@ -40,8 +40,8 @@ export interface GeneratedKeyPair {
 
 const HOST_KEY_TYPES = [
   { file: "host_ed25519_key", gen: () => generateKeyPairSync("ed25519", { comment: "host" }).private },
-  // RSA 纯 JS 生成极慢（分钟级）——host key 用 node crypto（~250ms），
-  // 输出 PKCS1 PEM，ssh2 parseKey 兼容。
+  // Pure-JS RSA generation is extremely slow (minutes) — host keys use node crypto (~250ms),
+  // emitting PKCS1 PEM, which ssh2 parseKey accepts.
   { file: "host_rsa_key", gen: () => nodeGen("rsa", { modulusLength: 2048, privateKeyEncoding: { type: "pkcs1", format: "pem" } }).privateKey },
   { file: "host_ecdsa_key", gen: () => generateKeyPairSync("ecdsa", { bits: 256, comment: "host" }).private },
 ] as const;

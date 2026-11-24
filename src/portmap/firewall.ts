@@ -1,14 +1,14 @@
 /**
- * 本机防火墙放行（portmap 部署前提）。
+ * Local firewall opening (a prerequisite for portmap deployments).
  *
- * 真实教训（外部连通性测试）：路由器 UPnP DNAT 建立后，本机防火墙（ufw/
- * iptables）若不放行 `LAN IP:transportPort` 的入站，外部源（互联网）的包
- * 到不了 transport——映射"看似成功、实际不可达"。portmap expose 必须把
- * 本机防火墙纳入闭环：检查 → 尝试放行 → 失败则报错回滚。
+ * A real lesson (external connectivity testing): once router UPnP DNAT exists, if the local firewall (ufw/
+ * iptables) does not allow inbound `LAN IP:transportPort`, packets from the external source (the internet)
+ * never reach the transport — the mapping "looks successful but is unreachable". A portmap expose must close the loop
+ * over the local firewall: check → try to open → report and roll back on failure.
  *
- * npm 调研结论（2026-08）：无可靠的防火墙开端口包——iptables@0.0.4（2012
- * 年停更）、iptables2@0.2.0（同样陈旧）、nftables-napi（native binding，
- * 违背零依赖约定）。自实现（~150 行）符合项目约定。
+ * npm research conclusion (2026-08): there is no reliable firewall port-opening package — iptables@0.0.4 (last
+ * updated 2012), iptables2@0.2.0 (equally stale), nftables-napi (native binding, against the
+ * zero-dependency rule). A self-implemented ~150 lines matches the project's constraints.
  */
 import { execFile, spawn } from "node:child_process";
 import { isIpv6Host } from "../net-utils.ts";
@@ -17,22 +17,22 @@ export type FirewallBackend = "ufw" | "firewalld" | "iptables" | "pfctl" | "wind
 
 export interface FirewallCheck {
   backend: FirewallBackend;
-  /** 端口是否已放行（本机防火墙视角）。 */
+  /** Whether the port is already open (from the local firewall's point of view). */
   allowed: boolean;
-  /** 检测到的防火墙后端详情（提示用）。 */
+  /** Details of the detected firewall backend (for messages). */
   detail?: string;
 }
 
 export interface FirewallOpenResult {
   backend: FirewallBackend;
-  /** 放行是否已确保（true = 原本已放行或本次放行成功）。 */
+  /** Whether opening has been ensured (true = already open, or opened successfully this time). */
   ensured: boolean;
   detail?: string;
 }
 
 function run(cmd: string, args: string[], timeoutMs = 8000): Promise<{ ok: boolean; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
-    // Windows 的 .cmd/.bat 不能直接 spawn——经 shell 执行
+    // Windows .cmd/.bat cannot be spawned directly — run them through the shell
     const shell = process.platform === "win32" && /\.(cmd|bat)$/i.test(cmd);
     execFile(cmd, args, { timeout: timeoutMs, ...(shell ? { shell: true } : {}) }, (err, stdout, stderr) => {
       resolve({ ok: !err, stdout: String(stdout), stderr: String(stderr) });
@@ -40,7 +40,7 @@ function run(cmd: string, args: string[], timeoutMs = 8000): Promise<{ ok: boole
   });
 }
 
-/** sudo -n（非交互）：绝不提示密码、绝不挂起；未配 passwordless sudo 时立即失败。 */
+/** sudo -n (non-interactive): never prompts for a password and never hangs; fails immediately without passwordless sudo. */
 const SUDO_TIMEOUT = 10_000;
 async function sudoRun(args: string[], timeoutMs = SUDO_TIMEOUT): Promise<{ ok: boolean; stdout: string; stderr: string }> {
   return run("sudo", ["-n", ...args], timeoutMs);
@@ -54,10 +54,10 @@ const SYS_BINS = new Map([
   ["pfctl", ["/sbin/pfctl"]],
 ]);
 
-/** 解析命令完整路径：PATH → 常见系统目录（ufw/iptables 常不在普通用户 PATH）。 */
+/** Resolve a command's full path: PATH → common system directories (ufw/iptables are usually not on a normal user's PATH). */
 async function resolveCmd(name: string): Promise<string | null> {
   if (process.platform === "win32") {
-    // Windows：where 替代 which；PATH 里的 .cmd/.exe 都要找
+    // Windows: `where` instead of `which`; look for both .cmd and .exe on PATH
     const w = await run("where", [name]);
     if (w.ok && w.stdout.trim()) return w.stdout.trim().split(/\r?\n/)[0]!;
     const w2 = await run("where", [`${name}.cmd`]);
@@ -73,10 +73,10 @@ async function resolveCmd(name: string): Promise<string | null> {
   return null;
 }
 
-/** 探测本机防火墙后端（顺序：ufw → iptables → pfctl）。 */
+/** Detect the local firewall backend (order: ufw → iptables → pfctl). */
 export async function detectFirewall(): Promise<FirewallBackend> {
-  // ufw/firewall-cmd/iptables 常在 /usr/sbin、/sbin（普通用户 PATH 不含）——
-  // which 找不到时兜底探测常见路径。
+  // ufw/firewall-cmd/iptables usually live in /usr/sbin or /sbin (absent from a normal user's PATH) —
+  // fall back to probing the common paths when which finds nothing.
   const found = async (names: string[]): Promise<boolean> => {
     for (const n of names) {
       const r = await run("which", [n]);
@@ -90,12 +90,12 @@ export async function detectFirewall(): Promise<FirewallBackend> {
   };
   if (await found(["ufw"])) return "ufw";
   if (await found(["firewall-cmd"])) return "firewalld";
-  // 族无关的后端（ufw/firewalld 同时管理 v4+v6）；裸 iptables 需按地址族选
-  // iptables（v4）/ ip6tables（v6）——v4 优先，v6 主机才可能只有 ip6tables。
+  // Family-agnostic backends (ufw/firewalld manage v4+v6 together); bare iptables needs an address-family
+  // choice: iptables (v4) / ip6tables (v6) — v4 first; only v6-only hosts may have just ip6tables.
   if (await found(["iptables"]) || await found(["ip6tables"])) return "iptables";
   if (await found(["pfctl"])) return "pfctl";
-  // Windows: netsh advfirewall（F13——无 ufw/iptables/pfctl 时必须有 Windows 后端，
-  // 否则 portmap expose 在 Windows 上全部失败）
+  // Windows: netsh advfirewall (F13 — a Windows backend is mandatory when ufw/iptables/pfctl are absent,
+  // otherwise every portmap expose fails on Windows)
   if (process.platform === "win32") {
     const ns = await run("netsh", ["advfirewall", "firewall", "show", "rule", "name=all"], 5000);
     if (ns.ok) return "windows";
@@ -106,17 +106,17 @@ export async function detectFirewall(): Promise<FirewallBackend> {
 }
 
 /**
- * 是否有交互式桌面（Windows：explorer.exe 在跑 = 有登录用户桌面；服务/无头会话无）。
- * 用于日志/降级决策：有桌面 → 用户可手动处理；无桌面（服务运行）→ 静默降级，
- * 不尝试任何会弹 UAC 的路径（execFile 直接调 netsh 本来就不弹——仅 ShellExecute
- * runas 会弹，本实现不走该路径）。
+ * Whether an interactive desktop is available (Windows: explorer.exe running = a logged-in desktop; services/headless sessions have none).
+ * Used for logging/degradation decisions: with a desktop the user can act manually; without one (service) degrade quietly
+ * and never attempt anything that could raise a UAC prompt (calling netsh via execFile does not prompt anyway — only
+ * ShellExecute runas does, and this implementation does not take that path).
  */
 export async function hasDesktop(): Promise<boolean> {
   if (process.platform === "win32") {
-    // 关键：进程自身能否与桌面交互（能被 UAC 弹窗）——不是"系统有没有 explorer"。
-    // [Environment]::UserInteractive 是 .NET 标准：检查进程的 window station
-    // 是否为 WinSta0。服务（session 0）/SSH/计划任务启动的进程 → False，即使
-    // 同一台机器有别人 RDP 登录的桌面（explorer.exe 在跑）——那是别人的会话。
+    // Key point: whether this process can interact with the desktop (and thus trigger a UAC prompt) — not "does the system have an explorer".
+    // [Environment]::UserInteractive is the standard .NET check: whether the process's window station
+    // is WinSta0. Processes started by a service (session 0)/SSH/scheduled task → False, even if somebody
+    // is RDP-logged in on the same machine (explorer.exe running) — that is their session.
     const r = await run(
       "powershell",
       ["-NoProfile", "-NonInteractive", "-Command", "[Environment]::UserInteractive"],
@@ -125,19 +125,19 @@ export async function hasDesktop(): Promise<boolean> {
     return r.ok && /True/i.test(r.stdout);
   }
   if (process.platform === "darwin") {
-    // macOS：launchctl managername —— "Aqua" = GUI 登录会话（可交互），
-    // "System" = launchd daemon（无桌面交互，即使有用户登录着）。macOS 无 DISPLAY。
+    // macOS: launchctl managername — "Aqua" = a GUI login session (interactive),
+    // "System" = a launchd daemon (no desktop interaction even with a logged-in user). macOS has no DISPLAY.
     const r = await run("launchctl", ["managername"], 5000);
     return r.ok && /Aqua/i.test(r.stdout);
   }
-  // Linux：服务（systemd）无 DISPLAY；有 X/Wayland 会话才视为可交互
+  // Linux: services (systemd) have no DISPLAY; treat it as interactive only with an X/Wayland session
   return Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY);
 }
 
 /**
- * 异步发起防火墙命令（fire-and-forget）：spawn + unref，立即返回不阻塞。
- * 用户语义："开了就行"——规则最终生效由 checkFirewall 兜底（下次操作验证）。
- * sudo 场景：命令带 sudo -n（非交互，绝不挂起等密码）。
+ * Fire a firewall command asynchronously (fire-and-forget): spawn + unref, returning immediately without blocking.
+ * User semantic: "it just needs to be on" — the rule taking effect is confirmed by checkFirewall (verified on the next operation).
+ * sudo cases: commands carry sudo -n (non-interactive, never hang waiting for a password).
  */
 function fireAsync(cmd: string, args: string[], sudo = false): void {
   const realCmd = sudo ? "sudo" : cmd;
@@ -145,26 +145,26 @@ function fireAsync(cmd: string, args: string[], sudo = false): void {
   try {
     const child = spawn(realCmd, realArgs, { stdio: "ignore", windowsHide: true, detached: process.platform !== "win32" });
     child.unref();
-  } catch { /* best effort — checkFirewall 兜底 */ }
+  } catch { /* best effort — checkFirewall is the safety net */ }
 }
 
-/** 选择 iptables/ip6tables 二进制：v6 地址 → ip6tables（IPv6 规则在独立的
- *  ip6tables 表），否则 iptables。仅裸 iptables 后端需要族分支（ufw/
- *  firewalld 同时管理两族）。 */
+/** Pick the iptables/ip6tables binary: v6 addresses → ip6tables (IPv6 rules live in a separate
+ *  ip6tables table), otherwise iptables. Only the bare iptables backend needs the family branch (ufw/
+ *  firewalld manage both families). */
 async function resolveIpTablesBin(ip: string): Promise<string | null> {
   const v6 = isIpv6Host(ip);
   const p = await resolveCmd(v6 ? "ip6tables" : "iptables");
   if (p) return p;
-  // v6 但本机只有 iptables？规则会写进 v4 表对 v6 无效——明确失败而非静默。
+  // v6 but only iptables on the host? The rule would go into the v4 table and have no effect on v6 — fail loudly instead of silently.
   if (v6) return null;
   return p;
 }
 
-/** 检查 `ip:port`（入站，任意源）是否已被本机防火墙放行。 */
+/** Check whether `ip:port` (inbound, any source) is already open in the local firewall. */
 export async function checkFirewall(ip: string, port: number, backend?: FirewallBackend): Promise<FirewallCheck> {
   const b = backend ?? (await detectFirewall());
   if (b === "ufw") {
-    // ufw status 需 root（普通用户报 "You need to be root"）——先直跑，失败走 sudo -n。
+    // ufw status needs root (a normal user gets "You need to be root") — run it directly first, then fall back to sudo -n.
     const cmd = await resolveCmd("ufw");
     if (!cmd) return { backend: "ufw", allowed: false, detail: "ufw detected but not executable" };
     let r = await run(cmd, ["status"]);
@@ -174,12 +174,12 @@ export async function checkFirewall(ip: string, port: number, backend?: Firewall
         return { backend: "ufw", allowed: false, detail: `cannot read ufw status (needs root): ${r.stderr.trim() || "passwordless sudo unavailable"}` };
       }
     }
-    // 行级匹配（ufw 列对齐/带 on 接口/尾部空格不可靠）：含 `<port>/tcp` 且含 ALLOW 即放行。
+    // Line-level match (ufw column alignment/on-interface/trailing spaces are unreliable): contains `<port>/tcp` and ALLOW means open.
     const allowed = r.stdout.split("\n").some((l) => l.includes(`${port}/tcp`) && l.includes("ALLOW"));
     return { backend: "ufw", allowed, detail: allowed ? "ufw allows" : "ufw blocks (or no rule)" };
   }
   if (b === "firewalld") {
-    // zone 模型：端口维度（不绑 IP）——`--query-port=<port>/tcp` exit 0 = 已放行。
+    // Zone model: port dimension (not bound to an IP) — `--query-port=<port>/tcp` exiting 0 = open.
     const cmd = await resolveCmd("firewall-cmd");
     if (!cmd) return { backend: "firewalld", allowed: false, detail: "firewall-cmd detected but not executable" };
     const r = await run(cmd, [`--query-port=${port}/tcp`]);
@@ -187,20 +187,20 @@ export async function checkFirewall(ip: string, port: number, backend?: Firewall
     return { backend: "firewalld", allowed: false, detail: "firewalld blocks (or zone not active)" };
   }
   if (b === "iptables") {
-    // iptables -C 检查 INPUT 是否有 ACCEPT dport=port（任意源）。策略 DROP 时
-    // 还需规则在 ufw 链里；这里以"存在 ACCEPT 目标端口的规则"为准。
-    // v6 地址 → ip6tables（v4 表规则对 v6 流量无效）。
+    // iptables -C checks whether INPUT has an ACCEPT for dport=port (any source). With a DROP policy the
+    // rule also has to be in the ufw chain; here "a rule with an ACCEPT for the target port exists" is the criterion.
+    // v6 addresses → ip6tables (v4 table rules have no effect on v6 traffic).
     const cmd = await resolveIpTablesBin(ip);
     if (!cmd) return { backend: "iptables", allowed: false, detail: "iptables/ip6tables detected but not executable for this address family" };
     const r = await run(cmd, ["-C", "INPUT", "-p", "tcp", "--dport", String(port), "-j", "ACCEPT"]);
     if (r.ok) return { backend: "iptables", allowed: true, detail: `${cmd} ACCEPT rule exists` };
-    // 也查 ufw 管理的链（ufw 在时 iptables 规则藏在 ufw-user-input 等链）
+    // Also query the ufw-managed chains (when ufw is present, iptables rules hide in ufw-user-input and friends)
     const ufwChain = await run(cmd, ["-C", "ufw-user-input", "-p", "tcp", "--dport", String(port), "-j", "ACCEPT"]);
     return { backend: "iptables", allowed: ufwChain.ok, detail: ufwChain.ok ? "ufw-user-input allows" : "no ACCEPT rule" };
   }
   if (b === "pfctl") {
-    // macOS：pf **默认未启用**（Disabled）——无防火墙拦截，入站端口天然可达，
-    // 视为已放行。仅 pf Enabled 时才需要解析规则（且规则匹配太脆，尽力而为）。
+    // macOS: pf is **disabled by default** (Disabled) — no firewall interception, inbound ports are naturally reachable,
+    // so treat it as open. Only a pf that is Enabled needs rule parsing (and matching rules is too brittle — best effort).
     const cmd = await resolveCmd("pfctl");
     if (!cmd) return { backend: "pfctl", allowed: false, detail: "pfctl detected but not executable" };
     const info = await run(cmd, ["-s", "info"]);
@@ -211,10 +211,10 @@ export async function checkFirewall(ip: string, port: number, backend?: Firewall
     return { backend: "pfctl", allowed, detail: allowed ? "pf anchor rule allows" : "pf enabled but no explicit allow for this port" };
   }
   if (b === "windows") {
-    // netsh advfirewall：规则名 service-tunnels:<port> 存在 → 已放行（我们自己建的，
-    // 名字即身份）。注意（F15）：① netsh show 对无匹配规则也 exit 0——必须解析
-    // 输出而非看退出码；② 输出随系统语言变化（中文："已启用: 是"）——不能只
-    // 匹配英文 Enabled/Yes。规则存在且启用字段非"否/No"即视为放行。
+    // netsh advfirewall: the rule named service-tunnels:<port> exists → open (we created it,
+    // the name is the identity). Note (F15): (1) netsh show exits 0 even with no matching rule — the output must be parsed,
+    // not the exit code; (2) the output is localized (zh-CN: "已启用: 是") — matching only the English
+    // Enabled/Yes is not enough, so a rule that exists with an enabled field other than "no" counts as open.
     const r = await run("netsh", ["advfirewall", "firewall", "show", "rule", `name=service-tunnels:${port}`], 8000);
     const hasRule = r.ok && r.stdout.includes(`service-tunnels:${port}`);
     const disabled =
@@ -229,21 +229,21 @@ export async function checkFirewall(ip: string, port: number, backend?: Firewall
   return { backend: "none", allowed: false, detail: "no firewall backend detected" };
 }
 
-/** 放行 `ip:port` 入站。返回 ensured=false + detail 说明失败原因（权限等）。 */
+/** Open `ip:port` for inbound traffic. Returns ensured=false + detail explaining the failure (permissions, etc.). */
 export async function openFirewall(ip: string, port: number, backend?: FirewallBackend): Promise<FirewallOpenResult> {
   const b = backend ?? (await detectFirewall());
-  // 幂等：先查，已放行直接返回。
+  // Idempotent: check first; return immediately when already open.
   const check = await checkFirewall(ip, port, b);
   if (check.allowed) return { backend: b, ensured: true, detail: "already allowed" };
 
-  // 命令解析一次（ufw/iptables 可能在 /usr/sbin，普通用户 PATH 不含）
+  // Resolve the command once (ufw/iptables may be in /usr/sbin, absent from a normal user's PATH)
   const bin = await resolveCmd(b === "ufw" ? "ufw" : b === "firewalld" ? "firewall-cmd" : b === "iptables" ? "iptables" : "pfctl");
-  // 一次探测 passwordless sudo（-n true）；false 时直接给手动命令。
+  // Probe passwordless sudo once (-n true); when unavailable, give the manual command instead.
   const sudoAvailable = (await sudoRun(["true"])).ok;
 
-  // 所有后端统一异步 fire-and-forget：spawn 发起即返回（不阻塞 expose 流程），
-  // 规则最终生效由 checkFirewall 兜底。非 admin/sudo 不可用时命令会失败——
-  // 不弹 UAC（spawn 不走 ShellExecute runas），服务场景（无桌面）也安全。
+  // Every backend is uniformly async fire-and-forget: spawn returns immediately (never blocking the expose flow),
+  // and checkFirewall confirms the rule eventually takes effect. Without admin/sudo the command fails —
+  // no UAC prompt is raised (spawn does not go through ShellExecute runas), so service scenarios (no desktop) are safe too.
   const desktop = await hasDesktop();
   const desktopNote = desktop ? "desktop: yes" : "desktop: no — service mode, no interactive prompt";
 
@@ -256,7 +256,7 @@ export async function openFirewall(ip: string, port: number, backend?: FirewallB
       detail: `netsh add rule dispatched async (${desktopNote}) — verify with checkFirewall; manual: netsh advfirewall firewall add rule name="service-tunnels:${port}" dir=in action=allow protocol=TCP localport=${port}`,
     };
   }
-  // root（uid 0）不需要 sudo；非 root 且 passwordless sudo 可用才加 -n
+  // root (uid 0) needs no sudo; only non-root with passwordless sudo gets -n
   const needSudo = process.platform !== "win32" && process.getuid?.() !== 0 && sudoAvailable;
   if (b === "ufw") {
     const args = ["allow", "in", "to", ip, "port", String(port), "proto", "tcp"];
@@ -283,8 +283,8 @@ export async function openFirewall(ip: string, port: number, backend?: FirewallB
     return { backend: "iptables", ensured: true, detail: `${ipt} ACCEPT ${port} dispatched async (${desktopNote}); manual: sudo ${ipt} -I INPUT 1 -p tcp --dport ${port} -j ACCEPT` };
   }
   if (b === "pfctl") {
-    // pf Disabled（macOS 默认）→ 无拦截，无需放行。Enabled → 需手动 anchor 规则
-    // （修改 pf.conf 需 root 且语法复杂，不给自动执行——给手动指引）。
+    // pf Disabled (the macOS default) → no interception, nothing to open. Enabled → manual anchor rules required
+    // (editing pf.conf needs root and has complex syntax, so it is not automated — a manual hint is given).
     const info = await run("pfctl", ["-s", "info"], 5000);
     if (!/Status:\s+Enabled/i.test(info.stdout)) {
       return { backend: "pfctl", ensured: true, detail: "pf disabled — no firewall filtering (macOS default)" };
@@ -298,7 +298,7 @@ export async function openFirewall(ip: string, port: number, backend?: FirewallB
   return { backend: "none", ensured: false, detail: "no firewall backend detected — cannot verify/open" };
 }
 
-/** 删除放行规则（stop 映射时清理本次添加的规则；只删不报错——best effort）。 */
+/** Delete an open rule (cleanup of rules added by this mapping when stopping; delete-only, never throws — best effort). */
 export async function removeFirewall(ip: string, port: number, backend?: FirewallBackend): Promise<void> {
   const b = backend ?? (await detectFirewall());
   const bin =
@@ -308,11 +308,11 @@ export async function removeFirewall(ip: string, port: number, backend?: Firewal
     : b === "windows" ? await resolveCmd("netsh")
     : await resolveCmd("pfctl");
   if (!bin) return;
-  // 注意：sudo 重置 PATH（secure_path）——sudo 分支必须用命令名而非解析出的
-  // 绝对路径，否则测试的 PATH 注入 fake 无效、真机上也找不到非标准路径。
-  // iptables 后端按地址族选命令名（v6 → ip6tables）。
+  // Note: sudo resets PATH (secure_path) — the sudo branch must use the command name rather than the resolved
+  // absolute path; otherwise a test's PATH-injected fake is ignored, and non-standard paths on a real machine are not found.
+  // The iptables backend picks the command name by address family (v6 → ip6tables).
   const iptName = b === "iptables" ? await resolveIpTablesBin(ip) : null;
-  // sudo 分支必须用裸命令名（sudo 重置 PATH）；v6 → ip6tables，v4 → iptables。
+  // The sudo branch must use bare command names (sudo resets PATH); v6 → ip6tables, v4 → iptables.
   const name = b === "ufw" ? "ufw" : b === "firewalld" ? "firewall-cmd" : b === "iptables" ? (isIpv6Host(ip) ? "ip6tables" : "iptables") : iptName ?? "iptables";
   const sudoOk = (await sudoRun(["true"])).ok;
   const tryRun = async (args: string[], sudo = false): Promise<void> => {
@@ -337,8 +337,8 @@ export async function removeFirewall(ip: string, port: number, backend?: Firewal
     if (sudoOk) await tryRun(args, true);
     else await tryRun(args);
   } else if (b === "windows") {
-    // 删除重试 2 次：异步 add（fire-and-forget）可能晚于 delete 完成——删了又被
-    // 加回。重试 + 间隔消除该竞态（stop 路径不要求即时，可稍等）。
+    // Retry deletion twice: an async add (fire-and-forget) may land after the delete — deleting and then having it
+    // added back. Retrying with a delay removes the race (the stop path does not need to be instant; it can wait a moment).
     for (let i = 0; i < 2; i++) {
       try {
         await run("netsh", ["advfirewall", "firewall", "delete", "rule", `name=service-tunnels:${port}`], 10_000);

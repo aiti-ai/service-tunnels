@@ -38,7 +38,7 @@ export interface BindingRuntimeState {
   provider: string;
   policy?: { policy?: "one_factor" | "two_factor" | "deny"; subject?: string[]; methods?: string[] };
   providerParams?: Record<string, unknown>;
-  /** 认证放行白名单（URL 路径前缀）。 */
+  /** Auth bypass allowlist (URL path prefixes). */
   bypassPaths?: string[];
 }
 
@@ -61,7 +61,7 @@ export interface ExposeRuntimeState {
   tunnelType?: string;
   tunnelName?: string;
   host?: string;
-  /** mode=portmap 的映射详情（重启恢复续租用）。 */
+  /** mode=portmap mapping details (used to restore and renew leases after a restart). */
   portmap?: {
     backend: string;
     gateway: string;
@@ -72,7 +72,7 @@ export interface ExposeRuntimeState {
     method?: string;
     sshRouter?: { host: string; user?: string; port?: number; key?: string; preset: string; connectTimeout?: number };
   };
-  /** mode=ipv6 的直连详情（重启后 transport 端口会变，按地址重建）。 */
+  /** mode=ipv6 direct-access details (the transport port changes after a restart; rebuilt from the address). */
   ipv6?: {
     address: string;
     addresses?: string[];
@@ -90,8 +90,8 @@ export interface RuntimeState {
   /** Persisted expose metadata (M0b) — display only; tunnel processes are
    *  restored by `tunnels` hydrate, bindings by `proxy.restore`. */
   exposes?: ExposeRuntimeState[];
-  /** 用户自定义服务识别：端口(十进制字符串) → label。服务页签显示优先于
-   *  探测 title（port-identity），这是人工事实，永不覆盖。 */
+  /** User-defined service identity: port (decimal string) → label. Shown in the services tab in preference to
+   *  the probed title (port-identity); it is a human fact and is never overwritten. */
   serviceLabels?: Record<string, string>;
 }
 
