@@ -2,7 +2,7 @@
 
 > 状态：**设计稿（源码考古完成，实现前定稿）**。
 > 关联：`portmap-analysis.md`（UPnP/PCP/ssh-router 三后端已成，本文新增第 4 后端）、
-> `netcheck-design.md`（NAT 类型探测复用为本设计的探测原语）、
+
 > `ddns-integration.md`（地址漂移联动的信标机制已有）。
 > 参照项目：**ZluxYao/LinkStar**（GPL-3.0，github.com/ZluxYao/LinkStar）——**只考古其实现思路，
 > 不拷贝任何代码**（见 §1 license 边界）；STUN/RFC 5780 是公开标准协议，协议行为不受版权保护。

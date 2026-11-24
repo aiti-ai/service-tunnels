@@ -152,7 +152,7 @@ export interface NetcheckEventView {
 }
 
 /**
- * NetcheckEvent (docs/netcheck-design.md §5.1) → render view.
+ * NetcheckEvent (the netcheck event contract, §5.1) → render view.
  * Unknown event types fall back to ui.doctor.ev.unknown (dim); both sides behave identically.
  */
 export function netcheckEventView(ev: { type: string } & Record<string, unknown>): NetcheckEventView {

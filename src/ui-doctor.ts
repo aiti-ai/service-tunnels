@@ -1,7 +1,7 @@
 /**
  * ui-doctor — network check (netcheck) UI skeleton: job singleton + SSE event stream.
  *
- * The library netcheck implementation is not in yet (the design doc docs/netcheck-design.md is finalized). This module freezes the
+ * The library netcheck implementation is not in yet (its design is finalized internally). This module freezes the
  * two-sided contract on the UI side first:
  *   - event shape NetcheckEvent (design doc §5.1); rendering always goes through ui-shared.ts
  *     netcheckEventView() (key names ui.doctor.ev.<type>);

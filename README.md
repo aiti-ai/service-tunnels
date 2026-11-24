@@ -16,7 +16,7 @@ service-tunnels discover              # discover service ports in the caller's p
 service-tunnels tunnel add web --type ngrok --target 4180
 service-tunnels tunnel add loc --type bore --target 4180     # self-hosted bore server (local/LAN), no account
 service-tunnels tunnel add nat --type natapp --target 4180 --token <authtoken>  # China-friendly tunneling (natapp.cn)
-service-tunnels tunnel add ssh1 --type ssh --target 4180 --host localhost --user wind --remote-port 8080  # ssh -R to this host
+service-tunnels tunnel add ssh1 --type ssh --target 4180 --host localhost --user <you> --remote-port 8080  # ssh -R to this host
 service-tunnels tunnel start web      # start the tunnel → URL is parsed automatically
 
 # expose = four modes × optional auth (D4: proxy forwards nothing by default; explicit enrollment required)

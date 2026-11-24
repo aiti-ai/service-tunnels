@@ -115,7 +115,7 @@ service-tunnels tunnel add b1   --type bore --target 5173 [--server localhost] [
 service-tunnels tunnel add nat1 --type natapp --target 5173 --token <authtoken>   # 中国国内内网穿透（natapp.cn），免费版随机 natappfree.cc；客户端需先安装：
 #   注册 https://natapp.cn → 下载页执行 curl -fsSL 'https://natapp.cn/get.sh?authtoken=<token>' | bash（Linux/macOS）/ get.ps1（Windows）
 service-tunnels tunnel add nat2 --type natapp --target 5173 --token <token> --server server.natapp.cc  # VIP 绑定自定义域名
-service-tunnels tunnel add ssh2 --type ssh --target 5173 --host localhost --user wind --remote-port 8080   # ssh -R 8080:127.0.0.1:5173 wind@localhost（本机快速测）
+service-tunnels tunnel add ssh2 --type ssh --target 5173 --host localhost --user <you> --remote-port 8080   # ssh -R 8080:127.0.0.1:5173 wind@localhost（本机快速测）
 service-tunnels tunnel add cf1 --type cloudflared --target 4180
 service-tunnels tunnel start web
 service-tunnels tunnel stop web

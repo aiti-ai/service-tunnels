@@ -4,8 +4,7 @@
 > 三后端 + 半衰期续租；expose mode="portmap" 闭环 + st.portmap API + CLI probe/list/stop
 > + --portmap-set；daemon RPC portmap.probe/list/stop + IPC 边界校验；**本机防火墙自动
 > 放行 ufw/firewalld/iptables**——见 §3.10）；**Review 修复完成**（F1 IP 直连、F2 失败
-> 回滚、F3 CGNAT 二次检查、F4 localPort 映射、M1-M5 健壮性——详见
-> [portmap-review.md](portmap-review.md)）；**外部连通性实测通过**（ST_TESTSERVER 门控
+> 回滚、F3 CGNAT 二次检查、F4 localPort 映射、M1-M5 健壮性）；**外部连通性实测通过**（ST_TESTSERVER 门控
 > 测试，真实路由器 + 公网主机全链路）；测试 14/14 + external 1 过，全量套件 230/233
 > （guardian 1 例为并行会话既有问题）。
 > 回答三个问题：**有没有协议支持？怎么探测？怎么接进现有 expose 模型？**

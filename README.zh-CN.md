@@ -16,7 +16,7 @@ service-tunnels discover              # 发现调用方进程树中的服务端�
 service-tunnels tunnel add web --type ngrok --target 4180
 service-tunnels tunnel add loc --type bore --target 4180     # 自建 bore server（本机/局域网），零账号
 service-tunnels tunnel add nat --type natapp --target 4180 --token <authtoken>  # 中国国内内网穿透（natapp.cn，CN 网络友好）
-service-tunnels tunnel add ssh1 --type ssh --target 4180 --host localhost --user wind --remote-port 8080  # ssh -R 到本机
+service-tunnels tunnel add ssh1 --type ssh --target 4180 --host localhost --user <you> --remote-port 8080  # ssh -R 到本机
 service-tunnels tunnel start web      # 启动隧道 → URL 自动解析
 
 # 暴露 = 四种模式 × 认证可选（D4：proxy 默认零转发，必须显式 enrollment）

@@ -976,7 +976,7 @@ async function exposeTunnel(
   // ANY protocol. Port-forward is protocol-agnostic — http/https/tcp ports are
   // served the same: auto-provision the site's backing ssh domain (port auto-
   // allocated, invisible to the caller) and route a raw tcp tunnel at its ssh
-  // port. No gateway/domain/port management by the caller (ui-redesign §4.6).
+  // port. No gateway/domain/port management by the caller.
   // TODO-1 (atomic expose): an ssh provider's auto-created domain is rolled back only within this expose —
   // if the tunnel fails, delete the domain created this time (pre-existing ones stay).
   let createdSshDomain = false;
