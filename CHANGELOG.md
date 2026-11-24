@@ -7,6 +7,7 @@ Language and i18n cleanup (English-first public surface; Chinese stays the worki
 - **i18n**: the oauth2-proxy pre-login setup page renders from the catalog (en/zh) and follows the instance language.
 - **i18n**: portal break-glass credential file/stdout, custom-tunnel parameter descriptions, preset summaries and the admin panel DDNS column header are English or catalog-driven.
 - **docs**: new `docs/i18n.md` documents the language policy; example READMEs translated to English.
+- **docs**: README and README.zh-CN.md now open with the standard aiti ecosystem section used by the other aiti packages (workbench / site links + this package's role).
 - **docs**: the repository now ships public guides, protocol/spec and architecture/security documents only.
 - **comments**: English throughout the sources, tests, tooling and examples; only intentional UTF-8 test fixtures and localized-output examples (Windows netsh parsing, the zh language-switch label) keep Chinese.
 

@@ -6,6 +6,13 @@ Service port discovery + wildcard reverse proxy + tunnel management (ngrok/frpc/
 
 > Architecture principle: **authentication always lives on the local port side** (nginx gateway / built-in proxy); every tunnel is a pure pass-through transport, independent of the tunnel tool. **Site (auth domain)**: each site gets its own provider instances and user store (`st.sites` / `site` subcommand) with no shared config or users. Exposure modes combine freely: `--mode tunnel|proxy|both` × `--auth none|auto|<provider>` (see [sites-design.md](docs/sites-design.md)).
 
+## About aiti
+
+This package is part of the **aiti** ecosystem — a personal AI development workbench powered by [pi](https://pi.dev): **aiti-agent** (a self-hosted web workbench built on the open-source [pi-web](https://github.com/aiti-ai/aiti-ai)) plus debug injection into mainstream dev tools (aiti-devtools) and a rich extension system. Inside aiti it powers authenticated port sharing — exposing local ports for previews and remote access.
+
+- Workbench & monorepo: <https://github.com/aiti-ai/aiti-ai>
+- Site: <https://aiti.pw>
+
 ## Quick start
 
 ```bash
