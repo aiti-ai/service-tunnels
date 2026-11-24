@@ -8,107 +8,107 @@ import type { ParamSpec } from "../tunnels.ts";
  * scopes) are CARRIED by the definition + config file — the expose page
  * prefills them (zero-input expose), the user can edit in place.
  *
- * 两种注册方式：
- *   1. 内置变体表 OAUTH2_VARIANTS（随包发布，docs/oauth2-variants.md）；
- *   2. 环境变量注册自定义变体（像 command 隧道一样零代码）：
+ * Two registration paths:
+ *   1. the built-in variant table OAUTH2_VARIANTS (shipped with the package, docs/oauth2-variants.md);
+ *   2. custom variants registered through environment variables (zero code, like command tunnels):
  *
  *        SERVICE_TUNNELS_OAUTH2_VARIANT_<NAME>="provider=oidc;issuerUrl={{issuerUrl}};clientId={{clientId}};clientSecret={{clientSecret}}"
  *
- *      → 新 provider 类型 `oauth2-<name>`；`key=value` 用 `;` 分隔，键名自动
- *      归一化为 oauth2-proxy TOML 键（issuerUrl → oidc_issuer_url、kebab →
- *      snake）；值里的 `{{token}}` 变成表单参数（required），`{{token:default}}`
- *      为可选带默认值（复用 ParamSpec default 预填机制）。固定值（无占位符）
- *      直接携带。声明里的键可写任意 oauth2-proxy 配置项（provider/scope/
+ *      → a new provider type `oauth2-<name>`; `key=value` pairs are separated by `;`, key names are
+ *      normalized to oauth2-proxy TOML keys (issuerUrl → oidc_issuer_url, kebab →
+ *      snake); `{{token}}` in a value becomes a required form field, `{{token:default}}`
+ *      an optional one with a default (reusing the ParamSpec default prefill). Fixed values (no placeholder)
+ *      are carried as-is. Keys may be any oauth2-proxy config option (provider/scope/…).
  *      gitlab_url/github_org/command/...）。
  *
- * 凭据来源优先级（高 → 低）：
- *   1. 表单 / CLI --provider-set / 站点 providerParams（现场覆盖）
- *   2. 配置档 auth.oauth2.variants.<id>（按变体携带）
- *   3. 配置档 auth.oauth2（共享凭据）
- *   4. 配置档 auth.oidc（旧字段，向后兼容）
- *   5. 变体定义内置固定参数（端点/scope/{{token:default}} 默认值）
- *   6. 缺 → validate() 报错并给出补法提示
+ * Credential source priority (high → low):
+ *   1. form / CLI --provider-set / site providerParams (runtime override)
+ *   2. config profile auth.oauth2.variants.<id> (carried per variant)
+ *   3. config profile auth.oauth2 (shared credentials)
+ *   4. config profile auth.oidc (legacy fields, backward compatible)
+ *   5. variant definition's built-in fixed parameters (endpoints/scope/{{token:default}} defaults)
+ *   6. missing → validate() fails with a hint on how to supply it
  */
 
-/** 变体表单参数：复用 ParamSpec 结构（页面渲染同一套 render），外加
- *  `flag`——映射到的 oauth2-proxy 配置键（缺省 = key 本身）；`list`——
- *  列表型配置键（github_org 等），写 TOML 数组。 */
+/** Variant form parameter: reuses the ParamSpec shape (the page renders the same way), plus
+ *  `flag` — the oauth2-proxy config key it maps to (default = the key itself); `list` —
+ *  a list-type config key (github_org etc.) written as a TOML array. */
 export interface VariantParamSpec extends ParamSpec {
   flag?: string;
-  /** 列表型配置键：值逗号分隔 → TOML 数组（github_org/github_team...）。 */
+  /** List-type config key: comma-separated value → TOML array (github_org/github_team...). */
   list?: boolean;
 }
 
-/** 自定义变体（环境变量注册）的配置行：`key = template`，template 里可含
- *  `{{token}}` / `{{token:default}}` 占位符（运行时用解析值替换）。 */
+/** A config line of a custom variant (environment-registered): `key = template`, where the template may contain
+ *  `{{token}}` / `{{token:default}}` placeholders (replaced with resolved values at runtime). */
 export interface OAuth2VariantLine {
-  /** oauth2-proxy TOML 配置键（snake_case）。 */
+  /** oauth2-proxy TOML config key (snake_case). */
   key: string;
-  /** 值模板（固定文本 + 占位符）。 */
+  /** Value template (fixed text + placeholders). */
   template: string;
 }
 
 export interface OAuth2VariantDef {
-  /** 注册名 = auth provider type（"oauth2-github"）。 */
+  /** Registration name = auth provider type ("oauth2-github"). */
   id: string;
-  /** 页面显示名。 */
+  /** Display name on the page. */
   label: string;
   description?: string;
-  /** oauth2-proxy `-provider` 值。 */
+  /** The oauth2-proxy `-provider` value. */
   provider: string;
-  /** 固定 OIDC issuer（SaaS 变体）；缺省 = 由表单/配置档提供。 */
+  /** Fixed OIDC issuer (SaaS variants); when absent it comes from the form/config profile. */
   issuerUrl?: string;
-  /** 固定 -scope（逗号分隔）。 */
+  /** Fixed -scope (comma-separated). */
   scope?: string;
-  /** 固定额外 oauth2-proxy 配置键。 */
+  /** Fixed extra oauth2-proxy config keys. */
   flags?: Record<string, string>;
-  /** 待填参数（配置档携带/默认值预填 → 零输入直点暴露；缺的字段才需要手填）。 */
+  /** Parameters to fill in (carried by the config profile/default prefill → zero input and expose directly; only missing fields need typing). */
   form: VariantParamSpec[];
-  /** 表单 key → 配置档键 的映射：配置档携带该键后，表单字段**默认填入**
-   *  （default = 携带值；不删除，可编辑覆盖；清空 = 回落配置档）。 */
+  /** Form key → config-profile key mapping: once the profile carries that key, the form field is **prefilled**
+   *  (default = the carried value; the field is kept and editable; clearing it falls back to the profile). */
   creds: Record<string, string>;
-  /** 环境变量注册的自定义变体：原始配置行（provider/issuer/scope/其他键都
-   *  在里面；运行时替换占位符后逐行写入 conf）。内置变体无此字段。 */
+  /** Custom variants registered through env vars: the raw config lines (provider/issuer/scope/other keys
+   *  live there; placeholders are replaced and the lines written into the conf at runtime). Built-in variants have no such field. */
   lines?: OAuth2VariantLine[];
-  /** 注册来源（"builtin" | "env:<VAR>"），元数据展示用。 */
+  /** Registration source ("builtin" | "env:<VAR>"), for metadata display. */
   source?: "builtin" | string;
 }
 
-/** 配置档 auth.oauth2 形态（configDir/service-tunnels.json）。 */
+/** Config-profile auth.oauth2 shape (configDir/service-tunnels.json). */
 export interface OAuth2VariantCredsFile {
   clientId?: string;
   clientSecret?: string;
   cookieSecret?: string;
-  /** 按变体 id 的凭据覆盖（如 { "oauth2-github": { clientId, clientSecret } }）。 */
+  /** Per-variant credential overrides (e.g. { "oauth2-github": { clientId, clientSecret } }). */
   variants?: Record<string, Record<string, string>>;
 }
 
-/** 环境变量注册自定义变体的前缀（类似 SERVICE_TUNNELS_TUNNEL_COMMAND_*）。
- *  例：SERVICE_TUNNELS_OAUTH2_VARIANT_MYIDP="provider=oidc;..." → 类型
+/** Environment-variable prefix for custom variants (similar to SERVICE_TUNNELS_TUNNEL_COMMAND_*).
+ *  Example: SERVICE_TUNNELS_OAUTH2_VARIANT_MYIDP="provider=oidc;..." → type
  *  oauth2-myyidp。 */
 export const OAUTH2_VARIANT_ENV_PREFIX = "SERVICE_TUNNELS_OAUTH2_VARIANT_";
 
-/** 自定义变体类型名 charset（字母/数字/_/-，小写，不以 - 开头）。 */
+/** Charset for custom variant type names (letters/digits/_/-, lowercase, not starting with -). */
 const TYPE_NAME_RE = /^[a-z0-9][a-z0-9_-]*$/;
 
-/** `{{token}}` / `{{token:default}}` 占位符解析（同 tunnels-custom）。 */
+/** `{{token}}` / `{{token:default}}` placeholder parsing (same as tunnels-custom). */
 const TOKEN_RE = /\{\{([a-zA-Z0-9_.-]+)(?::([^}]*))?\}\}/g;
 
-/** 自定义声明里列表型配置键 → 写 TOML 数组（值逗号分隔）。 */
+/** List-type config keys in custom declarations → written as a TOML array (value comma-separated). */
 const LIST_KEYS = new Set(["github_org", "github_team", "allowed_groups", "email_domains"]);
 
 /**
- * 内置变体表。字段值（provider 名、scope、端点）与 oauth2-proxy 7.6.0
- * 的 provider 定义对齐；配置键一律 snake_case（oauth2-proxy TOML 约定：
- * 配置键 = CLI flag 的 `-` 换成 `_`）。SaaS 变体端点固定（页面上只有凭据
- * 可填），自托管变体（keycloak/okta/generic）必须提供 issuerUrl（配置档
- * 携带后同样零输入）。
+ * Built-in variant table. Field values (provider names, scope, endpoints) are aligned with
+ * oauth2-proxy 7.6.0's provider definitions; config keys are always snake_case (oauth2-proxy TOML convention:
+ * config key = the CLI flag with `-` replaced by `_`). SaaS variants have fixed endpoints (only credentials
+ * are fillable on the page); self-hosted variants (keycloak/okta/generic) must provide issuerUrl (also zero-input
+ * once the config profile carries it).
  */
 export const OAUTH2_VARIANTS: OAuth2VariantDef[] = [
   {
     id: "oauth2-github",
     label: "GitHub OAuth",
-    description: "GitHub 账号登录（端点固定，只需 Client ID/Secret）",
+    description: "Sign in with GitHub (fixed endpoints; only Client ID and secret required)",
     provider: "github",
     scope: "user:email",
     form: [
@@ -116,11 +116,11 @@ export const OAUTH2_VARIANTS: OAuth2VariantDef[] = [
       { key: "clientSecret", label: "Client Secret", type: "password", required: true },
       {
         key: "org",
-        label: "GitHub 组织（可选）",
+        label: "GitHub organization (optional)",
         flag: "github_org",
         list: true,
         placeholder: "my-org",
-        description: "仅允许该组织的成员登录（留空=所有 GitHub 用户；多个用逗号分隔）",
+        description: "Only members of this organization may sign in (empty = any GitHub user; comma-separated for several)",
       },
     ],
     creds: { clientId: "clientId", clientSecret: "clientSecret" },
@@ -128,7 +128,7 @@ export const OAUTH2_VARIANTS: OAuth2VariantDef[] = [
   {
     id: "oauth2-google",
     label: "Google OAuth",
-    description: "Google 账号登录（端点固定，只需 Client ID/Secret）",
+    description: "Sign in with Google (fixed endpoints; only Client ID and secret required)",
     provider: "google",
     scope: "openid,email,profile",
     form: [
@@ -140,7 +140,7 @@ export const OAUTH2_VARIANTS: OAuth2VariantDef[] = [
   {
     id: "oauth2-gitlab",
     label: "GitLab OAuth",
-    description: "GitLab 账号登录（SaaS 默认 https://gitlab.com）",
+    description: "Sign in with GitLab (SaaS default: https://gitlab.com)",
     provider: "gitlab",
     scope: "openid,email",
     flags: { gitlab_url: "https://gitlab.com" },
@@ -149,10 +149,10 @@ export const OAUTH2_VARIANTS: OAuth2VariantDef[] = [
       { key: "clientSecret", label: "Client Secret", type: "password", required: true },
       {
         key: "gitlabUrl",
-        label: "GitLab 地址（可选）",
+        label: "GitLab URL (optional)",
         flag: "gitlab_url",
         placeholder: "https://gitlab.example.com",
-        description: "自建 GitLab 填站点地址；留空用 gitlab.com",
+        description: "Site URL for self-hosted GitLab; leave empty to use gitlab.com",
       },
     ],
     creds: { clientId: "clientId", clientSecret: "clientSecret" },
@@ -160,7 +160,7 @@ export const OAUTH2_VARIANTS: OAuth2VariantDef[] = [
   {
     id: "oauth2-microsoft",
     label: "Microsoft Entra ID",
-    description: "Microsoft Entra（Azure AD）账号登录",
+    description: "Sign in with Microsoft Entra (Azure AD)",
     provider: "azure",
     scope: "openid,email,profile",
     flags: { azure_tenant: "common" },
@@ -169,10 +169,10 @@ export const OAUTH2_VARIANTS: OAuth2VariantDef[] = [
       { key: "clientSecret", label: "Client Secret", type: "password", required: true },
       {
         key: "azureTenant",
-        label: "Tenant（可选）",
+        label: "Tenant (optional)",
         flag: "azure_tenant",
         placeholder: "common",
-        description: "留空 = common（多租户）",
+        description: "Leave empty for common (multi-tenant)",
       },
     ],
     creds: { clientId: "clientId", clientSecret: "clientSecret" },
@@ -180,7 +180,7 @@ export const OAUTH2_VARIANTS: OAuth2VariantDef[] = [
   {
     id: "oauth2-keycloak",
     label: "Keycloak",
-    description: "Keycloak（keycloak-oidc；需 Realm 的 OIDC issuer 地址）",
+    description: "Keycloak (keycloak-oidc; requires the realm OIDC issuer URL)",
     provider: "keycloak-oidc",
     scope: "openid,email,profile",
     form: [
@@ -198,7 +198,7 @@ export const OAUTH2_VARIANTS: OAuth2VariantDef[] = [
   {
     id: "oauth2-okta",
     label: "Okta",
-    description: "Okta（OIDC 协议；需 Okta 的 issuer 地址）",
+    description: "Okta (OIDC; requires the Okta issuer URL)",
     provider: "oidc",
     scope: "openid,email,profile",
     form: [
@@ -215,8 +215,8 @@ export const OAUTH2_VARIANTS: OAuth2VariantDef[] = [
   },
   {
     id: "oauth2-generic",
-    label: "通用 OIDC",
-    description: "任意标准 OIDC IdP（provider = oidc）",
+    label: "Generic OIDC",
+    description: "Any standard OIDC IdP (provider = oidc)",
     provider: "oidc",
     scope: "openid,email,profile",
     form: [
@@ -234,15 +234,15 @@ export const OAUTH2_VARIANTS: OAuth2VariantDef[] = [
 ];
 
 // ——————————————————————————————————————————————————————————————————————————
-// 环境变量注册的自定义变体（类似 tunnels-custom.ts 的 command 隧道）
+// Custom variants registered through environment variables (like the command tunnels in tunnels-custom.ts)
 // ——————————————————————————————————————————————————————————————————————————
 
-/** 保留 id：内置变体 + oauth2-proxy 家族名（env 注册不得遮蔽）。 */
+/** Reserved ids: built-in variants + oauth2-proxy family names (env registration must not shadow them). */
 const RESERVED_IDS = new Set([...OAUTH2_VARIANTS.map((v) => v.id), "oauth2", "oauth2-proxy"]);
 
-/** 声明键名归一化 → oauth2-proxy TOML 键（snake_case）。友好别名映射：
+/** Declaration key normalization → oauth2-proxy TOML key (snake_case). Friendly aliases are mapped:
  *  issuerUrl/issuer-url/issuer_url → oidc_issuer_url；clientId/client-id →
- *  client_id 等（大小写/连字符/下划线均可）。 */
+ *  client_id etc. (case/hyphen/underscore all accepted). */
 function normalizeLineKey(raw: string): string {
   const snake = raw.toLowerCase().replace(/-/g, "_");
   const ALIASES: Record<string, string> = {
@@ -257,19 +257,19 @@ function normalizeLineKey(raw: string): string {
   return ALIASES[snake.replace(/_/g, "")] ?? snake;
 }
 
-/** 框架托管键：http_address/upstreams 恒由 provider 生成，声明里写会被忽略
- *  （避免与内置默认重复产生 TOML 键冲突）。 */
+/** Framework-managed keys: http_address/upstreams are always generated by the provider and ignored in declarations
+ *  (avoiding duplicate TOML keys with the built-in defaults). */
 const MANAGED_KEYS = new Set(["http_address", "upstreams"]);
 
-/** 解析一条 `key=value;...` 声明 → 变体定义（非法声明 → null + 警告原因）。
- *  - 必须含固定 `provider`（值内不能有占位符）与至少一个配置行；
- *  - `{{token}}` → 必填表单字段；`{{token:default}}` → 可选带默认值；
- *  - 固定值（无占位符）直接携带；键全部归一化为 snake_case TOML 键。 */
+/** Parse one `key=value;...` declaration → variant definition (invalid declarations → null + warning reason).
+ *  - must contain a fixed `provider` (no placeholders in the value) and at least one config line;
+ *  - `{{token}}` → a required form field; `{{token:default}}` → optional with a default;
+ *  - fixed values (no placeholder) are carried as-is; all keys are normalized to snake_case TOML keys. */
 export function parseOAuth2VariantDeclaration(id: string, declaration: string): OAuth2VariantDef | null {
   const lines: OAuth2VariantLine[] = [];
   let provider = "";
   let providerTemplated = false;
-  const tokens = new Map<string, string | undefined>(); // token → default(undefined=必填)
+  const tokens = new Map<string, string | undefined>(); // token → default (undefined = required)
   for (const seg of declaration.split(";")) {
     const s = seg.trim();
     if (!s) continue;
@@ -310,18 +310,18 @@ export function parseOAuth2VariantDeclaration(id: string, declaration: string): 
     key: token,
     label: token,
     ...(def !== undefined ? { default: def, required: false } : { required: true }),
-    // token 名含 secret/password → 秘密字段（页面不回显明文，见 secretSet）
+    // a token name containing secret/password → secret field (the page never echoes plaintext, see secretSet)
     ...(/secret|password/i.test(token) ? { type: "password" as const } : {}),
     description: def !== undefined
-      ? `固定参数(默认 ${def})，替换声明中的 {{${token}}}`
-      : `必填，替换声明中的 {{${token}}}`,
+      ? `Fixed parameter (default ${def}); replaces {{${token}}}`
+      : `Required; replaces {{${token}}}`,
   }));
   const creds: Record<string, string> = {};
   for (const [token] of tokens) creds[token] = token;
   return {
     id,
     label: id.startsWith("oauth2-") ? id.slice("oauth2-".length) : id,
-    description: "环境变量注册的 oauth2 变体（SERVICE_TUNNELS_OAUTH2_VARIANT_*）",
+    description: "OAuth2 variants registered through environment variables (SERVICE_TUNNELS_OAUTH2_VARIANT_*)",
     provider,
     form,
     creds,
@@ -330,7 +330,7 @@ export function parseOAuth2VariantDeclaration(id: string, declaration: string): 
   };
 }
 
-/** 读取全部 SERVICE_TUNNELS_OAUTH2_VARIANT_* 注册（无效名/遮蔽内置 → 警告跳过）。 */
+/** Read all SERVICE_TUNNELS_OAUTH2_VARIANT_* registrations (invalid names/shadowing built-ins → warn and skip). */
 export function customOAuth2Variants(): OAuth2VariantDef[] {
   const out: OAuth2VariantDef[] = [];
   for (const [key, value] of Object.entries(process.env)) {
@@ -353,29 +353,29 @@ export function customOAuth2Variants(): OAuth2VariantDef[] {
   return out;
 }
 
-/** 全部变体：内置 + 环境变量注册（注册顺序：内置在前，env 按变量序）。 */
+/** All variants: built-in + environment-registered (order: built-ins first, env in variable order). */
 export function allOAuth2Variants(): OAuth2VariantDef[] {
   return [...OAUTH2_VARIANTS, ...customOAuth2Variants()];
 }
 
-/** 变体 id → 定义（未知 id → undefined）。 */
+/** Variant id → definition (unknown id → undefined). */
 export function oauth2Variant(id: string): OAuth2VariantDef | undefined {
   return allOAuth2Variants().find((v) => v.id === id);
 }
 
-/** 全部变体 id（注册顺序）。 */
+/** All variant ids (registration order). */
 export function oauth2VariantIds(): string[] {
   return allOAuth2Variants().map((v) => v.id);
 }
 
-/** 全部变体 id 集合。 */
+/** Set of all variant ids. */
 export function oauth2VariantIdSet(): Set<string> {
   return new Set(oauth2VariantIds());
 }
 
-/** 替换模板里的占位符：`{{token}}` → values[token]（缺省 → `{{token:default}}`
- *  的默认值；都没有 → 空串）。查找大小写不敏感（{{clientId}} == {{CLIENTID}}）。
- *  用于自定义变体配置行组装。 */
+/** Substitute placeholders in a template: `{{token}}` → values[token] (falling back to the `{{token:default}}`
+ *  default; empty string when neither exists). Lookup is case-insensitive ({{clientId}} == {{CLIENTID}}).
+ *  Used when assembling custom variant config lines. */
 export function substituteVariantTemplate(template: string, values: Record<string, string>): string {
   TOKEN_RE.lastIndex = 0;
   return template.replace(TOKEN_RE, (_all, raw: string, def: string | undefined) => {
@@ -385,11 +385,11 @@ export function substituteVariantTemplate(template: string, values: Record<strin
   });
 }
 
-/** 合并配置档凭据（优先级 2/3/4）：按变体 > 共享 > 旧 auth.oidc。 */
+/** Merge config-profile credentials (priority 2/3/4): per variant > shared > legacy auth.oidc. */
 export interface OAuth2VariantCreds {
-  /** 表单 key → 值（来自配置档；表单/CLI 覆盖不在这里）。 */
+  /** Form key → value (from the config profile; form/CLI overrides are not included here). */
   values: Record<string, string>;
-  /** 表单 key → 来源描述（"config variants.oauth2-github" 等，供 validate/页面）。 */
+  /** Form key → source description ("config variants.oauth2-github" etc., for validate/the page). */
   sources: Record<string, string>;
 }
 
@@ -423,11 +423,11 @@ export function readOAuth2VariantCreds(configDir: string): OAuth2VariantCreds {
 }
 
 /**
- * 解析一个变体的完整参数（全优先级）：
- *  - `values`：表单 key → 最终值（显式 opts 覆盖 > 配置档 > 内置固定/默认值）；
- *  - `sources`：key → 来源描述（validate() 缺参提示用）。
- *  opts 为 provider 构造参数（expose 注入 providerParams / site providerParams
- *  unflatten 后的扁平对象）。
+ * Resolve a variant's full parameter set (all priorities):
+ *  - `values`: form key → final value (explicit opts override > config profile > built-in fixed/default);
+ *  - `sources`: key → source description (used by validate() for missing-parameter hints).
+ *  opts are provider constructor parameters (the flattened object after expose-injected providerParams /
+ *  site providerParams are unflattened).
  */
 export function resolveOAuth2VariantParams(
   def: OAuth2VariantDef,
@@ -437,19 +437,19 @@ export function resolveOAuth2VariantParams(
   const config = readOAuth2VariantCreds(configDir);
   const values: Record<string, string> = {};
   const sources: Record<string, string> = {};
-  // 内置固定参数（优先级 5，最低）
+  // Built-in fixed parameters (priority 5, lowest)
   if (def.issuerUrl) {
     values.issuerUrl = def.issuerUrl;
-    sources.issuerUrl = `variant ${def.id} (固定)`;
+    sources.issuerUrl = `variant ${def.id} (fixed)`;
   }
-  // 配置档（优先级 2/3/4）
+  // Config profile (priority 2/3/4)
   for (const [k, v] of Object.entries(config.values)) {
     if (values[k] === undefined) {
       values[k] = v;
       sources[k] = config.sources[k] ?? "config";
     }
   }
-  // 显式 opts（优先级 1，最高）——表单/CLI/站点 providerParams（大小写不敏感）
+  // Explicit opts (priority 1, highest) — form/CLI/site providerParams (case-insensitive)
   const optsLower: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(opts)) optsLower[k.toLowerCase()] = v;
   for (const spec of def.form) {
@@ -459,8 +459,8 @@ export function resolveOAuth2VariantParams(
       sources[spec.key] = "explicit";
     }
   }
-  // 可覆盖的预定义参数（scope / 无表单字段的 flags 端点）：显式 opts 覆盖
-  // 变体默认（表单/CLI 传 scope=…、gitlab_url=… 等）。
+  // Overridable predefined parameters (scope / flags endpoints without a form field): explicit opts override
+  // the variant defaults (form/CLI passing scope=…, gitlab_url=…, etc.).
   if (def.scope) {
     const v = optsLower.scope;
     if (v !== undefined && v !== null && v !== "") {
@@ -475,7 +475,7 @@ export function resolveOAuth2VariantParams(
       sources[flagKey] = "explicit";
     }
   }
-  // cookieSecret 不在表单里，单独从 opts/配置档解析（prepare 里自动生成缺省）
+  // cookieSecret is not in the form; resolved separately from opts/config profile (prepare auto-generates a default)
   const cookie = opts.cookieSecret;
   if (typeof cookie === "string" && cookie !== "") {
     values.cookieSecret = cookie;
@@ -484,17 +484,17 @@ export function resolveOAuth2VariantParams(
     values.cookieSecret = config.values.cookieSecret;
     sources.cookieSecret = config.sources.cookieSecret ?? "config";
   }
-  // 表单默认值（{{token:default}} / ParamSpec.default）兜底（优先级 5）
+  // Form defaults ({{token:default}} / ParamSpec.default) as the final fallback (priority 5)
   for (const spec of def.form) {
     if (spec.default !== undefined && values[spec.key] === undefined) {
       values[spec.key] = String(spec.default);
-      sources[spec.key] = `variant ${def.id} (默认)`;
+      sources[spec.key] = `variant ${def.id} (default)`;
     }
   }
   return { values, sources };
 }
 
-/** 变体必填但未满足的 key（表单 required 且最终值缺失）。 */
+/** Required variant keys still unsatisfied (form required but no final value). */
 export function missingVariantParams(
   def: OAuth2VariantDef,
   values: Record<string, string>,
@@ -502,39 +502,39 @@ export function missingVariantParams(
   return def.form.filter((s) => s.required && (values[s.key] ?? "") === "").map((s) => s.key);
 }
 
-/** 变体表单 schema（生成给页面）：在 ParamSpec 上加 `secretSet`——秘密字段
- *  （password）已由配置档携带时页面不回显明文，仅提示「已设置」。 */
+/** Variant form schema (generated for the page): ParamSpec plus `secretSet` — when a secret field
+ *  (password) is already carried by the config profile the page never echoes plaintext, only "already set". */
 export interface OAuth2VariantSchema extends ParamSpec {
-  /** 秘密字段已由配置档携带：页面不预填明文，留空 = 回落配置档值。 */
+  /** The secret field is carried by the config profile: the page does not prefill plaintext; empty = fall back to the profile value. */
   secretSet?: boolean;
-  /** 预定义固定参数（provider/scope/端点等）：只读展示，不可编辑。 */
+  /** Predefined fixed parameter (provider/scope/endpoints etc.): display-only, not editable. */
   fixed?: boolean;
-  /** 固定参数的当前值（固定参数用展示；普通参数仍用 default 预填）。 */
+  /** Current value of a fixed parameter (display for fixed ones; normal parameters still prefill from default). */
   value?: string;
 }
 
 /**
- * 每个变体的页面表单：非秘密字段携带 → **默认填入**（default = 携带值，可编辑
- * 覆盖）；**秘密字段（clientSecret 等 password 型）不回显明文**——只标记
- * secretSet（页面显示「已设置」，留空提交 = 回落配置档值），避免 secret 明文
- * 出现在页面 HTML/JS 里。预定义参数（scope/flags 端点、固定 issuerUrl）不再
- * 隐藏——默认值已填入、**可编辑**（用户自建 IdP 可覆盖；提交后库端按显式值
- * 写入）。仅 provider 保持只读（它决定 oauth2-proxy 的 IdP 协议）。
+ * Each variant's page form: non-secret fields carried by the profile → **prefilled** (default = carried value, editable
+ * override); **secret fields (clientSecret and other password types) never echo plaintext** — only marked as
+ * secretSet (the page shows "already set"; submitting empty falls back to the profile value), so secret plaintext never
+ * appears in the page HTML/JS. Predefined parameters (scope/flags endpoints, fixed issuerUrl) are no longer
+ * hidden — defaults are prefilled and **editable** (a user's self-hosted IdP can override them; after submit the library
+ * writes the explicit values). Only provider stays read-only (it determines oauth2-proxy's IdP protocol).
  */
 export function oauth2VariantParamSchemas(configDir: string): Record<string, OAuth2VariantSchema[]> {
   const config = readOAuth2VariantCreds(configDir);
   const out: Record<string, OAuth2VariantSchema[]> = {};
   for (const def of allOAuth2Variants()) {
     const specs: OAuth2VariantSchema[] = [];
-    // provider 决定 oauth2-proxy 的 IdP 协议——保持只读；其余预定义参数
-    // （scope/flags 端点）放开可编辑，默认值 = 变体预设，用户可覆盖。
+    // provider determines oauth2-proxy's IdP protocol — read-only; the other predefined parameters
+    // (scope/flags endpoints) are editable, defaulting to the variant preset and overridable.
     if (def.provider) {
       specs.push({
         key: "provider",
         label: "Provider",
         value: def.provider,
         fixed: true,
-        description: "oauth2-proxy provider 名（变体固定，不可改）",
+        description: "oauth2-proxy provider name (fixed by the variant; read-only)",
       });
     }
     if (def.scope) {
@@ -542,27 +542,27 @@ export function oauth2VariantParamSchemas(configDir: string): Record<string, OAu
         key: "scope",
         label: "Scope",
         default: def.scope,
-        description: `OAuth scope（默认 ${def.scope}，可覆盖）`,
+        description: `OAuth scope (default: ${def.scope}; overridable)`,
       });
     }
-    // flags（端点等）：已有对应表单字段的（gitlabUrl→gitlab_url、
-    // azureTenant→azure_tenant）由该字段编辑，不重复出现；无对应字段的
-    // 才补可编辑项（默认值 = 变体常量）。
+    // flags (endpoints etc.): ones with a matching form field (gitlabUrl→gitlab_url,
+    // azureTenant→azure_tenant) are edited through that field and do not repeat; the rest
+    // get an editable entry (default = the variant constant).
     for (const [flagKey, flagValue] of Object.entries(def.flags ?? {})) {
       if (def.form.some((s) => s.flag === flagKey)) continue;
       specs.push({
         key: flagKey,
         label: flagKey,
         default: String(flagValue),
-        description: "固定配置（端点，可覆盖）",
+        description: "Fixed configuration (endpoint; overridable)",
       });
     }
-    // 原始 oauth2-proxy 参数补齐：clientId/clientSecret 已在 def.form；
-    // cookieSecret（会话加密密钥）所有变体都放——可选，留空自动生成，
-    // 配置档已携带时只标记 secretSet 不回显明文。issuerUrl 仅在需要它的
-    // 变体（keycloak/okta/generic，def.form 含 issuerUrl）出现；内置端点
-    // 变体（github/google/gitlab/microsoft）由 oauth2-proxy 自带端点，
-    // issuerUrl 不适用。
+    // Remaining oauth2-proxy parameters: clientId/clientSecret are already in def.form;
+    // cookieSecret (the session encryption key) is added to every variant — optional, auto-generated when empty.
+    // When the profile carries it, only secretSet is marked and no plaintext is echoed. issuerUrl appears only in
+    // variants (keycloak/okta/generic, whose def.form contains issuerUrl); endpoint
+    // variants (github/google/gitlab/microsoft) get their endpoints from oauth2-proxy,
+    // so issuerUrl does not apply.
     const carriedCookie = config.values.cookieSecret;
     specs.push(
       carriedCookie
@@ -571,32 +571,32 @@ export function oauth2VariantParamSchemas(configDir: string): Record<string, OAu
             label: "Cookie Secret",
             type: "password",
             secretSet: true,
-            placeholder: "已由配置档提供；留空使用配置档值，填写则覆盖",
+            placeholder: "Provided by the config profile; leave empty to use it, or fill in to override",
           }
         : {
             key: "cookieSecret",
             label: "Cookie Secret",
             type: "password",
-            description: "会话加密密钥；留空自动生成（跨实例登录态失效时需固定）",
+            description: "Session encryption key; auto-generated when empty (pin it if sessions break across instances)",
           },
     );
     specs.push(...def.form.map((spec): OAuth2VariantSchema => {
       const cfgKey = def.creds[spec.key];
       const carried = cfgKey ? config.values[cfgKey] : undefined;
-      // issuerUrl 固定时不再删除——改只读展示（默认值已填入，不可改）
+      // A fixed issuerUrl is no longer removed — it becomes a read-only display (default prefilled, not editable)
       if (spec.key === "issuerUrl" && def.issuerUrl) {
         return { ...spec, fixed: true, value: def.issuerUrl, required: false };
       }
       if (!carried) return spec;
-      // 秘密字段：明文不进页面；placeholder 提示替换方式
+      // Secret field: plaintext never reaches the page; the placeholder explains how to replace it
       if (spec.type === "password") {
         return {
           ...spec,
           secretSet: true,
-          placeholder: "已由配置档提供；留空使用配置档值，填写则覆盖",
+          placeholder: "Provided by the config profile; leave empty to use it, or fill in to override",
         };
       }
-      // 非秘密字段：携带值 → default 预填（可编辑覆盖）
+      // Non-secret field: carried value → prefilled default (editable override)
       return { ...spec, default: carried };
     }));
     out[def.id] = specs;
@@ -604,15 +604,15 @@ export function oauth2VariantParamSchemas(configDir: string): Record<string, OAu
   return out;
 }
 
-/** Provider 类型 → 页面元数据（picker 排序/徽标/说明）。 */
+/** Provider type → page metadata (picker ordering/badges/description). */
 export interface AuthProviderMeta {
   label: string;
   description?: string;
-  /** 变体：声明式注册的 oauth2-* 类型（内置 + 环境变量注册）。 */
+  /** Variant: declaratively registered oauth2-* types (built-in + environment-registered). */
   kind: "builtin" | "oauth2-variant";
-  /** 全部必填参数已满足（页面可零输入直接暴露）。 */
+  /** All required parameters satisfied (the page can expose with zero input). */
   configured: boolean;
-  /** 仍需输入的必填参数（configured=false 时）。 */
+  /** Required parameters still missing (when configured=false). */
   needsInput: string[];
 }
 
@@ -639,14 +639,14 @@ export function authProviderMetas(configDir: string): Record<string, AuthProvide
       needsInput,
     };
   }
-  // 内置类型元数据（label = type；非变体不算「已配置」）
+  // Built-in type metadata (label = type; non-variants are not considered "configured")
   for (const t of ["authelia", "portal", "basic", "token", "oauth2-proxy"]) {
     out[t] = { label: t, kind: "builtin", configured: true, needsInput: [] };
   }
   return out;
 }
 
-/** 列表型配置键判定（自定义变体写 TOML 数组用）。 */
+/** List-type config key check (custom variants write TOML arrays). */
 export function isListConfigKey(key: string): boolean {
   return LIST_KEYS.has(key);
 }

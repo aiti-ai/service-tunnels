@@ -122,8 +122,8 @@ export function customTunnelParamSchema(template: string): ParamSpec[] {
         : { required: true }),
       description:
         def !== undefined
-          ? `固定参数(默认 ${def}),替换模板中的 {{${token}}}`
-          : `必填,替换模板中的 {{${token}}}`,
+          ? `Fixed parameter (default ${def}); replaces {{${token}}} in the template`
+          : `Required; replaces {{${token}}} in the template`,
     });
   });
   return [...seen.values()];

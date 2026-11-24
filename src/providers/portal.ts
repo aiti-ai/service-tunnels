@@ -444,8 +444,9 @@ export class PortalAuthProvider implements AuthProvider, UserManager, BiometricM
     return this.status();
   }
 
-  /** 站点用户库为空时武装 break-glass 初始用户：凭据写配置目录
-   *  「initial-user.txt」（0600）+ 打印 stdout，供运维登录后立即建号。 */
+  /** Arms the break-glass initial user while the site's user store is empty:
+   *  credentials go to `initial-user.txt` (0600) in the config dir and to
+   *  stdout, so operators can log in and create real users immediately. */
   async #armInitialUser(): Promise<void> {
     if (!this.#initialUser) return;
     const users = await this.#readDb();
@@ -453,16 +454,16 @@ export class PortalAuthProvider implements AuthProvider, UserManager, BiometricM
     mkdirSync(this.#ctx.configDir, { recursive: true });
     const file = join(this.#ctx.configDir, "initial-user.txt");
     const lines = [
-      "service-tunnels portal 初始（break-glass）用户凭据",
-      "──────────────────────────────────────────────",
+      "service-tunnels portal initial (break-glass) user credentials",
+      "────────────────────────────────────────────────────────────",
       `site       : ${this.site}`,
       `username   : ${this.#initialUser.name}`,
       `password   : ${this.#initialUser.password}`,
       "",
-      "· 仅在当前 site 没有任何真实用户时可登录（登录不验证 2FA）。",
-      "· 登录后请立即创建真实用户（管理界面 / auth user add）。",
-      "· 站点一旦出现任意真实用户，本凭据立即失效（含已登录会话）。",
-      `· 生成时间：${new Date().toISOString()}`,
+      "· Usable only while this site has no real user (2FA is not checked).",
+      "· Create a real user right after signing in (admin UI / auth user add).",
+      "· As soon as any real user exists on the site this credential is dead (including live sessions).",
+      `· Generated at: ${new Date().toISOString()}`,
     ];
     try {
       writeFileSync(file, lines.join("\n") + "\n", "utf8");
@@ -472,14 +473,15 @@ export class PortalAuthProvider implements AuthProvider, UserManager, BiometricM
         /* best-effort */
       }
     } catch (err) {
-      this.#ctx.log(`portal: 初始用户凭据写文件失败 ${file}: ${(err as Error | undefined)?.message ?? err}`);
+      this.#ctx.log(`portal: failed to write initial-user credentials to ${file}: ${(err as Error | undefined)?.message ?? err}`);
     }
-    console.log(`[service-tunnels] portal 初始用户（break-glass）已武装（site=${this.site}）：username=${this.#initialUser.name} password=${this.#initialUser.password}（仅站点无用户时有效，已存 ${file}）`);
+    console.log(`[service-tunnels] portal initial (break-glass) user armed (site=${this.site}): username=${this.#initialUser.name} password=${this.#initialUser.password} (only valid while the site has no users; saved to ${file})`);
     this.#ctx.log(`portal: break-glass initial user armed (site ${this.site}, user ${this.#initialUser.name}) → ${file}`);
   }
 
-  /** 下载/修复 face 浏览器资产（biometric-2fa-design.md §7.5）：存在且 SHA-256
-   *  匹配则跳过；否则按镜像 → jsdelivr → unpkg 顺序下载，逐文件校验。 */
+  /** Downloads/repairs the face browser assets (biometric-2fa-design.md §7.5):
+   *  skipped when present and SHA-256 matches; otherwise mirror → jsdelivr →
+   *  unpkg, verifying every file. */
   async ensureFaceAssets(): Promise<void> {
     const dir = faceAssetsDir(this.#ctx.cacheDir);
     mkdirSync(dir, { recursive: true });

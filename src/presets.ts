@@ -187,5 +187,5 @@ export function maskSecret(v: string): string {
 export function presetSummary(params: Record<string, string>): string {
   const plain = Object.entries(params).filter(([k]) => !isSensitiveKey(k)).map(([k, v]) => `${k}=${v}`).join(", ");
   const secrets = Object.keys(params).filter((k) => isSensitiveKey(k)).length;
-  return plain + (secrets ? `${plain ? " · " : ""}${secrets} 个敏感字段` : "");
+  return plain + (secrets ? `${plain ? " · " : ""}${secrets} sensitive field(s)` : "");
 }

@@ -377,7 +377,7 @@ export const AUTH_PARAM_SCHEMAS: Record<string, ParamSpec[]> = {
       label: "Provider",
       default: "oidc",
       placeholder: "oidc",
-      description: "oauth2-proxy provider 名：oidc（通用 OIDC，默认）/ github / google / gitlab / azure / keycloak-oidc / facebook 等；常用 IdP 可直接选上方预设变体（自动带 scope/端点预设）",
+      description: "oauth2-proxy provider name: oidc (generic OIDC, default) / github / google / gitlab / azure / keycloak-oidc / facebook, etc.; for common IdPs pick a preset variant above (it brings scope/endpoint presets)",
     },
     {
       key: "oidc.issuerUrl",

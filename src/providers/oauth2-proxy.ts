@@ -2,6 +2,7 @@ import { spawn, execFileSync, type ChildProcess } from "child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "fs";
 import { join } from "path";
 import { roleEnv } from "../marker.ts";
+import { getLang, translate } from "../i18n.ts";
 import { validateSetupEntry } from "../auth-provider.ts";
 import { validateOidcOptions, validateOidcUrl, validateOidcSecret, tomlEscape } from "../validation.ts";
 import type { AuthProvider, AuthPolicy, ProviderContext, AuthProviderStatus } from "../auth-provider.ts";
@@ -455,33 +456,45 @@ function normalizeVerification(v: unknown): Array<{ path: string; content: strin
   return [];
 }
 
-/** 预登录设置提示页模板（nginx $host/$arg_rd 变量；node proxy 自行替换）。 */
+/** Pre-login setup page template (nginx $host/$arg_rd variables; the node
+ *  proxy substitutes them itself). Text comes from the i18n catalog so the
+ *  page follows the instance language. */
 export function renderSetupHtml(o: {
   verification: Array<{ path: string; content: string }>;
   clientId: string;
   issuer: string;
-  /** 变体 label（oauth2-github → "GitHub OAuth"）；原始路径缺省。 */
+  /** Variant label (oauth2-github → "GitHub OAuth"); absent on the raw path. */
   label?: string;
 }): string {
-  const title = o.label ? `${o.label} 登录前设置` : "OAuth2 登录前设置";
+  const lang = getLang();
+  const tr = (key: string, params?: Record<string, string>) => translate(lang, key, params);
+  const title = o.label
+    ? tr("auth.oauth2-proxy.setup.title", { label: o.label })
+    : tr("auth.oauth2-proxy.setup.titleGeneric");
   const providerLine = o.label
-    ? `<p>登录方式：<code>${esc(o.label)}</code></p>`
-    : `<p>OAuth2 服务商：<code>${esc(o.issuer)}</code>，Client ID：<code>${esc(o.clientId)}</code></p>`;
+    ? `<p>${tr("auth.oauth2-proxy.setup.method")}: <code>${esc(o.label)}</code></p>`
+    : `<p>${tr("auth.oauth2-proxy.setup.provider")}: <code>${esc(o.issuer)}</code>, Client ID: <code>${esc(o.clientId)}</code></p>`;
   const vfItems = o.verification.length
-    ? o.verification.map((v) => `  <li>域名所有权验证：请让服务商访问 <code>http://$host${esc(v.path)}</code> 并校验返回内容 <code>${esc(v.content)}</code></li>`).join("\n")
-    : "  <li>（未配置域名验证文件，如服务商要求请添加）</li>";
+    ? o.verification
+        .map((v) =>
+          `  <li>${tr("auth.oauth2-proxy.setup.stepVerify", {
+            url: `http://$host${esc(v.path)}`,
+            content: esc(v.content),
+          })}</li>`,
+        )
+        .join("\n")
+    : `  <li>${tr("auth.oauth2-proxy.setup.noVerification")}</li>`;
   return `<!doctype html>
-<html lang="zh"><meta charset="utf-8"><title>${title}</title>
+<html lang="${lang === "zh" ? "zh-CN" : "en"}"><head><meta charset="utf-8"><title>${title}</title></head>
 <body style="font-family:system-ui,sans-serif;max-width:660px;margin:48px auto;padding:0 16px;line-height:1.7">
 <h2>${title}</h2>
-<p>当前服务地址：<code>$host</code></p>
-<p>回调地址（Callback / 重定向 URI）：<code>http://$host/oauth2/callback</code></p>
+<p>${tr("auth.oauth2-proxy.setup.currentHost")}: <code>$host</code></p>
+<p>${tr("auth.oauth2-proxy.setup.callback")}: <code>http://$host/oauth2/callback</code></p>
 ${providerLine}
 <ol>
-  <li>到 OAuth2 服务商的应用设置里，把上面的<strong>回调地址</strong>加入重定向白名单
-    （隧道域名是动态的，域名变化后需要更新）</li>
+  <li>${tr("auth.oauth2-proxy.setup.stepRegister")}</li>
 ${vfItems}
 </ol>
-<p><a href="/oauth2/start?rd=$arg_rd">已配置完成，继续登录 →</a></p>
+<p><a href="/oauth2/start?rd=$arg_rd">${tr("auth.oauth2-proxy.setup.done")}</a></p>
 </body></html>`;
 }
