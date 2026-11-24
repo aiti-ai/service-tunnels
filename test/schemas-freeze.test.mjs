@@ -14,13 +14,13 @@ import { TUNNEL_PARAM_SCHEMAS } from "../src/tunnels.ts";
 import { AUTH_PARAM_SCHEMAS, AUTH_SCHEMAS_VERSION } from "../src/auth-registry.ts";
 
 /**
- * Schema 冻结契约（docs/adaptation-kit.md §5）：
- *  - ParamSpec 字段只增不减——新增字段必须显式加入下方基线表；
- *  - 破坏性变更（删字段/改语义）才 bump 版本号；
- *  - 对外客户端按此契约渲染表单，无需随库升级。
+ * Schema freeze contract (docs/adaptation-kit.md §5):
+ *  - ParamSpec fields are add-only — new fields must be added to the baseline table below explicitly;
+ *  - only breaking changes (removing a field/changing semantics) bump the version;
+ *  - external clients render forms against this contract and need no changes when the library is upgraded.
  */
 
-/** 冻结基线：ParamSpec 允许字段全集（含本地化注入的 labelKey 等）。 */
+/** Frozen baseline: the full set of allowed ParamSpec fields (including localization-injected labelKey etc.). */
 const PARAM_SPEC_FIELDS = new Set([
   "key", "label", "type", "description", "link", "linkTitle",
   "default", "placeholder", "required", "options",

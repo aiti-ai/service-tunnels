@@ -200,7 +200,7 @@ test("preferMirrors downloads from mirror first", { timeout: 30_000 }, async () 
       preferMirrors: true,
       toolMirrors: { default: [`http://127.0.0.1:${mirrorPort}/p.tar.gz`] },
     });
-    // justget 竞速：主源=镜像（probe HEAD + GET），官方作为镜像列表不启动
+    // justget racing: the primary source is a mirror (probe HEAD + GET) and the official source is not started as a mirror list entry
     // justget racing: primary=mirror (HEAD probe + GET); official not started
     assert.ok(mirrorHits >= 1, "mirror should be used first");
     assert.equal(officialHits, 0, "official should be skipped when mirror works");
@@ -233,7 +233,7 @@ test("unsupported platform gives a helpful error", async () => {
   }
 });
 
-// ── Windows 支持（zip 包、{ext}/{exe} URL 模板、.exe 匹配）────────────────────
+// ── Windows support (zip packages, {ext}/{exe} URL templates, .exe matching) ─────────────
 
 test("candidateUrls expands {ext} to zip on win32 and tgz elsewhere", async () => {
   const { candidateUrls } = await loadSubject();
@@ -325,8 +325,8 @@ z.close()`, zipPath, script], { stdio: "ignore" });
       download: { official: `http://127.0.0.1:${port}/z-{version}.{ext}`, kind: "tar.gz", binPath: "ztool2" },
     };
     const installed = await ensureTool(def, { cacheDir });
-    // POSIX 上 {ext}=tgz 但服务器返回 zip —— ensureTool 按 kind 处理；
-    // 这里验证 URL 模板展开与可执行文件可跑。
+    // on POSIX {ext}=tgz but the server returns a zip — ensureTool handles it by kind;
+    // this verifies URL template expansion and that the executable runs.
     assert.equal(gotPath, "/z-1.0.tgz");
     assert.equal(execFileSync(installed, [], { encoding: "utf8" }).trim(), "z2");
   } finally {

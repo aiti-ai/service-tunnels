@@ -4,7 +4,7 @@ import { InternalTokenRing } from "../src/internal-token.ts";
 
 const bearer = (t) => `Bearer ${t}`;
 
-test("InternalTokenRing: currentToken 返回 sti_ 前缀原文，envForChild 可注入子进程", () => {
+test("InternalTokenRing: currentToken returns the sti_-prefixed plaintext, envForChild injects it into child processes", () => {
   const ring = new InternalTokenRing({ ttlMs: 60_000, rotateIntervalMs: 20_000, autoRotate: false });
   const t = ring.currentToken();
   assert.match(t, /^sti_/);
@@ -14,7 +14,7 @@ test("InternalTokenRing: currentToken 返回 sti_ 前缀原文，envForChild 可
   ring.stop();
 });
 
-test("InternalTokenRing: verify 接受当前 token（Bearer），拒绝空/错误/非 Bearer", () => {
+test("InternalTokenRing: verify accepts the current token (Bearer) and rejects empty/wrong/non-Bearer values", () => {
   const ring = new InternalTokenRing({ ttlMs: 60_000, rotateIntervalMs: 20_000, autoRotate: false });
   const t = ring.currentToken();
   assert.equal(ring.verify(bearer(t)), true);
@@ -22,42 +22,42 @@ test("InternalTokenRing: verify 接受当前 token（Bearer），拒绝空/错�
   assert.equal(ring.verify(""), false);
   assert.equal(ring.verify(bearer("sti_wrong")), false);
   assert.equal(ring.verify(`Basic ${t}`), false);
-  // scheme 大小写不敏感
+  // the scheme is case-insensitive
   assert.equal(ring.verify(`bearer ${t}`), true);
   assert.equal(ring.verify(`BEARER ${t}`), true);
   ring.stop();
 });
 
-test("InternalTokenRing: rotate 后老 token 在 TTL 内仍有效（overlap），过期后失效", async () => {
-  // 用 fake timers 不可移植；用真实短 TTL + 短轮换。
+test("InternalTokenRing: after rotate the old token stays valid within its TTL (overlap) and expires afterwards", async () => {
+  // fake timers are not portable; use a real short TTL + short rotation.
   const ring = new InternalTokenRing({ ttlMs: 200, rotateIntervalMs: 70, autoRotate: false });
   const t0 = ring.currentToken();
-  ring.rotate(); // 老条目降级（原文清空），但 hash 仍在 ring，TTL 内仍有效
+  ring.rotate(); // old entries are demoted (plaintext cleared) but their hashes stay in the ring and remain valid within the TTL
   const t1 = ring.currentToken();
   assert.notEqual(t0, t1);
-  // 老 token overlap 期内仍放行
+  // the old token is still let through during its overlap window
   assert.equal(ring.verify(bearer(t0)), true, "old token still valid within overlap");
   assert.equal(ring.verify(bearer(t1)), true, "new token valid");
-  // 等 TTL 过期后老 token 失效
+  // once the TTL passes the old token is invalid
   await new Promise((r) => setTimeout(r, 260));
   assert.equal(ring.verify(bearer(t0)), false, "old token expired");
   assert.equal(ring.verify(bearer(t1)), false, "new token also expired after TTL");
   ring.stop();
 });
 
-test("InternalTokenRing: rotate 后老条目原文清空（仅留 hash），currentToken 拿新原文", () => {
+test("InternalTokenRing: after rotate the old entry's plaintext is cleared (hash only), currentToken returns the new plaintext", () => {
   const ring = new InternalTokenRing({ ttlMs: 60_000, rotateIntervalMs: 20_000, autoRotate: false });
   const t0 = ring.currentToken();
   ring.rotate();
   const t1 = ring.currentToken();
   assert.notEqual(t0, t1);
-  // 两次 envForChild 拿到同一个（最新）token，稳定可重复注入
+  // two envForChild calls return the same (newest) token, so repeated injection is stable
   assert.deepEqual(ring.envForChild(), ring.envForChild());
   assert.equal(ring.envForChild().ST_INTERNAL_TOKEN, t1);
   ring.stop();
 });
 
-test("InternalTokenRing: ringSize 上限裁剪 + status 不泄露秘密", () => {
+test("InternalTokenRing: ringSize trims the ring + status never leaks secrets", () => {
   const ring = new InternalTokenRing({ ttlMs: 60_000, rotateIntervalMs: 20_000, ringSize: 3, autoRotate: false });
   for (let i = 0; i < 6; i++) ring.rotate();
   const st = ring.status();
@@ -65,12 +65,12 @@ test("InternalTokenRing: ringSize 上限裁剪 + status 不泄露秘密", () => 
   assert.equal(st.ttlMs, 60_000);
   assert.equal(st.rotateIntervalMs, 20_000);
   assert.ok(st.current && st.current.expiresAt > Date.now());
-  // status 不含原文/hash
+  // status contains no plaintext/hash
   assert.equal(JSON.stringify(st).includes("sti_"), false);
   ring.stop();
 });
 
-test("InternalTokenRing: 自动轮换定时器按间隔生成新 token", async () => {
+test("InternalTokenRing: the automatic rotation timer mints a new token at the interval", async () => {
   const ring = new InternalTokenRing({ ttlMs: 2_000, rotateIntervalMs: 50, autoRotate: true });
   const t0 = ring.currentToken();
   await new Promise((r) => setTimeout(r, 140));
@@ -81,19 +81,19 @@ test("InternalTokenRing: 自动轮换定时器按间隔生成新 token", async (
   ring.stop();
 });
 
-test("InternalTokenRing: stop 清空 ring，verify 一律 false", () => {
+test("InternalTokenRing: stop clears the ring and verify always returns false", () => {
   const ring = new InternalTokenRing({ ttlMs: 60_000, rotateIntervalMs: 20_000, autoRotate: false });
   const t = ring.currentToken();
   assert.equal(ring.verify(bearer(t)), true);
   ring.stop();
   assert.equal(ring.verify(bearer(t)), false);
-  // stop 后 currentToken 会重新 spawn（ring 不再为空）——这是设计如此，
-  // 避免 stop 后调用方拿空值；要彻底停用应不持有 ring 引用。
+  // after stop, currentToken respawns one (the ring is no longer empty) — that is by design,
+  // so callers never get an empty value after stop; to disable it fully, drop the ring reference.
   assert.match(ring.currentToken(), /^sti_/);
   ring.stop();
 });
 
-test("InternalTokenRing: rotateIntervalMs > ttlMs 被夹到 ttl（不抛错）", () => {
+test("InternalTokenRing: rotateIntervalMs > ttlMs is clamped to the TTL (no throw)", () => {
   const ring = new InternalTokenRing({ ttlMs: 1_000, rotateIntervalMs: 5_000, autoRotate: false });
   assert.equal(ring.status().rotateIntervalMs, 1_000, "clamped to ttl");
   ring.stop();

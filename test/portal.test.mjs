@@ -145,25 +145,25 @@ test("portal break-glass initial user: zero-user site only, no 2FA, auto-generat
       },
       log: () => {},
     },
-    // 无 opts.user → 不自动建隐藏 admin；break-glass 接管空库
+    // no opts.user → no hidden admin is auto-created; break-glass takes over the empty store
     { basePath: "/portal", policy: "two_factor" },
   );
 
   await provider.prepare();
-  // 未指定 → 自动生成随机凭据，落盘配置目录 + stdout
+  // unspecified → random credentials are generated, written to the config dir + stdout
   const credFile = join(configDir, "initial-user.txt");
   assert.equal(existsSync(credFile), true, "initial-credentials file written to config dir");
   const fileTxt = readFileSync(credFile, "utf8");
   const iu = fileTxt.match(/^username\s+:\s*(.+)$/m)?.[1];
   const ip = fileTxt.match(/^password\s+:\s*(.+)$/m)?.[1];
   assert.ok(iu && ip, "file contains username+password");
-  // 初始用户不入库（不是真实用户）
+  // the initial user is not stored in the db (not a real user)
   assert.equal((await provider.listUsers()).length, 0, "break-glass user is NOT a real db user");
 
   await provider.start();
   const port = provider.port;
 
-  // two_factor 策略下初始用户登录也应直达 302（不验证 2FA，无 2FA 步骤页）
+  // under the two_factor policy the initial user's login also goes straight to 302 (2FA is not checked; no 2FA step page)
   const ok = await postForm("/portal/login", port, { username: iu, password: ip, next: "/app" });
   assert.equal(ok.status, 302, "initial user login succeeds under two_factor policy without 2FA");
   const cookie = String(ok.headers["set-cookie"]);
@@ -172,18 +172,18 @@ test("portal break-glass initial user: zero-user site only, no 2FA, auto-generat
   assert.equal(authed.status, 200, "initial session passes authz");
   assert.equal(authed.headers["x-st-auth-user"], iu);
 
-  // 错误密码 → 401
+  // wrong password → 401
   const bad = await postForm("/portal/login", port, { username: iu, password: "nope", next: "/app" });
   assert.equal(bad.status, 401);
 
-  // 站点出现任意真实用户 → 初始用户立即失效（登录拒绝 + 旧初始会话作废）
+  // once the site has any real user → the initial user is immediately dead (login rejected + old initial sessions invalidated)
   await provider.addUser("bob", "bob-pw", "Bob");
   assert.equal((await provider.listUsers()).length, 1);
   const reLogin = await postForm("/portal/login", port, { username: iu, password: ip, next: "/app" });
   assert.equal(reLogin.status, 401, "initial user login rejected once a real user exists");
   const deadSession = await get("/portal/api/authz/auth-request", port, { cookie: `st_portal_session=${token}` });
   assert.equal(deadSession.status, 401, "existing initial session revoked once a real user exists");
-  // 真实用户登录（two_factor 策略 + 未注册 2FA → 200 选方法页，非 401 即登录密码被接受）
+  // real user login (two_factor policy + no 2FA enrolled → 200 method chooser; anything but 401 means the password was accepted)
   const bob = await postForm("/portal/login", port, { username: "bob", password: "bob-pw", next: "/app" });
   assert.ok(bob.status !== 401, "real user login accepted (not rejected)");
 
@@ -215,10 +215,10 @@ test("portal break-glass initial user: env var override + explicit opts.initialU
     assert.match(fileTxt, /^password\s+:\s*pw123$/m);
     await provider.start();
     const port = provider.port;
-    // 指定凭据可登录
+    // the specified credentials can log in
     const ok = await postForm("/portal/login", port, { username: "off", password: "pw123", next: "/app" });
     assert.equal(ok.status, 302);
-    // 已有用户 → 即使 env 指定也无效
+    // with an existing user → even an env-specified initial user is dead
     await provider.addUser("alice", "alice-pw");
     const re = await postForm("/portal/login", port, { username: "off", password: "pw123", next: "/app" });
     assert.equal(re.status, 401);
@@ -395,8 +395,8 @@ test("portal brute-force lockout (account + IP, persistent) + TOTP 2FA login", {
   await provider2.addUser("alice", "alice-pw");
   const { secret, otpauthUrl } = await provider2.totpEnroll("alice");
   assert.match(otpauthUrl, /^otpauth:\/\/totp\//);
-  // 默认标识：user-auth-site 用 `-` 连接成 account，host 前保留 `@`
-  // （站点独立用户库，分开管理）；无 host 时省略 @host；可自定义 label。
+  // Default label: user-auth-site joined with `-` into an account, keeping `@` before host
+  // (per-site user stores managed separately); the @host part is omitted without a host; label can be customized.
   const { label } = await provider2.totpEnroll("alice");
   assert.equal(label, "alice-portal-default");
   assert.equal(provider2.defaultTotpLabel("alice"), "alice-portal-default");
@@ -404,8 +404,8 @@ test("portal brute-force lockout (account + IP, persistent) + TOTP 2FA login", {
   assert.equal(provider2.defaultTotpLabel("alice"), "alice-portal-default@5173-app.example.com");
   const custom = await provider2.totpEnroll("alice", "alice@my.host");
   assert.equal(custom.label, "alice@my.host");
-  assert.ok(custom.otpauthUrl.includes("issuer=my.host"), "issuer = label 的 host 部分");
-  assert.ok(custom.otpauthUrl.includes(encodeURIComponent("alice@my.host")), "label 被 URL 编码");
+  assert.ok(custom.otpauthUrl.includes("issuer=my.host"), "issuer = the label's host part");
+  assert.ok(custom.otpauthUrl.includes(encodeURIComponent("alice@my.host")), "the label is URL-encoded");
   // pending until activated (2FA-takeover guard): enrolling must NOT replace
   // the enforced secret or force 2FA before the user proves the code.
   assert.equal((await provider2.totpStatus("alice")).enrolled, false);
@@ -417,7 +417,7 @@ test("portal brute-force lockout (account + IP, persistent) + TOTP 2FA login", {
   assert.equal((await provider2.totpStatus("alice")).pending, true);
 
   // activate with the user's real code → now enforced
-  // (pending 已被多次 re-enroll 替换 —— 激活/登录必须用最近一次 custom 的 secret)
+  // (the pending one was replaced by several re-enrollments — activation/login must use the latest custom secret)
   const activateCode = totp(custom.secret);
   await provider2.totpActivate("alice", activateCode);
   assert.equal((await provider2.totpStatus("alice")).enrolled, true);
@@ -477,10 +477,10 @@ test("portal brute-force lockout (account + IP, persistent) + TOTP 2FA login", {
   await provider2.stop();
 });
 
-// ── P0: remember me（可信设备）+ 2FA 方法抽象（biometric-2fa-design.md §5-6）──
-// 直接 spawn 生成的 server.mjs 并注入微型 TTL（TTL 20s / remember 60s /
-// grace 1.5s）压缩时间轴：probe 周期内放行 → 过期 401 → GET /login 免密码
-// 直跳 2FA 页 → 补因子恢复，全链路可断言。
+// ── P0: remember me (trusted device) + 2FA method abstraction (biometric-2fa-design.md §5-6) ──
+// Spawn the generated server.mjs directly and inject tiny TTLs (TTL 20s / remember 60s /
+// grace 1.5s) to compress the timeline: allowed within the probe period → 401 after expiry → GET /login without a password
+// straight to the 2FA page → completing the factor restores it. The whole chain is assertable.
 test("portal remember me: 365d-equivalent cookie, 2FA grace re-verify (skip password)", { timeout: 60_000 }, async () => {
   const { PortalAuthProvider, generateTotpCode } = await import("../src/providers/portal.ts");
   const { cacheDir, configDir } = tempDirs();
@@ -498,14 +498,14 @@ test("portal remember me: 365d-equivalent cookie, 2FA grace re-verify (skip pass
   );
   await provider.prepare();
   await provider.addUser("admin", "pw");
-  await provider.addUser("bob", "bob-pw"); // 无 TOTP：1FA 用户
+  await provider.addUser("bob", "bob-pw"); // no TOTP: a 1FA user
   const { secret } = await provider.totpEnroll("admin");
   await provider.totpActivate("admin", generateTotpCode(secret) ?? "000000");
-  // two_factor host（probe 复验）+ 默认 one_factor host（1FA 用户用）
+  // a two_factor host (probe re-verification) + a default one_factor host (for the 1FA user)
   await provider.registerHost("app.example.com", { policy: "two_factor" });
   await provider.registerHost("one.example.com", { policy: "one_factor" });
 
-  // 手动 spawn 生成脚本，注入微型 TTL env（父进程默认 7d/365d/52d 无法测周期）
+  // Spawn the generated script manually and inject tiny TTL env values (the parent's defaults 7d/365d/52d cannot exercise the period)
   const { spawn } = await import("node:child_process");
   const { connect } = await import("node:net");
   const port = await pickPort();
@@ -540,16 +540,16 @@ test("portal remember me: 365d-equivalent cookie, 2FA grace re-verify (skip pass
   const ONE = { host: "one.example.com" };
   const code = () => generateTotpCode(secret) ?? "000000";
 
-  // cookie payload 解码（签名前段是 base64url 的明文 payload，无需 secret）
+  // cookie payload decoding (the pre-signature segment is the base64url plaintext payload; no secret needed)
   const payloadOf = (token) => Buffer.from(token.split(".")[0], "base64url").toString("utf8");
 
   try {
-    // 1) 登录页有 remember 勾选框
+    // 1) the login page has a remember checkbox
     const page = await get("/portal/login", port, APP);
     assert.equal(page.status, 200);
     assert.match(page.body, /name="remember"/);
 
-    // 2) 密码步（two_factor host，remember=1）→ 200 + COOKIE2 票据 + totp 页（单方法直达）
+    // 2) password step (two_factor host, remember=1) → 200 + COOKIE2 ticket + totp page (single method goes direct)
     const step1 = await postForm("/portal/login", port, { username: "admin", password: "pw", next: "/app", remember: "1" }, APP);
     assert.equal(step1.status, 200);
     const ticket = String(step1.headers["set-cookie"]).match(/st_portal_2fa=([^;]+)/)?.[1];
@@ -557,7 +557,7 @@ test("portal remember me: 365d-equivalent cookie, 2FA grace re-verify (skip pass
     assert.match(step1.body, /name="code"/, "single-method (totp) renders directly");
     assert.match(step1.body, /name="remember" value="1"/, "remember rides along as hidden field");
 
-    // 3) 无 method 字段 POST /login/2fa（向后兼容）+ remember → 302 + remember TTL 会话
+    // 3) POST /login/2fa without a method field (backward compatible) + remember → 302 + remember-TTL session
     const ok2fa = await postForm("/portal/login/2fa", port, { code: code(), next: "/app", remember: "1" }, { cookie: `st_portal_2fa=${ticket}`, ...APP });
     assert.equal(ok2fa.status, 302, "TOTP (no method field) completes login — backcompat");
     const token = String(ok2fa.headers["set-cookie"]).match(/st_portal_session=([^;]+)/)?.[1];
@@ -567,12 +567,12 @@ test("portal remember me: 365d-equivalent cookie, 2FA grace re-verify (skip pass
     const expIn = Number(pl.split(".")[0]) - Date.now();
     assert.ok(expIn > REMEMBER * 0.9 && expIn <= REMEMBER + 2_000, `remember cookie ≈ REMEMBER_TTL (${expIn}ms)`);
 
-    // 4) probe：周期内 → 200
+    // 4) probe: within the period → 200
     const sess = { cookie: `st_portal_session=${token}`, ...APP };
     const p1 = await get("/portal/api/authz/auth-request", port, sess);
     assert.equal(p1.status, 200);
 
-    // 5) grace 过期（1.5s）→ probe 401；GET /login → 302 直跳 2FA 步骤页（免密码）
+    // 5) grace expired (1.5s) → probe 401; GET /login → 302 straight to the 2FA step page (no password)
     await new Promise((r) => setTimeout(r, GRACE + 200));
     const p2 = await get("/portal/api/authz/auth-request", port, sess);
     assert.equal(p2.status, 401, "2FA grace expired → probe 401");
@@ -582,7 +582,7 @@ test("portal remember me: 365d-equivalent cookie, 2FA grace re-verify (skip pass
     const ticket2 = String(relogin.headers["set-cookie"]).match(/st_portal_2fa=([^;]+)/)?.[1];
     assert.ok(ticket2, "grace path issues a fresh 2FA ticket");
 
-    // 6) GET /login/2fa 渲染 totp 页；补因子 → 会话恢复（remember TTL 延续）
+    // 6) GET /login/2fa renders the totp page; completing the factor restores the session (remember TTL carried over)
     const step2 = await get("/portal/login/2fa?next=%2Fapp&r=1", port, { cookie: `st_portal_2fa=${ticket2}`, ...APP });
     assert.equal(step2.status, 200);
     assert.match(step2.body, /name="code"/);
@@ -594,7 +594,7 @@ test("portal remember me: 365d-equivalent cookie, 2FA grace re-verify (skip pass
     const p3 = await get("/portal/api/authz/auth-request", port, { cookie: `st_portal_session=${token2}`, ...APP });
     assert.equal(p3.status, 200, "probe passes right after re-verify");
 
-    // 7) 不勾 remember → 会话 TTL 是默认值（20s）而非 60s
+    // 7) without remember → the session TTL is the default (20s), not 60s
     const s1 = await postForm("/portal/login", port, { username: "admin", password: "pw", next: "/app" }, APP);
     const t2 = String(s1.headers["set-cookie"]).match(/st_portal_2fa=([^;]+)/)?.[1];
     const okNoRm = await postForm("/portal/login/2fa", port, { code: code(), next: "/app" }, { cookie: `st_portal_2fa=${t2}`, ...APP });
@@ -602,25 +602,25 @@ test("portal remember me: 365d-equivalent cookie, 2FA grace re-verify (skip pass
     const expNoRm = Number(payloadOf(tkNoRm).split(".")[0]) - Date.now();
     assert.ok(expNoRm <= TTL + 2_000, `no-remember cookie ≈ default TTL (${expNoRm}ms)`);
 
-    // 8) 1FA 用户（无 TOTP，one_factor host）：remember=1 不延长会话（弱会话不放大）
+    // 8) 1FA user (no TOTP, one_factor host): remember=1 does not extend the session (weak sessions are not amplified)
     const bob = await postForm("/portal/login", port, { username: "bob", password: "bob-pw", remember: "1" }, ONE);
     assert.equal(bob.status, 302);
     const bobTok = String(bob.headers["set-cookie"]).match(/st_portal_session=([^;]+)/)?.[1];
     const bobExp = Number(payloadOf(bobTok).split(".")[0]) - Date.now();
     assert.ok(bobExp <= TTL + 2_000, `1FA session stays default TTL even with remember (${bobExp}ms)`);
 
-    // 9) two_factor host + 无 2FA 方法用户 → 错误 chooser 页（不再是无意义 totp 输入框）
+    // 9) two_factor host + a user with no 2FA method → the error chooser page (no more meaningless totp input)
     const bob2 = await postForm("/portal/login", port, { username: "bob", password: "bob-pw" }, APP);
     assert.equal(bob2.status, 200);
     assert.match(bob2.body, /no 2FA method enrolled/);
     assert.doesNotMatch(bob2.body, /name="code"/, "no code input when nothing is enrolled");
 
-    // 10) 未知 method → 400 + chooser 错误（voice 已实现；用真未知名）
+    // 10) unknown method → 400 + chooser error (voice is implemented now; use a truly unknown name)
     const bad = await postForm("/portal/login/2fa", port, { method: "sms", code: "000000", next: "/app" }, { cookie: `st_portal_2fa=${ticket2}`, ...APP });
     assert.equal(bad.status, 400);
     assert.match(bad.body, /Unknown 2FA method/);
 
-    // 11) 票据缺失的 GET /login/2fa → 302 回密码页
+    // 11) GET /login/2fa with a missing ticket → 302 back to the password page
     const noTicket = await get("/portal/login/2fa?next=%2Fapp", port, APP);
     assert.equal(noTicket.status, 302);
     assert.match(String(noTicket.headers["location"]), /^\/portal\/login\?/);
@@ -631,9 +631,9 @@ test("portal remember me: 365d-equivalent cookie, 2FA grace re-verify (skip pass
   }
 });
 
-// ── P1: 人脸 2FA（biometric-2fa-design.md §7/§9）──────────────────────────
-// 父进程 API（模板存储/首验门）不触发资产下载（不调 prepare）；服务端全链路
-// 用合成向量 + 假 ASSETS_DIR（真模型下载不在测试里跑）。
+// ── P1: face 2FA (biometric-2fa-design.md §7/§9) ──────────────────────────
+// The parent API (template storage/first-verification gate) does not trigger asset downloads (no prepare call); the full server chain
+// uses synthetic vectors + a fake ASSETS_DIR (real model downloads are not exercised in tests).
 function synthVec(seed) {
   const a = new Array(128);
   let s = seed >>> 0;
@@ -661,27 +661,27 @@ test("portal biometric face: templates store (enroll→pending→verify→active
   await provider.addUser("cara", "cara-pw");
   const face = synthVec(42);
 
-  // 未注册 → face:false；验证 → throw
+  // not enrolled → face:false; verification → throw
   assert.deepEqual(await provider.biometricStatus("cara"), { face: false, facePending: false, voice: false, voicePending: false });
   await assert.rejects(() => provider.biometricVerifyFace("cara", [face]));
 
-  // 样本校验：坏形状拒绝
+  // sample validation: bad shapes are rejected
   await assert.rejects(() => provider.biometricEnrollFace("cara", [[0.1, 0.2]]));       // 2 dims
   await assert.rejects(() => provider.biometricEnrollFace("cara", [new Array(128).fill(NaN)])); // NaN
-  await assert.rejects(() => provider.biometricEnrollFace("cara", []));                  // 0 组
+  await assert.rejects(() => provider.biometricEnrollFace("cara", []));                  // 0 groups
 
-  // 注册 → pending（首验门：未验证前 status face=false）
+  // enroll → pending (first-verification gate: status face=false until verified)
   await provider.biometricEnrollFace("cara", [face, jitterVec(face)]);
   assert.deepEqual(await provider.biometricStatus("cara"), { face: false, facePending: true, voice: false, voicePending: false });
   assert.equal((await provider.listUsers()).find((u) => u.name === "cara")?.biometrics?.face, false);
 
-  // 错误向量（远距离）→ 不匹配、仍 pending
+  // wrong vector (far apart) → no match, still pending
   const far = await provider.biometricVerifyFace("cara", [synthVec(777)]);
   assert.equal(far.matched, false);
   assert.ok(far.distance > 1, `far distance ≈ √2, got ${far.distance}`);
   assert.deepEqual(await provider.biometricStatus("cara"), { face: false, facePending: true, voice: false, voicePending: false });
 
-  // 正确向量（同源抖动）→ 匹配 + pending→active
+  // correct vector (same-source jitter) → match + pending→active
   const ok = await provider.biometricVerifyFace("cara", [jitterVec(face)]);
   assert.equal(ok.matched, true);
   assert.ok(ok.distance < 0.05, `same-person distance tiny, got ${ok.distance}`);
@@ -690,17 +690,17 @@ test("portal biometric face: templates store (enroll→pending→verify→active
   assert.equal(st.voice, false); assert.equal(st.voicePending, false); }
   assert.equal((await provider.listUsers()).find((u) => u.name === "cara")?.biometrics?.face, true);
 
-  // templates.json 权限 + 无原始媒体（只有数字向量）
+  // templates.json permissions + no raw media (numbers only)
   const tplRaw = readFileSync(join(cacheDir, "tmp", "portal", "templates.json"), "utf8");
   assert.ok(tplRaw.includes('"vectors"'));
   assert.match(tplRaw, /"status": "active"/);
 
-  // disable → 回到未注册
+  // disable → back to not enrolled
   await provider.biometricDisable("cara", "face");
   assert.deepEqual(await provider.biometricStatus("cara"), { face: false, facePending: false, voice: false, voicePending: false });
   await assert.rejects(() => provider.biometricDisable("cara", "face"));
 
-  // removeUser 清理孤儿模板
+  // removeUser cleans up orphan templates
   await provider.biometricEnrollFace("cara", [face]);
   await provider.removeUser("cara");
   const after = JSON.parse(readFileSync(join(cacheDir, "tmp", "portal", "templates.json"), "utf8"));
@@ -722,7 +722,7 @@ test("portal biometric face: full login flow (challenge nonce, RSA payload, thre
     registerPid: () => {}, pickPort, log: () => {} },
     { basePath: "/portal", biometrics: true },
   );
-  await provider.prepare(); // 生成 server.mjs（离线——资产下载只在 start）
+  await provider.prepare(); // generate server.mjs (offline — asset downloads only happen in start)
   await provider.addUser("dana", "dana-pw");
   const face = synthVec(4242);
   await provider.biometricEnrollFace("dana", [face, jitterVec(face), jitterVec(face)]);
@@ -730,7 +730,7 @@ test("portal biometric face: full login flow (challenge nonce, RSA payload, thre
   assert.equal(act.matched, true, "activate template first");
   await provider.registerHost("app.example.com", { policy: "two_factor" });
 
-  // 手动 spawn 生成脚本：FACE_ENABLED + 假 ASSETS_DIR（fixture 文件，免下载）
+  // Spawn the generated script manually: FACE_ENABLED + a fake ASSETS_DIR (fixture files, no downloads)
   const { spawn } = await import("node:child_process");
   const { connect } = await import("node:net");
   const { writeFileSync: wf, mkdirSync: mkd } = await import("node:fs");
@@ -783,7 +783,7 @@ test("portal biometric face: full login flow (challenge nonce, RSA payload, thre
   };
 
   try {
-    // 0) assets 路由：白名单可取，未知名/穿越 404
+    // 0) assets route: allowlisted files are served; unknown names/traversal → 404
     const a1 = await get("/portal/assets/face-api.js", port);
     assert.equal(a1.status, 200);
     assert.match(a1.body, /dummy face-api/);
@@ -795,7 +795,7 @@ test("portal biometric face: full login flow (challenge nonce, RSA payload, thre
     const a4 = await get("/portal/assets/models/evil.bin", port);
     assert.equal(a4.status, 404);
 
-    // 1) 密码步：单方法 face → 直接渲染人脸页（含挑战 nonce + RSA 公钥）
+    // 1) password step: single method face → renders the face page directly (with a challenge nonce + RSA public key)
     const step1 = await postForm("/portal/login", port, { username: "dana", password: "dana-pw", next: "/app" }, APP);
     assert.equal(step1.status, 200);
     assert.match(step1.body, /faceapi\.detectSingleFace/);
@@ -806,9 +806,9 @@ test("portal biometric face: full login flow (challenge nonce, RSA payload, thre
     assert.ok(nonce && pubB64 && keyId, "page carries nonce + one-time RSA key");
     const ticket = String(step1.headers["set-cookie"]).match(/st_portal_2fa=([^;]+)/)?.[1];
 
-    // 1b) 回归防线（实测缺陷，docs/biometric-2fa-design.md §7.2/§15）：
-    //     向量载荷（KB 级）直连 RSA-OAEP 必须 DATA_TOO_LARGE —— 防止改动
-    //     退回直接 RSA（浏览器端同样会失败，只有真机能暴露；这里锁住数学）。
+    // 1b) regression guard (a defect found in practice, docs/biometric-2fa-design.md §7.2/§15):
+    //     a KB-sized vector payload straight into RSA-OAEP must be DATA_TOO_LARGE — preventing a change from
+    //     falling back to direct RSA (which also fails in the browser; only a real device exposes it; this locks the math).
     {
       const { publicEncrypt } = await import("node:crypto");
       const pub = createPublicKey({ key: Buffer.from(pubB64, "base64"), format: "der", type: "spki" });
@@ -819,7 +819,7 @@ test("portal biometric face: full login flow (challenge nonce, RSA payload, thre
       );
     }
 
-    // 2) 正确向量 + 眨眼 → 302 + .2fa 会话（混合加密：AES-GCM 载荷 + RSA 包裹密钥）
+    // 2) correct vector + blink → 302 + .2fa session (hybrid encryption: AES-GCM payload + RSA-wrapped key)
     const ok = await postForm("/portal/login/2fa", port, {
       method: "face", next: "/app", keyId, ...encryptWith(pubB64, { nonce, vectors: [jitterVec(face), jitterVec(face)], blinked: true }),
     }, { cookie: `st_portal_2fa=${ticket}`, ...APP });
@@ -830,7 +830,7 @@ test("portal biometric face: full login flow (challenge nonce, RSA payload, thre
     const probe = await get("/portal/api/authz/auth-request", port, { cookie: `st_portal_session=${token}`, ...APP });
     assert.equal(probe.status, 200);
 
-    // 3) nonce 单次消费：重放同 payload → 401（新票据 + 新 RSA 密钥）
+    // 3) nonce single use: replaying the same payload → 401 (new ticket + new RSA key)
     const step2 = await get("/portal/login/2fa?m=face&next=%2Fapp", port, { cookie: `st_portal_2fa=${ticket}`, ...APP });
     assert.equal(step2.status, 200);
     const nonce2 = /NONCE="([0-9a-f]+)"/.exec(step2.body)?.[1];
@@ -838,11 +838,11 @@ test("portal biometric face: full login flow (challenge nonce, RSA payload, thre
     const kid2 = /KEY_ID="([^"]+)"/.exec(step2.body)?.[1];
     const replay = await postForm("/portal/login/2fa", port, {
       method: "face", next: "/app", keyId: kid2,
-      ...encryptWith(pub2, { nonce, vectors: [jitterVec(face)], blinked: true }), // 旧 nonce
+      ...encryptWith(pub2, { nonce, vectors: [jitterVec(face)], blinked: true }), // the old nonce
     }, { cookie: `st_portal_2fa=${ticket}`, ...APP });
     assert.equal(replay.status, 401, "old nonce is consumed/expired");
 
-    // 4) 眨眼断言缺失 → 401
+    // 4) missing blink assertion → 401
     const step3 = await get("/portal/login/2fa?m=face&next=%2Fapp", port, { cookie: `st_portal_2fa=${ticket}`, ...APP });
     const nonce3 = /NONCE="([0-9a-f]+)"/.exec(step3.body)?.[1];
     const pub3 = /PUB="([^"]+)"/.exec(step3.body)?.[1];
@@ -853,8 +853,8 @@ test("portal biometric face: full login flow (challenge nonce, RSA payload, thre
     }, { cookie: `st_portal_2fa=${ticket}`, ...APP });
     assert.equal(noBlink.status, 401);
 
-    // 5) 生物锁定：前面 replay/noBlink 已计 2 次失败——第 3 次失败即封禁，
-    //    第 4 次 429（比密码的 5 次更严：bio-face 键独立计数）
+    // 5) biometric lockout: replay/noBlink already counted 2 failures — the 3rd failure bans,
+    //    the 4th is 429 (stricter than the password's 5: the bio-face key counts separately)
     {
       const s = await get("/portal/login/2fa?m=face&next=%2Fapp", port, { cookie: `st_portal_2fa=${ticket}`, ...APP });
       const n = /NONCE="([0-9a-f]+)"/.exec(s.body)?.[1];
@@ -884,7 +884,7 @@ test("portal biometric face: full login flow (challenge nonce, RSA payload, thre
   }
 });
 
-// ── P2: 语音 2FA + 两条注册路径（biometric-2fa-design.md §8/§9.1）──────────
+// ── P2: voice 2FA + the two enrollment paths (biometric-2fa-design.md §8/§9.1) ──────────
 function synthVoice(seed) {
   const a = new Array(78);
   let s = seed >>> 0;
@@ -912,25 +912,25 @@ test("portal biometric voice: parent API (enroll quality gate → pending → ve
   await provider.addUser("vera", "vera-pw");
   const v = synthVoice(777);
 
-  // 未启用 portal（biometrics: false）→ 拒绝
+  // portal not enabled (biometrics: false) → rejected
   const off = new PortalAuthProvider(
     { configDir: cacheDir + "-off", cacheDir: cacheDir + "-off", resolveTool: async () => "", registerInternal: () => {}, unregisterInternal: () => {},
     registerPid: () => {}, pickPort: async () => 0, log: () => {} },
     { basePath: "/portal" },
   );
   await off.addUser("vera", "vera-pw");
-  // 管理端直写模板不检查门户 biometrics 运行开关（数据层预设置，2025 行为变更）——
-  // off 实例 enroll 现在成功写 pending；门户未启用方法时登录验证侧给出明确提示。
+  // The admin-side direct template write does not check the portal's biometrics runtime switch (data-layer pre-setup, 2025 behavior change) —
+  // enroll on an off instance now succeeds and writes pending; login verification gives a clear message when the portal has the method disabled.
   await off.biometricEnrollVoice("vera", [v, v, v]);
 
-  // 形状校验
+  // shape validation
   await assert.rejects(() => provider.biometricEnrollVoice("vera", [[0.1, 0.2]]));
-  await assert.rejects(() => provider.biometricEnrollVoice("vera", [v, v])); // 少于 3 次
+  await assert.rejects(() => provider.biometricEnrollVoice("vera", [v, v])); // fewer than 3 utterances
 
-  // 质量门：不同人样本（距离远）→ 拒绝
+  // quality gate: samples from different people (far apart) → rejected
   await assert.rejects(() => provider.biometricEnrollVoice("vera", [v, synthVoice(31), synthVoice(32)]), /inconsistent/);
 
-  // 正常：同源 3 样本 → pending → 远样本验证不匹配（不转正）→ 近样本匹配转正
+  // normal: 3 same-source samples → pending → a far sample does not match (stays pending) → a near sample matches and activates
   await provider.biometricEnrollVoice("vera", [v, jitterVoice(v), jitterVoice(v)]);
   assert.deepEqual(await provider.biometricStatus("vera"), { face: false, facePending: false, voice: false, voicePending: true });
   const far = await provider.biometricVerifyVoice("vera", [synthVoice(999)]);
@@ -944,7 +944,7 @@ test("portal biometric voice: parent API (enroll quality gate → pending → ve
   assert.equal(st.face, false); assert.equal(st.facePending, false);
   assert.equal(st.voice, true); assert.equal(st.voicePending, false); }
 
-  // 注册票：未启用方法拒绝；启用后签发 HMAC 票（10min）
+  // enrollment ticket: rejected when the method is off; once enabled it issues an HMAC ticket (10min)
   const t = await provider.biometricEnrollTicket("vera", "voice");
   assert.ok(t.token.includes("."));
   assert.equal(t.expiresInMs, 10 * 60_000);
@@ -972,7 +972,7 @@ test("portal biometric voice: login flow + enroll paths (login-time cookie & adm
     { basePath: "/portal", biometrics: true },
   );
   await provider.prepare();
-  await provider.addUser("wendy", "wendy-pw"); // 零方法用户
+  await provider.addUser("wendy", "wendy-pw"); // a zero-method user
   await provider.registerHost("app.example.com", { policy: "two_factor" });
 
   const { spawn } = await import("node:child_process");
@@ -988,7 +988,7 @@ test("portal biometric voice: login flow + enroll paths (login-time cookie & adm
   }
   const port = await pickPort();
   const serverDir = join(cacheDir, "tmp", "portal");
-  // 与父进程同 SECRET（票 HMAC 验证共用）
+  // same SECRET as the parent (shared for ticket HMAC verification)
   const SECRET = "p2-test-secret";
   const proc = spawn(process.execPath, [join(serverDir, "server.mjs")], {
     env: {
@@ -1031,7 +1031,7 @@ test("portal biometric voice: login flow + enroll paths (login-time cookie & adm
   };
 
   try {
-    // ── A. 登录时自助注册（cookie 路径）：零方法 + two_factor → “立即设置” → voice 注册 → 直达 .2fa 会话 ──
+    // ── A. Self-enrollment at login (cookie path): zero methods + two_factor → "set it up now" → voice enrollment → straight to the .2fa session ──
     const s1 = await postForm("/portal/login", port, { username: "wendy", password: "wendy-pw", next: "/app" }, APP);
     assert.equal(s1.status, 200);
     const ticket0 = String(s1.headers["set-cookie"]).match(/st_portal_2fa=([^;]+)/)?.[1];
@@ -1049,7 +1049,7 @@ test("portal biometric voice: login flow + enroll paths (login-time cookie & adm
     const ch1n = /"nonce":"([0-9a-f]+)"/.exec(ep.body)?.[1];
     assert.ok(k1 && p1 && ch1n);
 
-    // 3 轮挑战（第 1 轮内嵌，第 2/3 轮走 /enroll/challenge）
+    // 3 challenge rounds (round 1 embedded; rounds 2/3 go through /enroll/challenge)
     const rounds = [];
     let curNonce = ch1n;
     for (let i = 0; i < 3; i++) {
@@ -1075,14 +1075,14 @@ test("portal biometric voice: login flow + enroll paths (login-time cookie & adm
   assert.equal(st.voice, true, "template active via portal enroll");
   assert.equal(st.face, false); }
 
-    // 已有方法后 cookie 路径再注册 → 403（防密码窃贼自助加因子）
+    // re-enrolling through the cookie path once a method exists → 403 (prevents a password thief from adding a factor)
     const s2 = await postForm("/portal/login", port, { username: "wendy", password: "wendy-pw", next: "/app" }, APP);
     const ticket2 = String(s2.headers["set-cookie"]).match(/st_portal_2fa=([^;]+)/)?.[1];
     const blocked = await get("/portal/enroll?m=face&next=%2Fapp", port, { cookie: `st_portal_2fa=${ticket2}`, ...APP });
     assert.equal(blocked.status, 403);
     assert.match(blocked.body, /already has 2FA/);
 
-    // ── B. 语音登录验证：挑战数字 → 提交向量 → 通过；错误向量 → 401；3 次锁定 ──
+    // ── B. Voice login verification: challenge digits → submit vector → pass; wrong vector → 401; 3 strikes lock out ──
     const vp = await get("/portal/login/2fa?m=voice&next=%2Fapp", port, { cookie: `st_portal_2fa=${ticket2}`, ...APP });
     assert.equal(vp.status, 200);
     assert.match(vp.body, /Voice verification/);
@@ -1091,14 +1091,14 @@ test("portal biometric voice: login flow + enroll paths (login-time cookie & adm
     const vpub = /PUB="([^"]+)"/.exec(vp.body)?.[1];
     assert.ok(vn && vk && vpub);
     assert.match(vp.body, /id="digits"/, "digits challenge displayed");
-    // 数字展示与挑战绑定（页面展示 = 挑战签发的数字）
+    // the displayed digits are bound to the challenge (what the page shows is what the challenge issued)
     const encOk = encryptWith(vpub, { nonce: vn, vector: jitterVoice(synthVoice(555)) });
     const vok = await postForm("/portal/login/2fa", port, {
       method: "voice", next: "/app", keyId: vk, ...encOk,
     }, { cookie: `st_portal_2fa=${ticket2}`, ...APP });
     assert.equal(vok.status, 302, "voice verification completes login");
 
-    // 错误向量 → 401（新票据）+ 3 次锁定（bio-voice 计数）
+    // wrong vector → 401 (new ticket) + 3 strikes lockout (bio-voice counter)
     for (let i = 0; i < 3; i++) {
       const pw = await postForm("/portal/login", port, { username: "wendy", password: "wendy-pw", next: "/app" }, APP);
       const tk = String(pw.headers["set-cookie"]).match(/st_portal_2fa=([^;]+)/)?.[1];
@@ -1124,10 +1124,10 @@ test("portal biometric voice: login flow + enroll paths (login-time cookie & adm
     }, { cookie: `st_portal_2fa=${tk2}`, ...APP });
     assert.equal(locked.status, 429, "3 bio-voice failures → locked");
 
-    // ── C. 管理票路径（预先设置）：签票 → GET /enroll 渲染 → POST → active → 完成页；票单次使用 ──
-    // （子进程 SECRET 是测试注入值——父进程随机 secret 签的票子进程验不了；
-    //  这里按同一格式自签，验证的是子进程的验签/单次使用逻辑。父进程签票
-    //  结构已在前一个单测覆盖。）
+    // ── C. Admin ticket path (pre-setup): sign a ticket → GET /enroll renders → POST → active → done page; the ticket is single-use ──
+    // (The child process's SECRET is the test-injected value — a ticket signed with the parent's random secret cannot be verified by the child;
+    //  this signs one in the same format, exercising the child's verification/single-use logic. The parent's ticket
+    //  structure is covered by the earlier unit test.)
     const mkTicket = (name, method) => {
       const payload = Buffer.from(JSON.stringify({ n: name, m: method, e: Date.now() + 60000 })).toString("base64url");
       return payload + "." + hmac("sha256", SECRET).update(payload).digest("base64url");
@@ -1152,11 +1152,11 @@ test("portal biometric voice: login flow + enroll paths (login-time cookie & adm
     assert.equal(st.face, true); assert.equal(st.facePending, false);
     assert.equal(st.voice, false); assert.equal(st.voicePending, false); }
 
-    // 票单次使用：重放同票 GET → 403
+    // ticket single use: replaying GET with the same ticket → 403
     const fp2 = await get(`/portal/enroll?m=face&t=${encodeURIComponent(tToken)}`, port, APP);
     assert.equal(fp2.status, 403, "enrollment ticket is single-use");
 
-    // 伪造票（错签名）→ 403
+    // forged ticket (wrong signature) → 403
     const fake = Buffer.from(JSON.stringify({ n: "zac", m: "face", e: Date.now() + 60000 })).toString("base64url")
       + "." + hmac("sha256", "wrong-secret").update("x").digest("base64url");
     const fp3 = await get(`/portal/enroll?m=face&t=${encodeURIComponent(fake)}`, port, APP);
@@ -1168,12 +1168,12 @@ test("portal biometric voice: login flow + enroll paths (login-time cookie & adm
   }
 });
 
-// ── P2 附加：MFCC 黄金测试（设计文档 §15：正弦/白噪声合成信号）────────────
-// mfcc78 是浏览器页面 JS（PAGE_CRYPTO_JS 常量）——Node 侧用 new Function
-// 提取纯函数（只用 Float64Array/Math，无浏览器 API 依赖）验证数学正确性。
+// ── P2 extra: MFCC golden tests (design doc §15: synthetic sine/white-noise signals) ────────────
+// mfcc78 is browser page JS (the PAGE_CRYPTO_JS constant) — on the Node side it is extracted with new Function
+// (Float64Array/Math only, no browser APIs) to verify the math.
 test("portal MFCC mfcc78: deterministic, dimension 78, separates sine vs noise", { timeout: 30_000 }, async () => {
   const { PAGE_CRYPTO_JS } = await import("../src/providers/portal.ts");
-  // 从页面 JS 文本提取 mfcc78（与其在浏览器里运行的是同一份代码）
+  // extract mfcc78 from the page JS text (the same code that runs in the browser)
   const mfcc78 = new Function(PAGE_CRYPTO_JS + ";return mfcc78;")();
   assert.equal(typeof mfcc78, "function");
 
@@ -1188,31 +1188,31 @@ test("portal MFCC mfcc78: deterministic, dimension 78, separates sine vs noise",
     return out;
   };
 
-  // 1) 维度恰 78 且全有限
+  // 1) dimension is exactly 78 and all finite
   const v = mfcc78(mkTone(440), SR);
   assert.equal(v.length, 78, "78-d utterance vector");
   assert.ok(v.every((x) => Number.isFinite(x)));
 
-  // 2) 确定性：同输入同输出
+  // 2) determinism: same input, same output
   const a = mfcc78(mkTone(440), SR);
   const b = mfcc78(mkTone(440), SR);
   assert.deepEqual(a, b, "deterministic");
 
-  // 3) 同类音高不同实现抖动 → 高相似；正弦 vs 白噪声 → 低相似
+  // 3) same pitch with implementation jitter → high similarity; sine vs white noise → low similarity
   const cosine = (x, y) => {
     let d = 0, na = 0, nb = 0;
     for (let i = 0; i < x.length; i++) { d += x[i] * y[i]; na += x[i] * x[i]; nb += y[i] * y[i]; }
     return d / (Math.sqrt(na) * Math.sqrt(nb));
   };
   const tone440 = mfcc78(mkTone(440), SR);
-  const tone440b = mfcc78(mkTone(440, 1.2, 0.05), SR); // 同频 + 轻噪声
+  const tone440b = mfcc78(mkTone(440, 1.2, 0.05), SR); // same frequency + light noise
   const tone880 = mfcc78(mkTone(880), SR);
-  const white = mfcc78(mkTone(0, 1.2, 1), SR); // 纯噪声（0 幅度正弦 + 全噪声）
+  const white = mfcc78(mkTone(0, 1.2, 1), SR); // pure noise (0-amplitude sine + full noise)
   const sSame = cosine(tone440, tone440b);
   const sOct = cosine(tone440, tone880);
   const sNoise = cosine(tone440, white);
-  // 阈值是相对量：同源 > 异频 > 白噪声（mean+std MFCC 对噪声敏感是
-  // 已知 FRR 特性，设计文档 §8.4；这里验证的是区分度/单调性而非绝对分）
+  // thresholds are relative: same source > different frequency > white noise (mean+std MFCC is sensitive to noise, a
+  // known FRR property, design doc §8.4; this verifies separation/monotonicity rather than absolute scores)
   assert.ok(sSame > 0.8, `same-tone similarity ${sSame}`);
   assert.ok(sSame > sOct, `same-tone(${sSame}) > different-tone(${sOct})`);
   assert.ok(sOct > sNoise, `different-tone(${sOct}) > white-noise(${sNoise})`);

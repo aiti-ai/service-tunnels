@@ -339,11 +339,11 @@ test("UI: CSRF/same-origin protection on mutating requests", { timeout: 30_000 }
     });
     assert.equal(wrongToken.status, 403, "wrong token rejected");
 
-    // cross-origin POST (evil.com) with the correct token — 安全模型演进：
-    // portmap 远程模式下 UI 经 transport 暴露，请求 TCP 源是 127.0.0.1（本机
-    // 转发），origin 多样化（公网 IP:端口等）不可枚举 → origin gate 对本机源
-    // 不再拒绝；CSRF 防线由 token 本身保障（恶意跨域网页拿不到 token）。
-    // 注意：非本机源直连 UI（绕过 transport）仍被 hostOk 拒绝。
+    // cross-origin POST (evil.com) with the correct token — security model evolution:
+    // in portmap remote mode the UI is exposed through the transport, so requests arrive from TCP 127.0.0.1 (local
+    // forwarding) and origins vary (public IP:port etc.) and cannot be enumerated → the origin gate no longer
+    // rejects local sources; CSRF defense rests on the token itself (a malicious cross-origin page cannot get it).
+    // Note: a direct non-local connection to the UI (bypassing the transport) is still rejected by hostOk.
     const evilOrigin = await fetch(`http://127.0.0.1:${port}/api/settings`, {
       method: "POST",
       headers: { "X-CSRF-Token": token, Origin: "http://evil.example.com" },
@@ -362,9 +362,9 @@ test("UI: CSRF/same-origin protection on mutating requests", { timeout: 30_000 }
       r.on("error", () => resolve(0));
       r.end();
     });
-    // 安全模型演进（portmap 远程模式）：本机源（transport 转发/本机进程）不再
-    // 因 Host 拒绝——DNS-rebinding 防线由 CSRF token 承接（跨域拿不到 token）。
-    // 恶意 Host + 正确 token 在本机源下走 readJson → 400（不再是 403）。
+    // Security model evolution (portmap remote mode): local sources (transport-forwarded/local processes) are no
+    // longer rejected based on Host — DNS-rebinding defense moves to the CSRF token (cross-origin cannot get it).
+    // A malicious Host + a correct token from a local source goes through readJson → 400 (no longer 403).
     assert.ok(badHostStatus === 400 || badHostStatus === 403,
       `bad host with valid token: validation or host gate (got ${badHostStatus})`);
 

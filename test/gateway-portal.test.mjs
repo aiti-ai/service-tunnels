@@ -85,8 +85,8 @@ test("nginx gateway + portal provider: 302→login→cookie→200 (real nginx)",
   assert.equal(unauth.status, 302);
   assert.match(String(unauth.headers["location"] || ""), /\/portal\/login/, "302 redirects to the login page");
 
-  // 1b) bore/ssh 等带随机端口的隧道:Host 带端口 → 302 必须保留端口
-  // (旧实现 $host 去端口 + 硬编码 https,浏览器跳到 https://host 直接报错)
+  // 1b) tunnels with a random port such as bore/ssh: Host carries the port → the 302 must keep it
+  // (the old implementation dropped the port from $host and hardcoded https, so browsers hit https://host and errored)
   const tunnelHost = await httpReq({
     host: "127.0.0.1", port: gatewayPort,
     path: "/dev", headers: { Host: "demo.local.test:34567" },
@@ -128,17 +128,17 @@ test("nginx gateway + portal provider: 302→login→cookie→200 (real nginx)",
   }
 });
 
-test("portal loginRedirect 跟随 scheme + $http_host 保留端口", async () => {
+test("portal loginRedirect follows the scheme + $http_host keeps the port", async () => {
   const { PortalAuthProvider } = await import("../src/providers/portal.ts");
   const { cacheDir, configDir } = tempDirs();
   const ctx = { configDir, cacheDir, resolveTool: async () => "", log: () => {} };
   const portal = new PortalAuthProvider(ctx, { basePath: "/portal" });
-  // bore 裸 TCP 隧道 = http 协议:必须 http 重定向,否则浏览器跳 https 报错
+  // a raw TCP tunnel such as bore uses http: it must redirect to http, otherwise the browser errors on https
   assert.equal(
     portal.loginRedirect("/portal", "http"),
     "http://$http_host/portal/login?next=$request_uri",
   );
-  // https 隧道(ngrok/cloudflared 等)保持 https
+  // https tunnels (ngrok/cloudflared etc.) stay https
   assert.equal(
     portal.loginRedirect("/portal", "https"),
     "https://$http_host/portal/login?next=$request_uri",

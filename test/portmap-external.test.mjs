@@ -1,13 +1,13 @@
 /**
- * 外部连通性验证（可选）——真实路由器 + 公网 vantage point。
+ * External connectivity verification (optional) — a real router + a public vantage point.
  *
- * 环境变量门控（未设置自动 skip，不依赖 CI）：
- *   ST_TESTSERVER   SSH 目标：user@host 或 user@host:port（公网主机，免密登录）
- *   ST_TEST_GATEWAY 路由器网关 IP（可选；缺省自动探测默认网关）
+ * Gated by environment variables (skipped automatically when unset; not CI-dependent):
+ *   ST_TESTSERVER   SSH target: user@host or user@host:port (a public host with passwordless login)
+ *   ST_TEST_GATEWAY router gateway IP (optional; auto-detects the default gateway)
  *
- * 流程：本地起 HTTP 服务 → 真实 portmap 映射 → SSH 到公网主机 curl
- * http://<externalIp>:<extPort>/ → 断言响应内容 → 清理映射。
- * 这是「外部可达性真实验证」——内网 hairpin 测不到的最后一环。
+ * Flow: serve HTTP locally → create a real portmap mapping → SSH to the public host and curl
+ * http://<externalIp>:<extPort>/ → assert the response body → clean up the mapping.
+ * This is the "real external reachability" verification — the last link hairpin testing cannot cover.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -51,8 +51,8 @@ test("external reachability: real router mapping verified from a public host (ST
   const base = mkdtempSync(join(tmpdir(), "st-portmap-ext-"));
   const { createServiceTunnels } = await import("../src/index.ts");
   const st = createServiceTunnels({ configDir: join(base, "config"), cacheDir: join(base, "cache"), guardian: false });
-  // app 监听 127.0.0.1（模拟真实服务）——portmap 映射的是 proxy transport
-  // （transport 监听所有接口），app 本身不需要对 LAN 可见。
+  // the app listens on 127.0.0.1 (simulating a real service) — portmap maps the proxy transport
+  // (the transport listens on all interfaces), so the app itself need not be visible to the LAN.
   const app = createServer((_q, r) => {
     r.writeHead(200, { "content-type": "text/plain" });
     r.end("portmap-external-ok");
@@ -62,7 +62,7 @@ test("external reachability: real router mapping verified from a public host (ST
 
   let exposed;
   try {
-    // 1. 完整 expose 链路（transport + 映射）——映射目标 = proxy transport 端口
+    // 1. full expose chain (transport + mapping) — the mapping target is the proxy transport port
     exposed = await st.auth.expose(appPort, {
       mode: "portmap",
       auth: false,
@@ -78,12 +78,12 @@ test("external reachability: real router mapping verified from a public host (ST
     }
     const externalIp = exposed.portmap.externalIp;
     const externalPort = exposed.portmap.externalPort;
-    // 2. 公网主机反向访问（真实外部视角）
+    // 2. reverse access from the public host (a real external vantage point)
     const out = await sshRun(target, `curl -s -m 10 http://${externalIp}:${externalPort}/`);
     assert.match(out, /portmap-external-ok/, `public host reply: ${JSON.stringify(out)}`);
     t.diagnostic(`external OK: http://${externalIp}:${externalPort} verified from ${target}`);
   } catch (e) {
-    // 路由器侧不可控的失败 → skip；映射成功但外部验证失败 → fail（真实 bug 信号）
+    // failures outside our control on the router side → skip; mapping succeeded but external verification failed → fail (a real bug signal)
     if (e && typeof e.message === "string" && /(ssh .*: (Connection refused|timed out|Host key verification failed))/.test(e.message)) {
       t.skip(`test server unreachable: ${e.message}`);
     } else {

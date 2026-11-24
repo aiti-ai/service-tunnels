@@ -7,14 +7,14 @@ import { ensureMarker, getMarker } from "../src/marker.ts";
 
 const isLinux = process.platform === "linux";
 
-test("probe: 非 Linux 降级（无 /proc/net/tcp）→ 恒 false", { skip: isLinux }, () => {
-  // 在非 Linux 上 existsSync("/proc/net/tcp") 为 false → 探针恒 false
+test("probe: non-Linux degrades (no /proc/net/tcp) → always false", { skip: isLinux }, () => {
+  // on non-Linux existsSync("/proc/net/tcp") is false → the probe is always false
   const probe = createLinuxProcessProbe();
   assert.equal(probe("127.0.0.1:54321"), false);
   assert.equal(probe(undefined), false);
 });
 
-test("probe: 非回环 remoteAddress → false（不旁路公网/LAN）", { skip: !isLinux }, () => {
+test("probe: non-loopback remoteAddress → false (public/LAN requests never bypass)", { skip: !isLinux }, () => {
   ensureMarker();
   const probe = createLinuxProcessProbe();
   assert.equal(probe("10.203.10.5:54321"), false);
@@ -23,13 +23,13 @@ test("probe: 非回环 remoteAddress → false（不旁路公网/LAN）", { skip
   assert.equal(probe("not-an-address"), false);
 });
 
-test("probe: 无 marker → 恒 false", { skip: !isLinux }, () => {
-  // marker="" 的探针：不匹配任何进程
+test("probe: no marker → always false", { skip: !isLinux }, () => {
+  // a probe with marker="" matches no process
   const probe = createLinuxProcessProbe({ marker: "" });
   assert.equal(probe("127.0.0.1:54321"), false);
 });
 
-test("probe: Linux 真实回环连接，子进程继承 marker → 命中放行", { skip: !isLinux }, async () => {
+test("probe: real Linux loopback connection, child inherits the marker → matched and allowed", { skip: !isLinux }, async () => {
   ensureMarker();
   const marker = getMarker();
   assert.ok(marker, "marker should be set by ensureMarker()");
@@ -45,7 +45,7 @@ test("probe: Linux 真实回环连接，子进程继承 marker → 命中放行"
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = server.address().port;
 
-  // 子进程继承 process.env（含 SERVICE_TUNNELS_MARKER）→ 其 environ 带 marker
+  // the child inherits process.env (including SERVICE_TUNNELS_MARKER) → its environ carries the marker
   const child = spawn(process.execPath, ["-e", `
     const http = require("http");
     http.get("http://127.0.0.1:${port}/", (res) => {
@@ -66,7 +66,7 @@ test("probe: Linux 真实回环连接，子进程继承 marker → 命中放行"
   assert.equal(result.verdict, true, `child (inherits marker env) should be bypassed; remote=${result.remote}`);
 });
 
-test("probe: 子进程未继承 marker env → 不命中", { skip: !isLinux }, async () => {
+test("probe: child does not inherit the marker env → no match", { skip: !isLinux }, async () => {
   ensureMarker();
   const marker = getMarker();
   const server = createServer((req, res) => {
@@ -79,7 +79,7 @@ test("probe: 子进程未继承 marker env → 不命中", { skip: !isLinux }, a
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = server.address().port;
 
-  // 子进程 env 故意裁掉 SERVICE_TUNNELS_MARKER → environ 无 marker → 不应命中
+  // the child env deliberately strips SERVICE_TUNNELS_MARKER → no marker in environ → must not match
   const cleanEnv = { ...process.env };
   delete cleanEnv.SERVICE_TUNNELS_MARKER;
   delete cleanEnv.SERVICE_TUNNELS_ROLE;
@@ -100,7 +100,7 @@ test("probe: 子进程未继承 marker env → 不命中", { skip: !isLinux }, a
   assert.equal(result.verdict, false, "child without marker env must not be bypassed");
 });
 
-test("probe: 放宽回环段——127.0.0.2 等同 127.0.0.1（Linux 认整个 127.0.0.0/8）", { skip: !isLinux }, async () => {
+test("probe: relaxed loopback range — 127.0.0.2 counts like 127.0.0.1 (Linux accepts all of 127.0.0.0/8)", { skip: !isLinux }, async () => {
   ensureMarker();
   const marker = getMarker();
   const server = createServer((req, res) => {
@@ -110,7 +110,7 @@ test("probe: 放宽回环段——127.0.0.2 等同 127.0.0.1（Linux 认整个 1
     const probe = createProcessProbe({ marker, cacheTtlMs: 0 });
     res.end(JSON.stringify({ remote, verdict: probe(remote) }));
   });
-  // 监听 127.0.0.2（Linux 回环段任意地址都可达本机）
+  // listen on 127.0.0.2 (any address in the Linux loopback range reaches this machine)
   await new Promise((resolve) => server.listen(0, "127.0.0.2", resolve));
   const port = server.address().port;
 
@@ -131,20 +131,20 @@ test("probe: 放宽回环段——127.0.0.2 等同 127.0.0.1（Linux 认整个 1
   assert.equal(result.verdict, true, `child via 127.0.0.2 should still be bypassed; remote=${result.remote}`);
 });
 
-test("probe: createProcessProbe 平台分发——Linux 上等价 createLinuxProcessProbe", () => {
+test("probe: createProcessProbe platform dispatch — equals createLinuxProcessProbe on Linux", () => {
   const a = createProcessProbe({ marker: "x", cacheTtlMs: 0 });
-  // 非 Linux 两皆 false；Linux 上 createProcessProbe 走 /proc 实现
-  // （无 marker 不启用 → false，与 createLinuxProcessProbe 一致）
+  // both are false off Linux; on Linux createProcessProbe uses the /proc implementation
+  // (disabled without a marker → false, matching createLinuxProcessProbe)
   const b = createLinuxProcessProbe({ marker: "x", cacheTtlMs: 0 });
   assert.equal(a("127.0.0.1:54321"), b("127.0.0.1:54321"));
 });
 
-test("probe: createMacProcessProbe 在非 macOS 恒 false", { skip: process.platform === "darwin" }, () => {
+test("probe: createMacProcessProbe is always false off macOS", { skip: process.platform === "darwin" }, () => {
   const probe = createMacProcessProbe({ marker: "any" });
   assert.equal(probe("127.0.0.1:54321"), false);
 });
 
-test("probe: Windows 不支持——createProcessProbe 在 win32 恒 false", { skip: process.platform !== "win32" }, () => {
+test("probe: Windows unsupported — createProcessProbe is always false on win32", { skip: process.platform !== "win32" }, () => {
   const probe = createProcessProbe({ marker: "any" });
   assert.equal(probe("127.0.0.1:54321"), false);
 });

@@ -24,9 +24,9 @@ function fakeBin(base, name, script) {
   const dir = join(base, "bin");
   mkdirSync(dir, { recursive: true });
   if (process.platform === "win32") {
-    // sh 脚本在 Windows 不可执行——生成语义等价的 .cmd + node helper:
-    // --version / config validate / crypto hash 立即输出; 服务器模式从
-    // --config 文件读端口 TCP 监听保活(等价 sh 的 python3 内嵌服务器)。
+    // sh scripts are not executable on Windows — generate semantically equivalent .cmd + node helper:
+    // --version / config validate / crypto hash print immediately; server mode binds a TCP listener and keeps it alive
+    // reading the port from --config (equivalent to the sh script's embedded python3 server).
     const helper = join(dir, `${name}-helper.cjs`);
     writeFileSync(
       helper,
@@ -359,20 +359,20 @@ test("AuthRegistry userManagers() detects UserManager providers", async () => {
   assert.deepEqual(managers, ["authelia", "basic", "portal"]);
 });
 
-test("bypassPaths: 白名单校验（禁根/禁注入），前缀放行合法", async () => {
+test("bypassPaths: allowlist validation (root forbidden/injection forbidden), valid prefixes pass", async () => {
   const { validateBypassPaths } = await import("../src/auth-provider.ts");
-  // 根路径禁白名单（会整体逃逸认证）
+  // the root path is forbidden on the allowlist (it would bypass auth entirely)
   assert.throws(() => validateBypassPaths(["/"]), /would bypass ALL auth/);
   assert.throws(() => validateBypassPaths([""]), /invalid bypass path/);
-  // 注入/穿越拒绝
+  // injection/traversal rejected
   assert.throws(() => validateBypassPaths(["/x; } server { listen 8.8.8.8:80; }"]), /invalid bypass path/);
   assert.throws(() => validateBypassPaths(["/../etc"]), /invalid bypass path/);
   assert.throws(() => validateBypassPaths(["/a b"]), /invalid bypass path/);
-  // 合法前缀通过
+  // a valid prefix passes
   assert.deepEqual(validateBypassPaths(["/health", "/metrics"]), ["/health", "/metrics"]);
 });
 
-test("defaultBasePath: provider 自描述 —— random memorable name, basic gets none", async () => {
+test("defaultBasePath: provider self-description — random memorable name, basic gets none", async () => {
   const { AuthRegistry } = await import("../src/auth-registry.ts");
   const { randomName } = await import("../src/auth-provider.ts");
   const reg = new AuthRegistry({
@@ -405,7 +405,7 @@ test("basePath resolution: CLI/opts > config file > random", async () => {
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
   const dir = mkdtempSync(join(tmpdir(), "st-cfg-"));
-  // no config file → random name（portal provider 自描述）
+  // no config file → random name (portal provider self-description)
   assert.deepEqual(readConfigFile(dir), {});
   const { AuthRegistry } = await import("../src/auth-registry.ts");
   const reg = new AuthRegistry({

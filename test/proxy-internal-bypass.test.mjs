@@ -3,7 +3,7 @@ import test from "node:test";
 import { resolveServiceHost, DEFAULT_SUFFIXES } from "../src/proxy.ts";
 import { InternalTokenRing } from "../src/internal-token.ts";
 
-/** 构造一个 open vhost + password gate 的决策上下文，verifyInternalToken wire ring。 */
+/** Build a decision context with an open vhost + password gate and an internal token ring wired into verifyInternalToken. */
 function ctxOf({ verifyInternalToken, password = "secret", resolveSite } = {}) {
   return {
     suffixes: DEFAULT_SUFFIXES,
@@ -18,7 +18,7 @@ function ctxOf({ verifyInternalToken, password = "secret", resolveSite } = {}) {
 
 const VHOST = "5173.st.localhost";
 
-test("internal bypass: open vhost + password gate，无 token → 401 deny-auth", async () => {
+test("internal bypass: open vhost + password gate, no token → 401 deny-auth", async () => {
   const ring = new InternalTokenRing({ autoRotate: false });
   const decision = await resolveServiceHost(
     { host: VHOST, url: "/", method: "GET", authorization: undefined },
@@ -29,7 +29,7 @@ test("internal bypass: open vhost + password gate，无 token → 401 deny-auth"
   ring.stop();
 });
 
-test("internal bypass: open vhost + password gate，带有效 internal token → forward 旁路放行", async () => {
+test("internal bypass: open vhost + password gate, valid internal token → forward bypass allowed", async () => {
   const ring = new InternalTokenRing({ autoRotate: false });
   const token = ring.currentToken();
   const decision = await resolveServiceHost(
@@ -41,7 +41,7 @@ test("internal bypass: open vhost + password gate，带有效 internal token →
   ring.stop();
 });
 
-test("internal bypass: 带错误 token 仍 401（fail-closed）", async () => {
+test("internal bypass: a wrong token still gets 401 (fail-closed)", async () => {
   const ring = new InternalTokenRing({ autoRotate: false });
   const decision = await resolveServiceHost(
     { host: VHOST, url: "/", method: "GET", authorization: "Bearer sti_wrong" },
@@ -51,7 +51,7 @@ test("internal bypass: 带错误 token 仍 401（fail-closed）", async () => {
   ring.stop();
 });
 
-test("internal bypass: enrollment 不被旁路——未 enroll 端口（resolveSite 返回 null）带 token 仍 403", async () => {
+test("internal bypass: enrollment is not bypassed — an unenrolled port (resolveSite null) with a token still gets 403", async () => {
   const ring = new InternalTokenRing({ autoRotate: false });
   const token = ring.currentToken();
   const decision = await resolveServiceHost(
@@ -64,7 +64,7 @@ test("internal bypass: enrollment 不被旁路——未 enroll 端口（resolveS
   ring.stop();
 });
 
-test("internal bypass: allow-list 不被旁路——isAllowed=false 带 token 仍 403", async () => {
+test("internal bypass: the allowlist is not bypassed — isAllowed=false with a token still gets 403", async () => {
   const ring = new InternalTokenRing({ autoRotate: false });
   const token = ring.currentToken();
   const decision = await resolveServiceHost(
@@ -77,11 +77,11 @@ test("internal bypass: allow-list 不被旁路——isAllowed=false 带 token �
   ring.stop();
 });
 
-test("internal bypass: labeled vhost + token provider gate，带 internal token → pipe 旁路 tokenFile", async () => {
+test("internal bypass: labeled vhost + token provider gate, internal token → pipe bypassing tokenFile", async () => {
   const ring = new InternalTokenRing({ autoRotate: false });
   const token = ring.currentToken();
-  // resolveSite 返回带 tokenFile 的 backend（模拟 token provider）；gateBackend
-  // 原本会 verifyBearerToken 读文件——internalBypass 应跳过它直接 pipe。
+  // resolveSite returns a backend with tokenFile (simulating the token provider); gateBackend
+  // would otherwise verifyBearerToken by reading the file — internalBypass must skip it and pipe directly.
   const resolveSite = async () => ({ tokenFile: "/nonexistent/tokens.json", serviceBasePath: "" });
   const decision = await resolveServiceHost(
     { host: "5173-portal.st.localhost", url: "/", method: "GET", authorization: `Bearer ${token}` },
@@ -100,7 +100,7 @@ test("internal bypass: labeled vhost + token provider gate，带 internal token 
   ring.stop();
 });
 
-test("internal bypass: labeled vhost + token provider gate，无 internal token → 401 deny-auth（tokenFile gate 正常拦）", async () => {
+test("internal bypass: labeled vhost + token provider gate, no internal token → 401 deny-auth (tokenFile gate)", async () => {
   const ring = new InternalTokenRing({ autoRotate: false });
   const resolveSite = async () => ({ tokenFile: "/nonexistent/tokens.json", serviceBasePath: "" });
   const decision = await resolveServiceHost(
@@ -120,7 +120,7 @@ test("internal bypass: labeled vhost + token provider gate，无 internal token 
   ring.stop();
 });
 
-test("internal bypass: rotate 后老 token 在 overlap 内仍旁路放行", async () => {
+test("internal bypass: after rotate the old token still bypasses within the overlap window", async () => {
   const ring = new InternalTokenRing({ ttlMs: 60_000, rotateIntervalMs: 20_000, autoRotate: false });
   const t0 = ring.currentToken();
   ring.rotate();

@@ -7,9 +7,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ensurePortmap, PortmapUnavailableError, SshRouterBackend } from "../src/portmap/index.ts";
 
-/** POSIX fake 命令（仅 Linux/macOS 的 ufw/firewalld/iptables 后端测试用——这些后端
- *  在 Windows 不存在，对应测试已平台门控 skip）。 */
-/** 等待异步命令落地（fire-and-forget 后轮询，最多 3s）。 */
+/** POSIX fake commands (only for the ufw/firewalld/iptables backend tests on Linux/macOS — those backends
+ *  do not exist on Windows, and the corresponding tests are platform-gated and skipped). */
+/** Wait for an async command to land (poll after fire-and-forget, up to 3s). */
 async function waitFor(cond, label, timeoutMs = 3000) {
   const t0 = Date.now();
   while (Date.now() - t0 < timeoutMs) {
@@ -224,11 +224,11 @@ test("UpnpBackend via controlUrl override: 718 retry, readback, delete", async (
 });
 
 test("F3: CGNAT external IP is rejected AFTER mapping (mapping rolled back)", async () => {
-  // fake IGD 返回 CGNAT 地址（100.64.x.x）→ ensurePortmap 必须拒绝并回滚映射
+  // the fake IGD returns a CGNAT address (100.64.x.x) → ensurePortmap must reject it and roll back the mapping
   const igd = await fakeIgdServer({ failFirst: 0 });
-  // 覆盖 GetExternalIPAddress 返回 CGNAT
+  // override GetExternalIPAddress to return CGNAT
   const orig = igd;
-  // 直接换一个返回 CGNAT 的假服务器
+  // swap in a fake server that returns CGNAT
   const srvCgnat = await (async () => {
     const { createServer: cs } = await import("node:http");
     const srv = cs((req, res) => {
@@ -265,8 +265,8 @@ test("F3: CGNAT external IP is rejected AFTER mapping (mapping rolled back)", as
         }),
       (e) => /CGNAT/.test(e.message),
     );
-    // 映射必须被回滚（AddPortMapping 后 DeletePortMapping）
-    assert.equal(igd.deletes.length, 1, "CGNAT 拒绝后映射应回滚删除");
+    // the mapping must be rolled back (DeletePortMapping after AddPortMapping)
+    assert.equal(igd.deletes.length, 1, "CGNAT rejection must roll back and delete the mapping");
   } finally {
     await srvCgnat.close();
     await igd.close();
@@ -284,8 +284,8 @@ test("M2: MapHandle.stop() is idempotent", async () => {
   });
   await handle.stop();
   const deletesAfterFirst = igd.deletes.length;
-  await handle.stop(); // 第二次 stop 必须无操作
-  assert.equal(igd.deletes.length, deletesAfterFirst, "重复 stop 不应重复删除");
+  await handle.stop(); // a second stop must be a no-op
+  assert.equal(igd.deletes.length, deletesAfterFirst, "a repeated stop must not delete twice");
   assert.equal(igd.mappings.size, 0);
   await igd.close();
 });
@@ -294,7 +294,7 @@ test("UpnpBackend: forceReplace keeps the requested externalPort (f7 port-stabil
   const { UpnpBackend } = await import("../src/portmap/upnp.ts");
   const { request: httpRequest } = await import("node:http");
   const igd = await fakeIgdServer({ failFirst: 0 });
-  // 预置旧映射 50002 → 2222（模拟重启前残留）
+  // preseed an old mapping 50002 → 2222 (simulating residue before a restart)
   await new Promise((resolve) => {
     const q = httpRequest(
       { host: "127.0.0.1", port: igd.port, path: "/ctl/IPConn", method: "POST",
@@ -303,7 +303,7 @@ test("UpnpBackend: forceReplace keeps the requested externalPort (f7 port-stabil
     );
     q.end(`<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><u:AddPortMapping xmlns:u="urn:schemas-upnp-org:service:WANIPConnection:1"><NewExternalPort>50002</NewExternalPort><NewProtocol>TCP</NewProtocol><NewInternalPort>2222</NewInternalPort><NewInternalClient>10.203.10.48</NewInternalClient><NewEnabled>1</NewEnabled><NewPortMappingDescription>x</NewPortMappingDescription><NewLeaseDuration>600</NewLeaseDuration></u:AddPortMapping></s:Body></s:Envelope>`);
   });
-  // forceReplace：同 externalPort 重加（新内部目标）——必须保持端口
+  // forceReplace: re-add with the same externalPort (new internal target) — the port must be preserved
   const be = new UpnpBackend("127.0.0.1", { controlUrl: `http://127.0.0.1:${igd.port}/ctl/IPConn`, serviceType: "urn:schemas-upnp-org:service:WANIPConnection:1" });
   const m = await be.add({ internalPort: 3333, externalPort: 50002, internalIp: "10.203.10.48", forceReplace: true, leaseSeconds: 600 });
   assert.equal(m.externalPort, 50002, "forceReplace must keep the SAME external port");
@@ -337,8 +337,8 @@ test('expose mode="portmap": transport enrollment + router mapping + stop cleanu
     const mod = await import("../src/index.ts");
     st = mod.createServiceTunnels;
   } catch (e) {
-    // 并行会话的 ddns 工作未落盘时 index.ts 引用缺失模块 — 优雅跳过
-    t.skip(`src/index.ts 不可用（并行改动未完成）: ${(e).message}`);
+    // a parallel session's ddns work has not landed yet, so index.ts references a missing module — skip gracefully
+    t.skip(`src/index.ts unavailable (parallel work unfinished): ${(e).message}`);
     return;
   }
   const base = mkdtempSync(join(tmpdir(), "st-portmap-"));
@@ -368,7 +368,7 @@ test('expose mode="portmap": transport enrollment + router mapping + stop cleanu
     const tpPort = Number(/:(\d+)$/.exec(r.localUrl)?.[1]);
     assert.ok(tpPort > 0 && tpPort !== appPort);
     assert.equal(igd.mappings.get(r.portmap.externalPort).internalPort, tpPort);
-    // F1: IP:port 直连（外部访问 http://公网IP:port 的 Host 形态）→ 命中 open binding
+    // F1: IP:port direct access (the Host form of external http://public-ip:port) → hits the open binding
     const { request: httpRequest } = await import("node:http");
     const direct = await new Promise((resolve, reject) => {
       const req = httpRequest(
@@ -384,7 +384,7 @@ test('expose mode="portmap": transport enrollment + router mapping + stop cleanu
     });
     assert.equal(direct.status, 200);
     assert.equal(direct.body, "portmap-echo");
-    // 对照：vhost Host 仍按原逻辑工作
+    // control: a vhost Host still works as before
     const viaVhost = await new Promise((resolve, reject) => {
       const req = httpRequest(
         { host: "127.0.0.1", port: tpPort, path: "/", headers: { host: `${appPort}.st.localhost`, connection: "close" } },
@@ -408,7 +408,7 @@ test('expose mode="portmap": transport enrollment + router mapping + stop cleanu
   } finally {
     await new Promise((res) => app.close(res));
     await igd.close();
-    // F14: 清理共享 transport（Windows 无 SO_REUSEADDR——不关则下一个测试 EADDRINUSE）
+    // F14: clean up the shared transport (Windows has no SO_REUSEADDR — otherwise the next test gets EADDRINUSE)
     try { await st.proxy.stop(); } catch { /* best effort */ }
     rmSync(base, { recursive: true, force: true });
   }
@@ -454,7 +454,7 @@ test("daemon RPC: portmap.probe/list/stop + expose portmap param gate", { timeou
   }
 });
 
-/* ---------------- portmap + auth（IP 直连过认证门禁） ---------------- */
+/* ---------------- portmap + auth (IP direct access passes the auth gate) ---------------- */
 
 test('expose mode="portmap" + auth: IP-direct hits the portal gate (302 login), auth flows', { timeout: 60_000 }, async (t) => {
   let st;
@@ -462,7 +462,7 @@ test('expose mode="portmap" + auth: IP-direct hits the portal gate (302 login), 
     const mod = await import("../src/index.ts");
     st = mod.createServiceTunnels;
   } catch (e) {
-    t.skip(`src/index.ts 不可用（并行改动未完成）: ${(e).message}`);
+    t.skip(`src/index.ts unavailable (parallel work unfinished): ${(e).message}`);
     return;
   }
   const base = mkdtempSync(join(tmpdir(), "st-portmap-auth-"));
@@ -477,7 +477,7 @@ test('expose mode="portmap" + auth: IP-direct hits the portal gate (302 login), 
   try {
     const r = await st.auth.expose(appPort, {
       mode: "portmap",
-      auth: "auto", // portal 认证
+      auth: "auto", // portal auth
       user: { name: "u1", password: "pw123" },
       force: true,
       portmap: { method: "upnp", gateway: "127.0.0.1", controlUrl: `http://127.0.0.1:${igd.port}/ctl/IPConn`, leaseSeconds: 600, ssdpTimeoutMs: 200 },
@@ -485,7 +485,7 @@ test('expose mode="portmap" + auth: IP-direct hits the portal gate (302 login), 
     assert.equal(r.mode, "portmap");
     assert.ok(r.url, `portmap url (${r.error ?? "?"})`);
     const tp = Number(/(\d+)$/.exec(r.localUrl)?.[1]);
-    // IP 直连（模拟外部访问）→ 未认证应 302 到 portal 登录
+    // IP direct access (simulating external access) → unauthenticated should 302 to portal login
     const { request: httpRequest } = await import("node:http");
     const probe = await new Promise((resolve, reject) => {
       const req = httpRequest(
@@ -499,16 +499,16 @@ test('expose mode="portmap" + auth: IP-direct hits the portal gate (302 login), 
       req.on("error", reject);
       req.end();
     });
-    // 302 到登录页（portal basePath 下），或 401（basic 语义）——总之被门禁拦下
+    // 302 to the login page (under the portal basePath), or 401 (basic semantics) — either way the gate stops it
     assert.ok(probe.status === 302 || probe.status === 401, `gate should block unauthenticated (got ${probe.status}: ${probe.body.slice(0, 120)})`);
     if (probe.status === 302) assert.match(probe.location ?? "", /login/);
-    // exposes 记录带 mode + portmap 详情（UI 可区分）
+    // the exposes record carries mode + portmap details (so the UI can distinguish them)
     const ex = st.exposes().find((x) => x.port === appPort);
     assert.ok(ex, "exposes() should list the portmap expose");
     assert.equal(ex.mode, "portmap");
     assert.equal(ex.portmap?.backend, "upnp");
     assert.equal(ex.portmap?.externalPort, r.portmap.externalPort);
-    // 清理
+    // cleanup
     const key = st.portmap.list()[0].key;
     await st.portmap.stop(key);
   } finally {
@@ -519,10 +519,10 @@ test('expose mode="portmap" + auth: IP-direct hits the portal gate (302 login), 
   }
 });
 
-/* ---------------- F4: IP 直连用 localPort（DNAT 后 Host 端口 ≠ 到达端口） ---------------- */
+/* ---------------- F4: IP direct access uses localPort (after DNAT the Host port ≠ the reached port) ---------------- */
 
 test("F4: ip-direct resolves via socket.localPort, not the Host port (DNAT)", async () => {
-  // 模拟 DNAT 场景：TCP 到达 transport 端口 4180，但 Host 头是外部端口 54647
+  // simulate DNAT: TCP arrives on transport port 4180 but the Host header carries the external port 54647
   const { resolveServiceHost } = await import("../src/proxy.ts");
   const decision = await resolveServiceHost(
     { host: "203.0.113.7:54647", url: "/", localPort: 4180 },
@@ -537,11 +537,11 @@ test("F4: ip-direct resolves via socket.localPort, not the Host port (DNAT)", as
   );
   assert.equal(decision.kind, "pipe");
   assert.equal(decision.port, 9001);
-  // 解析结果关联 vhost：IP 直连命中的 binding 给出 vhost 形式
+  // the parsed result is associated with a vhost: an IP-direct hit's binding yields the vhost form
   assert.equal(decision.vhost, "9001.st.localhost");
-  // Host 端口（外部端口）查不到映射时回退 Host 端口 → not enrolled
+  // when the Host port (external port) has no mapping it falls back to the Host port → not enrolled
   const miss = await resolveServiceHost(
-    { host: "203.0.113.7:54647", url: "/" }, // 无 localPort
+    { host: "203.0.113.7:54647", url: "/" }, // no localPort
     {
       suffixes: [".st.localhost"],
       isAllowed: () => true,
@@ -558,7 +558,7 @@ test("F4: ip-direct resolves via socket.localPort, not the Host port (DNAT)", as
 
 test("SshRouterBackend: getExternalIp multi-fallback (uci → ifstatus → curl) + sweep", async () => {
   const { SshRouterBackend } = await import("../src/portmap/index.ts");
-  // fallback 链：前两个命令无输出，第三个返回公网 IP
+  // fallback chain: the first two commands produce no output, the third returns the public IP
   let n = 0;
   const cmds = [];
   const be = new SshRouterBackend({
@@ -568,14 +568,14 @@ test("SshRouterBackend: getExternalIp multi-fallback (uci → ifstatus → curl)
   const ip = await be.getExternalIp();
   assert.equal(ip, "61.149.239.106");
   assert.equal(cmds.length, 3, "fallback chain tried until public ip found");
-  // 私网 IP 被拒绝（多级 NAT 不算公网）
+  // private IPs are rejected (multi-level NAT does not count as public)
   let n2 = 0;
   const be2 = new SshRouterBackend({
     host: "10.0.0.1", preset: "openwrt",
     runner: async () => { n2++; return n2 === 1 ? "10.203.10.1\n" : "10.0.0.1\n"; },
   });
   await assert.rejects(() => be2.getExternalIp(), /no public ip/);
-  // sweep：routeros 用 comment~ 前缀匹配
+  // sweep: routeros matches with the comment~ prefix
   const cmds3 = [];
   const be3 = new SshRouterBackend({ host: "10.0.0.1", preset: "routeros", runner: async (c) => (cmds3.push(c), "") });
   await be3.sweep();
@@ -588,8 +588,8 @@ test("firewall: iptables open sequence (check → insert ACCEPT, comment tag)", 
   const { join } = await import("node:path");
   const { checkFirewall, openFirewall } = await import("../src/portmap/firewall.ts");
   const dir = mkdtempSync(join(tmpdir(), "st-fw-ipt-"));
-  // fake sudo 阻断 passwordless（否则 fireAsync 走 sudo -n fake，sudo 的 secure_path
-  // 找不到 /tmp 下的 fake → 命令静默失败）
+  // the fake sudo blocks passwordless (otherwise fireAsync runs sudo -n fake, and sudo's secure_path
+  // cannot find the fake under /tmp → the command fails silently)
   await writeFake(dir, "sudo", `exit 1`);
   const fake = await writeFake(dir, "iptables",
     `case "$1" in
@@ -604,7 +604,7 @@ exit 0`);
     assert.equal(c1.allowed, false);
     const o = await openFirewall("10.203.10.50", 4180, "iptables");
     assert.equal(o.ensured, true);
-    // 异步 fire-and-forget：轮询等命令落地
+    // async fire-and-forget: poll until the command lands
     await waitFor(async () => {
       try {
         const log = await import("node:fs").then((f) => f.readFileSync(join(dir, "calls.log"), "utf8"));
@@ -630,7 +630,7 @@ test("firewall: firewalld open sequence (query → permanent add → reload) + i
   const dir = mkdtempSync(join(tmpdir(), "st-fw-"));
   const calls = [];
   await writeFake(dir, "sudo", `exit 1`);
-  // fake firewall-cmd: 记录调用；query-port 先 no 后 yes（第一次 open 后变 allowed）
+  // fake firewall-cmd: records calls; query-port answers no first and yes after the first open
   const fake = await writeFake(dir, "firewall-cmd",
     `case "$1" in
   --query-port=*)
@@ -643,27 +643,27 @@ esac`);
   const oldPath = process.env.PATH;
   process.env.PATH = `${dir}${process.platform === "win32" ? ";" : ":"}${oldPath}`;
   try {
-    // 未放行：query-port 失败
+    // not open yet: query-port fails
     const check1 = await checkFirewall("10.203.10.50", 4180, "firewalld");
     assert.equal(check1.allowed, false);
     // open：permanent add + reload
     const openedRes = await openFirewall("10.203.10.50", 4180, "firewalld");
     assert.equal(openedRes.ensured, true);
     assert.match(openedRes.detail, /--add-port=4180\/tcp/);
-    // 异步 fire-and-forget：轮询等 permanent add + reload 落地
+    // async fire-and-forget: poll until the permanent add + reload land
     await waitFor(async () => {
       try {
         const l = await import("node:fs").then((f) => f.readFileSync(join(dir, "calls.log"), "utf8"));
         return l.includes("--permanent --add-port=4180/tcp") && l.includes("--reload");
       } catch { return false; }
     }, "firewalld add+reload dispatched");
-    // 命令序列
+    // command sequence
     const log = await import("node:fs").then((f) => f.readFileSync(join(dir, "calls.log"), "utf8"));
     const lines = log.trim().split("\n");
     assert.ok(lines.some((l) => l.includes("--query-port=4180/tcp")), `query first: ${lines}`);
     assert.ok(lines.some((l) => l.includes("--permanent --add-port=4180/tcp")), `permanent add: ${lines}`);
     assert.ok(lines.some((l) => l.trim() === "--reload"), `reload: ${lines}`);
-    // 幂等：再查已放行
+    // idempotent: querying again reports open
     const check2 = await checkFirewall("10.203.10.50", 4180, "firewalld");
     assert.equal(check2.allowed, true);
     const open2 = await openFirewall("10.203.10.50", 4180, "firewalld");
@@ -686,7 +686,7 @@ test("firewall: ufw detect + open sequence (allow in to ip port)", { skip: proce
   await writeFake(dir, "sudo", `exit 1`);
   const fake = await writeFake(dir, "ufw",
     `case "$1" in
-  status) exit 0 ;;   # 无规则 → blocked
+  status) exit 0 ;;   # no rule → blocked
   allow) touch "${dir}/opened"; exit 0 ;;
 esac
 exit 0`);
@@ -697,7 +697,7 @@ exit 0`);
     assert.equal(check1.allowed, false);
     const opened = await openFirewall("10.203.10.50", 4180, "ufw");
     assert.equal(opened.ensured, true);
-    // 异步 fire-and-forget：轮询等 allow 落地
+    // async fire-and-forget: poll until allow lands
     await waitFor(async () => {
       try {
         const log = await import("node:fs").then((f) => f.readFileSync(join(dir, "calls.log"), "utf8"));
@@ -712,7 +712,7 @@ exit 0`);
   }
 });
 
-/* ---------------- pfctl（macOS：默认 Disabled = 无需放行） ---------------- */
+/* ---------------- pfctl (macOS: Disabled by default = nothing to open) ---------------- */
 
 test("firewall: pfctl disabled = allowed (macOS default), enabled needs rule", { skip: process.platform === "win32" }, async () => {
   const { mkdtempSync, rmSync } = await import("node:fs");
@@ -720,7 +720,7 @@ test("firewall: pfctl disabled = allowed (macOS default), enabled needs rule", {
   const { join } = await import("node:path");
   const { checkFirewall, openFirewall } = await import("../src/portmap/firewall.ts");
   const dir = mkdtempSync(join(tmpdir(), "st-fw-pf-"));
-  // fake pfctl：-s info 输出 Disabled
+  // fake pfctl: -s info reports Disabled
   await writeFake(dir, "pfctl", `case "$1" in
   -s) echo "Status: Disabled"; exit 0 ;;
   *) exit 0 ;;
@@ -728,12 +728,12 @@ esac`);
   const oldPath = process.env.PATH;
   process.env.PATH = `${dir}${process.platform === "win32" ? ";" : ":"}${oldPath}`;
   try {
-    // pf Disabled → 无拦截，视为已放行
+    // pf Disabled → no interception, treated as open
     const c = await checkFirewall("10.203.10.50", 4180, "pfctl");
     assert.equal(c.allowed, true, "pf disabled = allowed");
     const o = await openFirewall("10.203.10.50", 4180, "pfctl");
     assert.equal(o.ensured, true, "pf disabled = nothing to open");
-    // check 已放行 → 幂等短路（already allowed）——pf Disabled 语义生效
+    // check reports open → idempotent short-circuit (already allowed) — pf Disabled semantics apply
     assert.match(o.detail, /already allowed|pf disabled/);
   } finally {
     process.env.PATH = oldPath;
@@ -741,7 +741,7 @@ esac`);
   }
 });
 
-/* ---------------- daemon 模式 portmap 生命周期（F6/F8） ---------------- */
+/* ---------------- daemon-mode portmap lifecycle (F6/F8) ---------------- */
 
 test("daemon mode portmap: expose → IP-direct 200 → expose.stop cleans mapping (F6/F8)", { timeout: 60_000 }, async () => {
   const { startDaemon, daemonStatus, stopDaemon, requestDaemon } = await import("../src/daemon.ts");
@@ -768,7 +768,7 @@ test("daemon mode portmap: expose → IP-direct 200 → expose.stop cleans mappi
     }, 30_000);
     assert.ok(r && r.url, `expose via daemon (${r?.error ?? "?"})`);
     const tp = r.portmap.internalPort;
-    // F6: daemon 的 proxy 也开 IP 直连——外部 Host 形态可达
+    // F6: the daemon's proxy enables IP direct access too — the external Host form is reachable
     const { request: httpRequest } = await import("node:http");
     const direct = await new Promise((resolve, reject) => {
       const q = httpRequest({ host: "127.0.0.1", port: tp, path: "/", headers: { host: `127.0.0.1:${tp}`, connection: "close" } }, (res) => {
@@ -778,10 +778,10 @@ test("daemon mode portmap: expose → IP-direct 200 → expose.stop cleans mappi
     });
     assert.equal(direct.status, 200);
     assert.equal(direct.body, "daemon-portmap-ok");
-    // portmap.list 可见（daemon RPC）
+    // visible in portmap.list (daemon RPC)
     const list = await requestDaemon(cacheDir, "portmap.list");
     assert.equal(list.length, 1);
-    // F8: expose.stop 后映射清理
+    // F8: the mapping is cleaned up after expose.stop
     const stopped = await requestDaemon(cacheDir, "expose.stop", r.tunnel || `proxy:${appPort}:${r.label ?? ""}`, 15_000);
     assert.ok(stopped && stopped.ok, "expose.stop ok");
     const after = await requestDaemon(cacheDir, "portmap.list");
@@ -794,7 +794,7 @@ test("daemon mode portmap: expose → IP-direct 200 → expose.stop cleans mappi
   }
 });
 
-/* ---------------- F11: ExposeResult 持久化 method/sshRouter；G6: probe 缓存 ---------------- */
+/* ---------------- F11: ExposeResult persists method/sshRouter; G6: probe cache ---------------- */
 
 test("F11: expose result carries method + sshRouter (daemon restore needs them)", { timeout: 60_000 }, async (t) => {
   let st;
@@ -802,7 +802,7 @@ test("F11: expose result carries method + sshRouter (daemon restore needs them)"
     const mod = await import("../src/index.ts");
     st = mod.createServiceTunnels;
   } catch (e) {
-    t.skip(`src/index.ts 不可用（并行改动未完成）: ${(e).message}`);
+    t.skip(`src/index.ts unavailable (parallel work unfinished): ${(e).message}`);
     return;
   }
   const base = mkdtempSync(join(tmpdir(), "st-f11-"));
@@ -814,17 +814,17 @@ test("F11: expose result carries method + sshRouter (daemon restore needs them)"
   try {
     const r = await st.auth.expose(appPort, {
       mode: "portmap", auth: false, allowAuthNone: true, force: true,
-      proxyPort: 0, // 随机 transport 端口——Windows 上前一个 daemon 测试的 4180 可能未释放
+      proxyPort: 0, // random transport port — on Windows the previous daemon test's 4180 may not be released yet
       portmap: { method: "upnp", gateway: "127.0.0.1", controlUrl: `http://127.0.0.1:${igd.port}/ctl/IPConn`, leaseSeconds: 600, ssdpTimeoutMs: 200 },
     });
     assert.equal(r.mode, "portmap");
     assert.ok(r.portmap, "portmap detail present");
-    // method 持久化（恢复用——不能是 undefined 或漂移）
+    // method is persisted (needed for restore — must not be undefined or drift)
     assert.equal(r.portmap.method, "upnp", "method persisted for daemon restore");
-    // exposes() 记录同样带 method（daemon 持久化来源）
+    // the exposes() record carries method too (the daemon's persistence source)
     const ex = st.exposes().find((x) => x.port === appPort);
     assert.equal(ex?.portmap?.method, "upnp");
-    // 清理
+    // cleanup
     const key = st.portmap.list()[0].key;
     await st.portmap.stop(key);
   } finally {
@@ -838,31 +838,31 @@ test("F11: expose result carries method + sshRouter (daemon restore needs them)"
 test("G6: probe result cached per gateway (second ensurePortmap skips re-probe)", { timeout: 60_000 }, async () => {
   const { ensurePortmap, stopPortmap } = await import("../src/portmap/index.ts");
   const { probePortmap } = await import("../src/portmap/probe.ts");
-  // 直接验证缓存函数行为：手动探测两次，第二次应命中缓存（用 ssdpTimeoutMs 可观测）
-  // 通过真实 fake IGD 场景验证更稳：ensurePortmap 两次（controlUrl 路径不探测，
-  // 改为自动探测路径——gateway=127.0.0.1 无 controlUrl，走 cachedProbe）
-  // 简化：验证 cachedProbe 存在且幂等（探测结果一致）
+  // Verify the cache function directly: probe twice and the second call must hit the cache (observable via ssdpTimeoutMs)
+  // A real fake-IGD scenario is more reliable: ensurePortmap twice (the controlUrl path does not probe;
+  // switch to the auto-probe path — gateway=127.0.0.1 without controlUrl goes through cachedProbe)
+  // Simpler: verify cachedProbe exists and is idempotent (same probe result)
   const igd = await fakeIgdServer({ failFirst: 0 });
-  // 自动探测路径（无 controlUrl）→ gateway=127.0.0.1 会探测 127.0.0.1:5000 失败——
-  // 但 cachedProbe 缓存"失败"结果 60s，第二次调用应立即返回（不重复 3s 探测）。
-  // 测时序：第一次慢（~6s），第二次快（缓存命中）
+  // Auto-probe path (no controlUrl) → gateway=127.0.0.1 probes 127.0.0.1:5000 and fails —
+  // but cachedProbe caches the "failure" for 60s, so the second call returns immediately (no repeated 3s probe).
+  // Timing: the first is slow (~6s), the second fast (cache hit)
   const t0 = Date.now();
   try {
     await ensurePortmap("g6-a", 4199, { method: "upnp", gateway: "127.0.0.1", ssdpTimeoutMs: 300 });
-  } catch { /* 探测失败预期（127.0.0.1 无 UPnP） */ }
+  } catch { /* probe failure expected (no UPnP on 127.0.0.1) */ }
   const first = Date.now() - t0;
   const t1 = Date.now();
   try {
     await ensurePortmap("g6-b", 4199, { method: "upnp", gateway: "127.0.0.1", ssdpTimeoutMs: 300 });
-  } catch { /* 同上 */ }
+  } catch { /* same as above */ }
   const second = Date.now() - t1;
-  // 第二次应显著快于第一次（缓存命中，无 SSDP 3s + NAT-PMP 3s）
+  // the second must be significantly faster than the first (cache hit, no SSDP 3s + NAT-PMP 3s)
   assert.ok(second < first, `second probe should hit cache (first=${first}ms, second=${second}ms)`);
   assert.ok(second < 2000, `cached probe should be fast, got ${second}ms`);
   await igd.close();
 });
 
-/* ---------------- 第四轮：firewall remove + CLI 点号嵌套 ---------------- */
+/* ---------------- round 4: firewall remove + CLI dotted nesting ---------------- */
 
 test("firewall: removeFirewall deletes the rule opened this round (ufw delete)", { skip: process.platform === "win32" }, async () => {
   const { mkdtempSync, writeFileSync, chmodSync, rmSync } = await import("node:fs");
@@ -871,7 +871,7 @@ test("firewall: removeFirewall deletes the rule opened this round (ufw delete)",
   const { removeFirewall } = await import("../src/portmap/firewall.ts");
   const dir = mkdtempSync(join(tmpdir(), "st-fw-rm-"));
   const fake = await writeFake(dir, "ufw", `exit 0`);
-  // fake sudo：返回非 0 → sudoRun 探测失败 → removeFirewall 走非 sudo 分支（bin 路径）
+  // fake sudo: returns non-zero → the sudoRun probe fails → removeFirewall takes the non-sudo branch (bin path)
   await writeFake(dir, "sudo", `exit 1`);
   const oldPath = process.env.PATH;
   process.env.PATH = `${dir}${process.platform === "win32" ? ";" : ":"}${oldPath}`;
@@ -886,7 +886,7 @@ test("firewall: removeFirewall deletes the rule opened this round (ufw delete)",
 });
 
 test("F12: CLI portmap-set dot keys nest into sshRouter object", async () => {
-  // 复刻 CLI 的点号嵌套逻辑（src/cli.ts --portmap-set 解析）
+  // replicate the CLI's dotted nesting logic (src/cli.ts --portmap-set parsing)
   const sets = { "sshRouter.host": "10.0.0.1", "sshRouter.preset": "openwrt", "externalPort": "50000", "method": "ssh-router" };
   const out = {};
   for (const [k, v] of Object.entries(sets)) {
@@ -937,7 +937,7 @@ test("SshRouterBackend routeros preset: dst-nat rule with comment", async () => 
   assert.equal(cmds[0], '/ip firewall nat add chain=dstnat protocol=tcp dst-port=8088 action=dst-nat to-addresses=10.0.0.5 to-ports=8080 comment="service-tunnels:web"');
   await be.remove(8088, "tcp", "web", { internalIp: "10.0.0.5", internalPort: 8080 });
   assert.equal(cmds[1], '/ip firewall nat remove [find comment="service-tunnels:web"]');
-  // M3: 有 name 无 target → 显式报错（防静默删除失败）
+  // M3: name without a target → an explicit error (never a silent delete failure)
   await assert.rejects(() => be.remove(8088, "tcp", "web"), /remove needs the mapping target/);
 });
 

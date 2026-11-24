@@ -14,13 +14,13 @@ function listen(server) {
   return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server.address().port)));
 }
 
-// 1x1 PNG（最小合法头）
+// 1x1 PNG (minimal valid header)
 const PNG_BYTES = Buffer.from(
   "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63fcffff3f0300050001ff9b4c920000000049454e44ae426082",
   "hex",
 );
 
-test("extractTitle: 实体解码 + 压空白 + 截断", () => {
+test("extractTitle: entity decoding + whitespace collapsing + truncation", () => {
   assert.equal(extractTitle("<html><head><title> My &amp; App </title></head></html>"), "My & App");
   assert.equal(extractTitle("<title>line1\n\tline2</title>"), "line1 line2");
   assert.equal(extractTitle("<TITLE>Mixed Case</TITLE>"), "Mixed Case");
@@ -29,7 +29,7 @@ test("extractTitle: 实体解码 + 压空白 + 截断", () => {
   assert.equal(extractTitle(`<title>${"x".repeat(300)}</title>`).length, 120);
 });
 
-test("extractIconHref: 普通 icon 优先于 apple-touch-icon，支持 data: URL", () => {
+test("extractIconHref: plain icon wins over apple-touch-icon, data: URLs supported", () => {
   assert.equal(
     extractIconHref('<link rel="apple-touch-icon" href="/a.png"><link rel="icon" href="/fav.ico">'),
     "/fav.ico",
@@ -42,7 +42,7 @@ test("extractIconHref: 普通 icon 优先于 apple-touch-icon，支持 data: URL
   assert.equal(extractIconHref('<link rel="stylesheet" href="/s.css">'), undefined);
 });
 
-test("identifyPort: HTML title + 内联 data: SVG favicon → data URL base64 化", async () => {
+test("identifyPort: HTML title + inline data: SVG favicon → data URL base64", async () => {
   clearIdentityCache();
   let hits = 0;
   const server = createServer((req, res) => {
@@ -68,7 +68,7 @@ test("identifyPort: HTML title + 内联 data: SVG favicon → data URL base64 �
   }
 });
 
-test("identifyPort: 无 link → 默认探测 /favicon.ico（PNG → data URL）", async () => {
+test("identifyPort: no link → probes the default /favicon.ico (PNG → data URL)", async () => {
   clearIdentityCache();
   const server = createServer((req, res) => {
     if (req.url === "/favicon.ico") {
@@ -90,7 +90,7 @@ test("identifyPort: 无 link → 默认探测 /favicon.ico（PNG → data URL）
   }
 });
 
-test("identifyPort: 回环重定向跟随并取最终 title", async () => {
+test("identifyPort: follows loopback redirects and takes the final title", async () => {
   clearIdentityCache();
   const server = createServer((req, res) => {
     if (req.url === "/") {
@@ -111,7 +111,7 @@ test("identifyPort: 回环重定向跟随并取最终 title", async () => {
   }
 });
 
-test("identifyPort: 纯 TCP 服务 → protocol tcp（无 title）", async () => {
+test("identifyPort: plain TCP service → protocol tcp (no title)", async () => {
   clearIdentityCache();
   const server = net.createServer(() => {});
   const port = await listen(server);
@@ -124,7 +124,7 @@ test("identifyPort: 纯 TCP 服务 → protocol tcp（无 title）", async () =>
   }
 });
 
-test("identifyPort: JSON API → http 但无 title/favicon", async () => {
+test("identifyPort: JSON API → http but no title/favicon", async () => {
   clearIdentityCache();
   const server = createServer((req, res) => {
     res.writeHead(200, { "Content-Type": "application/json" });
@@ -142,7 +142,7 @@ test("identifyPort: JSON API → http 但无 title/favicon", async () => {
   }
 });
 
-test("identifyPort: 缓存命中——第二次调用不发请求", async () => {
+test("identifyPort: cache hit — the second call sends no request", async () => {
   clearIdentityCache();
   let hits = 0;
   const server = createServer((req, res) => {
@@ -163,7 +163,7 @@ test("identifyPort: 缓存命中——第二次调用不发请求", async () => 
   }
 });
 
-test("identifyPort: 外网重定向不跟随——停在 30x（协议仍 http）", async () => {
+test("identifyPort: external redirects are not followed — stops at the 30x (protocol still http)", async () => {
   clearIdentityCache();
   const server = createServer((req, res) => {
     res.writeHead(302, { Location: "https://example.com/landing" });
@@ -180,7 +180,7 @@ test("identifyPort: 外网重定向不跟随——停在 30x（协议仍 http）
   }
 });
 
-test("enrichWithIdentity: 附加 identity 且不改入参", async () => {
+test("enrichWithIdentity: attaches identity without mutating the input", async () => {
   clearIdentityCache();
   const server = createServer((req, res) => {
     res.writeHead(200, { "Content-Type": "text/html" });
@@ -191,7 +191,7 @@ test("enrichWithIdentity: 附加 identity 且不改入参", async () => {
     const ports = [{ port, pid: 1, process: "node", cmdline: "node server.js" }];
     const snapshot = JSON.parse(JSON.stringify(ports));
     const enriched = await enrichWithIdentity(ports);
-    assert.deepEqual(ports, snapshot); // 入参不被修改
+    assert.deepEqual(ports, snapshot); // input not mutated
     assert.equal(enriched[0].identity.title, "Enriched");
     assert.equal(enriched[0].pid, 1);
     assert.equal(enriched[0].cmdline, "node server.js");
@@ -200,10 +200,10 @@ test("enrichWithIdentity: 附加 identity 且不改入参", async () => {
   }
 });
 
-test("identifyPort: 畸形 Location 不崩进程——停在 30x", async () => {
+test("identifyPort: a malformed Location does not crash the process — stops at the 30x", async () => {
   clearIdentityCache();
   const server = createServer((req, res) => {
-    res.writeHead(302, { Location: "http://[bad ipv6" }); // new URL 会 throw
+    res.writeHead(302, { Location: "http://[bad ipv6" }); // new URL throws
     res.end();
   });
   const port = await listen(server);
@@ -217,7 +217,7 @@ test("identifyPort: 畸形 Location 不崩进程——停在 30x", async () => {
   }
 });
 
-test("identifyPort: Content-Type 注入引号不进 data: URL（防 UI 属性 breakout）", async () => {
+test("identifyPort: Content-Type quotes never enter the data: URL (prevents UI attribute breakout)", async () => {
   clearIdentityCache();
   const PNG = Buffer.from(
     "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63fcffff3f0300050001ff9b4c920000000049454e44ae426082",
@@ -235,8 +235,8 @@ test("identifyPort: Content-Type 注入引号不进 data: URL（防 UI 属性 br
   const port = await listen(server);
   try {
     const id = await identifyPort(port);
-    assert.ok(id.favicon?.startsWith("data:image/png;base64,"), "声明非法时回落魔数嗅探");
-    assert.ok(!id.favicon.includes('"'), "data: URL 内不允许出现引号");
+    assert.ok(id.favicon?.startsWith("data:image/png;base64,"), "falls back to magic-byte sniffing when the declaration is invalid");
+    assert.ok(!id.favicon.includes('"'), "quotes are not allowed inside a data: URL");
   } finally {
     server.close();
   }

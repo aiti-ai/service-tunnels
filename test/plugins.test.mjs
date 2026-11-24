@@ -130,7 +130,7 @@ test("basic provider: htpasswd generation + nginx auth_basic config", { timeout:
       { host: "demo.ngrok-free.app", port: 5173, authMode: "basic", htpasswdFile: join(cacheDir, "tmp", "basic", "htpasswd") },
       { nginxPort: 4100, nginxRoot: join(cacheDir, "tmp", "nginx") },
     );
-    // basic realm 现带 site(990f4ae: 隧道域 realm 也带 site,"service-tunnels default")
+    // the basic realm now carries the site (990f4ae: tunnel-domain realms carry it too, "service-tunnels default")
     assert.match(host, /auth_basic "service-tunnels( [a-z0-9-]+)?"/);
     assert.match(host, /auth_basic_user_file/);
     assert.equal(host.includes("auth_request"), false, "basic mode must not use auth_request");

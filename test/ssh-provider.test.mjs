@@ -52,8 +52,8 @@ test("ssh provider: auto-provision site domain + public-key port-forward (any pr
     await new Promise((res) => app.listen(0, "127.0.0.1", res));
     const port = app.address().port;
 
-    // TODO-1 (fail-clean): 域预先存在（模拟其他暴露已建）——本次隧道失败不回滚它；
-    // 这样 ssh -L 公钥认证路径仍可验证（域不被回滚删除）。
+    // TODO-1 (fail-clean): the domain pre-exists (simulating another expose) — this tunnel failure must not roll it back;
+    // that way the ssh -L public-key auth path can still be verified (the domain is not deleted by the rollback).
     await st.ssh.ensure({ domain: "siteB", forwardPort: port, sshPort: 0 });
 
     // expose with provider "ssh" + site only — the tunnel public entry (ngrok

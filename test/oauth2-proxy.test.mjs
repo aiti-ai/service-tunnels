@@ -1,12 +1,12 @@
 /**
- * oauth2-proxy provider 实测（node:test 版，接入 `npm test`）：
- *  A) 侧车直连（mock IdP + oauth2-proxy 独立进程）—— 验证配置/二进制本身可用
- *  B) 库集成（st.auth.expose mode=proxy, auth=oauth2-proxy）—— 验证接线是否真的通
+ * oauth2-proxy provider live test (node:test version, hooked into `npm test`):
+ *  A) sidecar against the mock IdP directly (mock IdP + a standalone oauth2-proxy process) — verifies the config/binary itself
+ *  B) library integration (st.auth.expose mode=proxy, auth=oauth2-proxy) — verifies the wiring really works
  *
- * 外部依赖：oauth2-proxy 二进制。缺失时 t.skip（resolveToolPath 只查
- * PATH / SERVICE_TUNNELS_TOOLPATHS / 工具缓存，绝不触发网络下载）。
- * mock IdP 为内置（scripts/mock-idp.mjs，node:crypto 自产 RSA，零外部依赖）。
- * 端口全部随机（pickFreePort / proxyPort: 0），与并行测试互不冲突。
+ * External dependency: the oauth2-proxy binary. Skipped via t.skip when missing (resolveToolPath only checks
+ * PATH / SERVICE_TUNNELS_TOOLPATHS / the tool cache and never triggers a network download).
+ * The mock IdP is built in (scripts/mock-idp.mjs: node:crypto generates RSA, zero external dependencies).
+ * All ports are random (pickFreePort / proxyPort: 0), so parallel tests never conflict.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -26,7 +26,7 @@ function tempDirs(tag) {
   return { base, cacheDir: join(base, "cache"), configDir: join(base, "config") };
 }
 
-/** 随机空闲端口（内部约定：e2e 勿用固定端口）。 */
+/** Random free port (internal convention: e2e never uses fixed ports). */
 function pickFreePort() {
   return new Promise((resolve, reject) => {
     const s = httpServer();
@@ -38,7 +38,7 @@ function pickFreePort() {
   });
 }
 
-/** 等 TCP 端口就绪（oauth2-proxy 启动探测）。 */
+/** Wait until a TCP port is ready (oauth2-proxy startup probe). */
 async function waitTcp(port, tries = 40, gap = 200) {
   for (let i = 0; i < tries; i++) {
     const ok = await new Promise((r) => {
@@ -53,19 +53,19 @@ async function waitTcp(port, tries = 40, gap = 200) {
   return false;
 }
 
-/** oauth2-proxy 本机可用（PATH/TOOLPATHS/缓存）→ 路径；否则 null。 */
+/** Whether oauth2-proxy is available locally (PATH/TOOLPATHS/cache) → its path; otherwise null. */
 async function oauth2ProxyBin(cacheDir) {
   const { resolveToolPath, readEnvToolPaths } = await import("../src/tools.ts");
   return resolveToolPath("oauth2-proxy", { cacheDir, toolPaths: readEnvToolPaths() });
 }
 
-/** 最小 cookie-jar HTTP 客户端：自动记录 set-cookie，跟随重定向（带主机头）。 */
+/** Minimal cookie-jar HTTP client: records set-cookie automatically and follows redirects (keeping the Host header). */
 function client() {
   const jar = new Map();
   function req(method, url, extraHeaders = {}) {
     return new Promise((resolve, reject) => {
       const u = new URL(url);
-      // *.localhost 在本测试机不解析 → 连接到回环，但 Host 头保留 vhost
+      // *.localhost does not resolve on this test machine → connect to loopback but keep the vhost in the Host header
       const connHost = /(^|\.)localhost$/.test(u.hostname) ? "127.0.0.1" : u.hostname;
       const headers = { ...extraHeaders, host: extraHeaders.host ?? u.host };
       if (jar.size) {
@@ -75,7 +75,7 @@ function client() {
         { host: connHost, port: Number(u.port || 80), path: u.pathname + u.search, method, headers },
         (res) => {
           const sc = (res.headers["set-cookie"] ?? []).map((line) => {
-            // 只切第一个 = 与第一个 ;（cookie 值可能含 base64 填充 = 和 | 分隔符）
+            // split only on the first = and ; (cookie values may contain base64 padding = and | separators)
             const eq = line.indexOf("=");
             const semi = line.indexOf(";");
             const k = line.slice(0, eq);
@@ -95,7 +95,7 @@ function client() {
   return {
     jar,
     req,
-    /** 跟随重定向直到稳定（返回最后一条响应 + 跳数）。 */
+    /** Follow redirects until stable (returns the last response + hop count). */
     async follow(method, url, max = 8) {
       let cur = url, hops = [];
       for (let i = 0; i < max; i++) {
@@ -109,8 +109,8 @@ function client() {
   };
 }
 
-// ── A) 侧车直连 ──────────────────────────────────────────────────────────────
-test("oauth2-proxy 侧车直连 mock IdP（A 部分）", { timeout: 60_000 }, async (t) => {
+// ── A) sidecar direct ──────────────────────────────────────────────────────────────
+test("oauth2-proxy sidecar against the mock IdP (part A)", { timeout: 60_000 }, async (t) => {
   const dirs = tempDirs("o2p-sidecar");
   const bin = await oauth2ProxyBin(dirs.cacheDir);
   if (!bin) {
@@ -120,7 +120,7 @@ test("oauth2-proxy 侧车直连 mock IdP（A 部分）", { timeout: 60_000 }, as
   }
 
   const idp = await startMockIdp();
-  LOG("A", `mock IdP 就绪: ${idp.issuer}`);
+  LOG("A", `mock IdP ready: ${idp.issuer}`);
   const sidecarPort = await pickFreePort();
   writeFileSync(
     join(dirs.base, "oauth2-proxy.conf"),
@@ -147,28 +147,28 @@ test("oauth2-proxy 侧车直连 mock IdP（A 部分）", { timeout: 60_000 }, as
     idp.close();
     rmSync(dirs.base, { recursive: true, force: true });
   });
-  assert.ok(await waitTcp(sidecarPort), "oauth2-proxy sidecar 未在时限内就绪");
+  assert.ok(await waitTcp(sidecarPort), "oauth2-proxy sidecar did not become ready in time");
 
   const base = `http://127.0.0.1:${sidecarPort}`;
   const c = client();
 
-  // 未登录直接打 authz 端点（gateway/node 探针会打的路径）
+  // hit the authz endpoint without logging in (the path gateway/node probes use)
   const probe = await c.req("GET", `${base}/api/authz/auth-request`, { host: `127.0.0.1:${sidecarPort}` });
-  LOG("A", `未登录探针 /api/authz/auth-request → ${probe.status}`);
-  assert.ok(probe.status === 401 || probe.status === 403, `未登录探针应拒绝，实际 ${probe.status}`);
+  LOG("A", `unauthenticated probe /api/authz/auth-request → ${probe.status}`);
+  assert.ok(probe.status === 401 || probe.status === 403, `unauthenticated probe should be rejected, got ${probe.status}`);
 
-  // 完整浏览器流程（从 /oauth2/start 发起，与网关重定向目标一致）
+  // full browser flow (starting at /oauth2/start, matching the gateway redirect target)
   const full = await c.follow("GET", `${base}/oauth2/start?rd=/`, 8);
-  LOG("A", `侧车完整登录流程: ${full.hops.map((h) => `${h.status}→${h.to}`).join("  |  ")}`);
-  assert.equal(full.status, 200, `侧车登录未完成（最终 ${full.status}）`);
-  LOG("A", "✅ PASS: 侧车 + mock IdP 登录舞步完整（static 上游返回 200）");
+  LOG("A", `sidecar full login flow: ${full.hops.map((h) => `${h.status}→${h.to}`).join("  |  ")}`);
+  assert.equal(full.status, 200, `sidecar login did not complete (final ${full.status})`);
+  LOG("A", "✅ PASS: sidecar + mock IdP login dance complete (static upstream returns 200)");
 
   const authed = await c.req("GET", `${base}/oauth2/auth`, { host: `127.0.0.1:${sidecarPort}` });
-  LOG("A", `登录后 /oauth2/auth → ${authed.status}（204=放行，401=仍拒绝）`);
+  LOG("A", `after login /oauth2/auth → ${authed.status} (204=allowed, 401=still rejected)`);
 });
 
-// ── B) 库集成（mode=proxy） ──────────────────────────────────────────────────
-test("库集成: st.auth.expose mode=proxy auth=oauth2-proxy（B 部分）", { timeout: 90_000 }, async (t) => {
+// ── B) library integration (mode=proxy) ─────────────────────────────────────────────
+test("library integration: st.auth.expose mode=proxy auth=oauth2-proxy (part B)", { timeout: 90_000 }, async (t) => {
   const dirs = tempDirs("o2p-lib");
   const bin = await oauth2ProxyBin(dirs.cacheDir);
   if (!bin) {
@@ -194,62 +194,62 @@ test("库集成: st.auth.expose mode=proxy auth=oauth2-proxy（B 部分）", { t
     idp.close();
     rmSync(dirs.base, { recursive: true, force: true });
   });
-  LOG("B", `app 端口: ${appPort}`);
+  LOG("B", `app port: ${appPort}`);
 
   const res = await st.auth.expose(appPort, {
     mode: "proxy",
-    proxyPort: 0, // 随机端口，避免与并行测试争 4180
+    proxyPort: 0, // random port, avoiding contention over 4180 with parallel tests
     auth: "oauth2-proxy",
     providerParams: {
       "oidc.issuerUrl": idp.issuer,
       "oidc.clientId": "test-client",
       "oidc.clientSecret": "test-secret",
       "oidc.cookieSecret": cookieSecret,
-      // 预登录设置页 + 域名验证文件（用 mock IdP 生成的随机串）
+      // pre-login setup page + domain verification files (random strings from the mock IdP)
       "oidc.setup.infoPage": true,
       "oidc.setup.verification.0.path": idp.verificationPath,
       "oidc.setup.verification.0.content": idp.verificationContent,
     },
-    // 认证放行白名单：/health 与 /metrics 免认证直达应用
+    // auth bypass allowlist: /health and /metrics reach the app without auth
     bypassPaths: ["/health", "/metrics"],
   });
   LOG("B", `expose → localUrl=${res.localUrl} provider=${res.provider}`);
   const c2 = client();
 
-  // 0.5) 白名单放行：/health 直接 200 app-ok（无 cookie、无重定向）
+  // 0.5) allowlist passthrough: /health returns app-ok directly (no cookie, no redirect)
   const health = await c2.req("GET", new URL("/health", res.localUrl).href);
-  LOG("B", `白名单 /health → ${health.status} ${JSON.stringify(health.body)}（无 cookie）`);
-  assert.equal(health.status, 200, "白名单路径未放行");
-  assert.ok(health.body.includes("app-ok"), "白名单未直达应用");
+  LOG("B", `allowlist /health → ${health.status} ${JSON.stringify(health.body)} (no cookie)`);
+  assert.equal(health.status, 200, "the allowlisted path was not let through");
+  assert.ok(health.body.includes("app-ok"), "the allowlist did not reach the app");
 
-  // 0) 域名验证文件：proxy 免认证直接返回随机串
+  // 0) domain verification file: the proxy returns the random string without auth
   const vf = await c2.req("GET", new URL(idp.verificationPath, res.localUrl).href);
-  LOG("B", `验证文件 ${idp.verificationPath} → ${vf.status} ${JSON.stringify(vf.body)}`);
-  assert.equal(vf.status, 200, "域名验证文件未按预期返回");
-  assert.equal(vf.body, idp.verificationContent, "验证文件内容不符");
+  LOG("B", `verification file ${idp.verificationPath} → ${vf.status} ${JSON.stringify(vf.body)}`);
+  assert.equal(vf.status, 200, "the domain verification file was not returned as expected");
+  assert.equal(vf.body, idp.verificationContent, "verification file content mismatch");
 
-  // 1) 未登录访问 / → 应先跳到预登录设置页 /oauth2-setup?rd=/（而不是直接 oauth2-proxy）
+  // 1) unauthenticated visit to / → must first redirect to the pre-login setup page /oauth2-setup?rd=/ (not straight to oauth2-proxy)
   const hop1 = await c2.req("GET", res.localUrl);
   LOG("B", `GET / → ${hop1.status} ${hop1.location ?? ""}`);
-  assert.equal(hop1.status, 302, "未先跳预登录设置页");
-  assert.ok((hop1.location ?? "").includes("/oauth2-setup?rd="), "未跳 /oauth2-setup?rd=");
+  assert.equal(hop1.status, 302, "did not redirect to the pre-login setup page first");
+  assert.ok((hop1.location ?? "").includes("/oauth2-setup?rd="), "did not redirect to /oauth2-setup?rd=");
 
-  // 2) 设置页：显示回调地址 + 验证文件清单 + 继续登录链接
+  // 2) setup page: shows the callback URL + verification file list + a continue-login link
   const setup = await c2.req("GET", new URL(hop1.location, res.localUrl).href);
-  LOG("B", `设置页 → ${setup.status}（含回调=${setup.body.includes("/oauth2/callback")} 含验证文件=${setup.body.includes(idp.verificationPath)}）`);
-  assert.equal(setup.status, 200, "设置页不可达");
-  assert.ok(setup.body.includes("/oauth2/callback"), "设置页缺回调地址");
-  assert.ok(setup.body.includes("/oauth2/start?rd="), "设置页缺继续登录链接");
+  LOG("B", `setup page → ${setup.status} (callback=${setup.body.includes("/oauth2/callback")} verification file=${setup.body.includes(idp.verificationPath)})`);
+  assert.equal(setup.status, 200, "the setup page is unreachable");
+  assert.ok(setup.body.includes("/oauth2/callback"), "the setup page is missing the callback URL");
+  assert.ok(setup.body.includes("/oauth2/start?rd="), "the setup page is missing the continue-login link");
 
-  // 3) 模拟用户：把动态回调填入 IdP（白名单）→ 点“继续登录” → IdP 授权（验证域名）→ 回调 → app
+  // 3) simulate the user: register the dynamic callback with the IdP (allowlist) → click "continue" → IdP authorizes (verifying the domain) → callback → app
   const cbUrl = `${new URL(res.localUrl).origin}/oauth2/callback`;
   idp.registerCallback(cbUrl);
-  LOG("B", `已注册回调: ${cbUrl}`);
+  LOG("B", `callback registered: ${cbUrl}`);
   const startUrl = new URL("/oauth2/start?rd=/", res.localUrl).href;
   const flow = await c2.follow("GET", startUrl, 10);
-  LOG("B", `登录流程: ${flow.hops.map((h) => `${h.status}→${h.to}`).join("  |  ")}`);
-  LOG("B", `最终: ${flow.status} body=${JSON.stringify(flow.body)}`);
-  assert.equal(flow.status, 200, `未到达应用 200（最终 ${flow.status}）`);
-  assert.ok(flow.body.includes("app-ok"), "未放行到应用");
-  LOG("B", "✅ PASS: 设置页 → 回调白名单 → 域名验证 → IdP 登录 → 带 cookie 放行 → 应用 200");
+  LOG("B", `login flow: ${flow.hops.map((h) => `${h.status}→${h.to}`).join("  |  ")}`);
+  LOG("B", `final: ${flow.status} body=${JSON.stringify(flow.body)}`);
+  assert.equal(flow.status, 200, `did not reach the app with 200 (final ${flow.status})`);
+  assert.ok(flow.body.includes("app-ok"), "not let through to the app");
+  LOG("B", "✅ PASS: setup page → callback allowlist → domain verification → IdP login → allowed with cookie → app 200");
 });

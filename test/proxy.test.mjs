@@ -170,10 +170,10 @@ test("parseServiceHost / proxyTarget / ip-direct: IPv6 literal Host headers", as
   assert.equal(d4.kind, "pipe");
 });
 
-test("transformResponse inject: 注入请求上游收 identity；回调抛异常降级不注入；非 HTML 透传", async () => {
+test("transformResponse inject: the injected request's upstream sees identity; a throwing callback degrades to no injection; non-HTML passthrough", async () => {
   const { createProxyServer } = await loadProxy();
   const { InternalRegistry } = await loadDiscovery();
-  // 后端：记录 accept-encoding，按路径返回不同 content-type
+  // backend: records accept-encoding and returns a different content-type per path
   const seen = [];
   const backend = httpServer((req, res) => {
     seen.push({ url: req.url, ae: req.headers["accept-encoding"] ?? null });
@@ -198,15 +198,15 @@ test("transformResponse inject: 注入请求上游收 identity；回调抛异常
   await new Promise((r) => server.once("listening", r));
   const port = server.address().port;
   try {
-    // 1) text/html + 注入命中 → 注入成功，且上游收到 identity（不再收到 gzip）
+    // 1) text/html + injection hit → injected, and upstream sees identity (no gzip anymore)
     const r = await rawGet(port, `${svcPort}.st.localhost`, "/page", { "accept-encoding": "gzip, br" });
     assert.equal(r.status, 200);
     assert.equal(r.body.startsWith("<script>INJ</script>"), true, "prepend injected");
     assert.equal(seen.find((s) => s.url === "/page").ae, "identity", "inject target requests upstream accept-encoding: identity");
-    // 2) 回调抛异常 → 降级普通转发（不注入、不崩）
+    // 2) callback throws → degrades to plain forwarding (no injection, no crash)
     const boom = await rawGet(port, `${svcPort}.st.localhost`, "/boom");
     assert.equal(boom.body, "plain");
-    // 3) 注入命中但响应非 text/html → 不注入；identity 已发（明文透传语义正确）
+    // 3) injection hit but the response is not text/html → no injection; identity was sent (plaintext passthrough semantics are correct)
     const data = await rawGet(port, `${svcPort}.st.localhost`, "/data");
     assert.equal(data.body, '{"ok":1}');
     assert.equal(seen.find((s) => s.url === "/data").ae, "identity");
@@ -574,7 +574,7 @@ test("proxy forward-auth gate (portal): unauthenticated 302, cookie-authenticate
     });
   const provider = new PortalAuthProvider(
     { configDir: join(base, "config"), cacheDir: join(base, "cache"), resolveTool: async () => "", registerInternal: () => {}, unregisterInternal: () => {}, registerPid: () => {}, pickPort, log: () => {} },
-    { basePath: "/portal" }, // 显式与下方 proxy auth.basePath 一致
+    { basePath: "/portal" }, // explicit, matching proxy auth.basePath below
   );
   await provider.prepare();
   await provider.addUser("admin", "pw");
@@ -787,8 +787,8 @@ test("labeled vhost basic (D2): basic auth verified in the decision API (401 →
   const hash = execFileSync("openssl", ["passwd", "-apr1", "-salt", "ab", "pw123"], { encoding: "utf8" }).trim();
   writeFileSync(htpasswd, `alice:${hash}\n`, "utf8");
 
-  // fake gateway port (decision API 校验通过后不再依赖 gateway 的 server_name
-  // —— 嵌入方 Next rewrite 无法保留 vhost Host,直接 pipe 到服务)
+  // fake gateway port (once the decision API verifies, the gateway's server_name is no longer used
+  // — an embedder's Next rewrite cannot preserve the vhost Host, so it pipes straight to the service)
   const gatewayPort = (await new Promise((r) => {
     const s = httpServer((_q, res) => { res.writeHead(500); res.end("should not be hit"); });
     s.listen(0, "127.0.0.1", () => r(s.address().port));
@@ -799,14 +799,14 @@ test("labeled vhost basic (D2): basic auth verified in the decision API (401 →
     resolveSite: async (port, site) => (site === "services" ? { basicGatewayPort: gatewayPort, htpasswdFile: htpasswd } : null),
   });
   try {
-    // 无凭证 → 401(决策 API 校验)
+    // no credentials → 401 (decision API check)
     const unauth = await rawGet(proxy.port, `${svcPort}-services.st.localhost`, "/");
     assert.equal(unauth.status, 401);
     assert.match(String(unauth.headers?.["www-authenticate"] || unauth.body), /Basic/);
-    // 凭证错误 → 401
+    // wrong credentials → 401
     const bad = await rawGet(proxy.port, `${svcPort}-services.st.localhost`, "/", { authorization: "Basic " + Buffer.from("alice:wrong").toString("base64") });
     assert.equal(bad.status, 401);
-    // 凭证正确 → 直接 pipe 到服务(绕过 gateway)
+    // correct credentials → pipe straight to the service (bypassing the gateway)
     const ok = await rawGet(proxy.port, `${svcPort}-services.st.localhost`, "/deep?a=1", { authorization: "Basic " + Buffer.from("alice:pw123").toString("base64") });
     assert.equal(ok.status, 200);
     assert.deepEqual(JSON.parse(ok.body), { url: "/deep?a=1", host: `${svcPort}-services.st.localhost` }, "service answered directly with vhost Host");
@@ -852,7 +852,7 @@ test("D4 open labeled binding keeps serviceBasePath: basePath app (/dev) pipe pr
     const res = await rawGet(proxy.port, `${svcPort}-app.st.localhost`, "/dev/api/services");
     assert.equal(res.status, 200);
     assert.equal(JSON.parse(res.body).url, "/dev/api/services", "pipe preserves the /dev basePath");
-    // 根路径带部署前缀 → svc 路径(不带尾斜杠 → 不再触发 Next 308 死循环)
+    // root path with the deploy prefix → svc path (no trailing slash → no Next 308 redirect loop)
     const root = await rawGet(proxy.port, `${svcPort}-app.st.localhost`, "/dev");
     assert.equal(JSON.parse(root.body).url, "/dev");
   } finally {
