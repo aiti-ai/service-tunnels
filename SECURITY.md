@@ -1,216 +1,220 @@
-# 安全策略（Security Policy）
+# Security Policy
 
-`service-tunnels` 是安全敏感型工具：它**发现**并**暴露**本机端口到公网，
-编排**认证门户**与**隧道进程**，处理用户凭据。本文件定义威胁模型、安全设计
-（每项均对应代码实现）、已知风险、漏洞报告流程与审计计划。
+**English** | [简体中文](SECURITY.zh-CN.md)
 
-> 状态说明：本项目尚未经过独立安全审计。公开推广前将按本文档 §5 完成审计计划。
+`service-tunnels` is a security-sensitive tool: it **discovers** and **exposes** local ports to the public internet,
+orchestrates an **authentication portal** and **tunnel processes**, and handles user credentials. This document defines
+the threat model, the security design (each item maps to an implementation in code), known risks, the vulnerability
+reporting process, and the audit plan.
 
----
-
-## 1. 威胁模型（Threat Model）
-
-本工具在三个边界上暴露攻击面，安全设计分别针对：
-
-### 边界 A：本地代理（局域网可达）
-- 攻击者：同一局域网/本机上的任意进程或用户
-- 攻击面：内置反向代理（proxy，默认 4180 端口）、nginx 网关
-- 关键防御：**发现缓存即白名单**（未发现的端口永不代理）、
-  **D4 零转发**（未显式 enrollment 的虚拟主机一律 403）、后缀白名单
-
-### 边界 B：隧道暴露（公网可达）
-- 攻击者：公网任意用户（随机隧道域名可被扫描/猜解）
-- 攻击面：隧道进程（ngrok/cloudflared/localtunnel/…）→ 本地网关
-- 关键防御：**认证统一在本地端口侧**，隧道是纯透传通道；默认要求
-  `--auth`；fail-closed 认证判定；目标仅限 127.0.0.1
-
-### 边界 C：认证门户（凭据处理）
-- 攻击者：公网用户尝试登录、凭据猜测、会话劫持
-- 攻击面：portal 登录门户（forward-auth）、Authelia、会话 cookie
-- 关键防御：scrypt 口令哈希、HMAC 签名会话、限流防爆破、2FA、
-  凭据只落 0600 目录
+> Status: this project has not yet undergone an independent security audit. The audit plan in §5 will be completed
+> before public promotion.
 
 ---
 
-## 2. 安全设计（Security Posture）
+## 1. Threat Model
 
-以下每一项都是**代码实现**，不是文档声明。括号内为源码位置索引
-（见 §6 附录）。
+The tool exposes attack surface on three boundaries; the security design addresses each of them:
 
-### 2.1 默认安全（Secure by Default）
+### Boundary A: local proxy (reachable from the LAN)
+- Attacker: any process or user on the same LAN / on this machine
+- Attack surface: built-in reverse proxy (proxy, port 4180 by default), nginx gateway
+- Key defenses: **the discovery cache is the allowlist** (ports that were never discovered are never proxied),
+  **D4 no forwarding by default** (virtual hosts not explicitly enrolled always get 403), suffix allowlist
 
-| # | 设计 | 实现 |
-|---|---|---|
-| 1 | **D4 零转发**：proxy 默认不转发任何端口——虚拟主机必须显式 enrollment（`expose --mode proxy/both` 注册 binding），未 enroll 一律 403 | `src/proxy.ts` `resolveServiceHost` |
-| 2 | **代理/隧道目标只允许 127.0.0.1**，代码写死，无 host 转发 | `src/proxy.ts` `proxyTarget` |
-| 3 | **发现缓存即白名单**：代理端口必须命中调用方进程树的发现缓存（5s TTL），远程攻击者无法拿它当跳板访问同机 Redis/MySQL 等未暴露服务 | `src/discovery.ts` |
-| 4 | **公网暴露默认要求认证**：`expose --auth auto` 默认开启（provider 按平台选 authelia/portal） | `src/expose.ts` |
-| 5 | **fail-closed 认证判定**：forward-auth probe 超时（3s）/连接失败/异常状态码一律 deny，绝不放行 | `src/proxy.ts` `checkForwardAuthReq` |
+### Boundary B: tunnel exposure (publicly reachable)
+- Attacker: any user on the public internet (random tunnel domains can be scanned/guessed)
+- Attack surface: tunnel processes (ngrok/cloudflared/localtunnel/…) → local gateway
+- Key defenses: **authentication always lives on the local port side**; tunnels are pure pass-through transports;
+  `--auth` is required by default; fail-closed auth decisions; targets restricted to 127.0.0.1
 
-### 2.2 输入与注入防护
-
-| # | 设计 | 实现 |
-|---|---|---|
-| 6 | **SSRF 防护**：代理目标 URL 构造显式锁定 `http://127.0.0.1:<port>` 权威部分，路径原样拼接——`//evil.com`、`//127.0.0.1:9999` 等 authority 覆盖攻击无效 | `src/proxy.ts` `proxyTarget` |
-| 7 | **DNS rebinding 防护**：虚拟主机后缀正则即主机白名单——`.st.localhost` 仅回环；远程后缀必须显式配置 | `src/proxy.ts` `serviceHostRegex` |
-| 8 | **Prototype pollution 防护**：schema 驱动参数展开时拒绝 `__proto__`/`constructor`/`prototype` 键 | `src/expose.ts` `unflattenParams` |
-| 9 | **端口合法性**：虚拟主机端口 2-5 位、10–65535 有效范围校验 | `src/proxy.ts` `parseServiceHost` |
-| 10 | **隧道参数输入验证**：所有用户输入在 `TunnelManager.start()`（库边界）与 daemon RPC `tunnel.add`/`expose`（IPC 边界）双入口 fail-closed 校验——ssh host/user 拒绝 `-` 开头（**选项注入 → 本机 RCE**）、token/server/domain 拒绝控制字符（**frpc INI 注入**）、隧道名拒绝路径分隔符（**路径穿越**）、端口 1–65535（expose 辅助端口 0=自动放行）、args/env 空字节拒绝、baseDomain 过 host[:port] 正则；内置隧道全部 `spawn` 无 shell，token 只经 env/单 argv 传递，shell 注入不可能成立；自定义命令隧道（`SERVICE_TUNNELS_TUNNEL_COMMAND_*`，env 注册即 opt-in）的**模板参数（插值进 shell 命令）做全字段控制字符扫描** + **POSIX 单引号转义**（`resolveCustomCommand`：占位符值 `'`→`'\''`，只作字面量——`;`/`|`/`$`/反引号/空格等元字符全部惰性化，无法改写命令结构） | `src/validation.ts` `src/tunnels-custom.ts` |
-| 11 | **`command` 类型显式 opt-in**：唯一 `shell: true` 的隧道类型标记 `dangerous`，经 daemon RPC 必须显式 `dangerous: true`（CLI/UI 均先向用户确认） | `src/daemon-server.ts` `tunnel.add` |
-| 12 | **UI CSRF 防护**：管理面板（127.0.0.1）所有 POST 要求同源 Origin + 随机 CSRF token（`timingSafeEqual`），不设置任何 CORS 放行头——本地恶意网页无法驱动面板执行隧道/改密操作 | `src/ui.ts` |
-| 13 | **Windows IPC 鉴权**：TCP IPC 要求每实例随机 secret 请求头（存 0600 state.json）；POSIX unix socket 0600 | `src/daemon-server.ts` `src/daemon.ts` |
-| 14 | **auth provider 参数验证**（与隧道同类的配置文件注入面）：用户名统一字符集门（`validateUserName`，YAML 键 / htpasswd 行 / totp 导出文件名的根修复，authelia/basic/portal 的 UserManager + daemon IPC 双入口）；oauth2-proxy OIDC 参数（issuerUrl 必须 http(s) URL、clientId/secret 拒控制字符）写入 TOML 前**转义**（TOML 注入同 frpc INI 类）；authelia users_database.yml 值 YAML 转义；`autheliaReloadCmd`（shell 命令）禁止经 IPC 传入（仅库/配置） | `src/validation.ts` `src/providers/oauth2-proxy.ts` `src/authelia.ts` `src/providers/basic.ts` `src/providers/portal.ts` `src/daemon-server.ts` |
-
-### 2.3 凭据与会话（认证门户）
-
-| # | 设计 | 实现 |
-|---|---|---|
-| 10 | **口令哈希**：scrypt（`node:crypto`，随机 16B salt，64B key） | `src/providers/portal.ts` |
-| 11 | **会话 cookie**：base64url(expiry.name) + HMAC-SHA256 签名，`timingSafeEqual` 验证，HttpOnly + SameSite=Strict | `src/providers/portal.ts` |
-| 12 | **登录防爆破**：按 IP 滑动窗口限流（5 次/分钟）+ 指数封禁 + 持久化 | `src/providers/portal.ts` |
-| 13 | **传输加密**：登录密码 RSA-OAEP 前端加密，明文不出浏览器 | `src/providers/portal.ts` |
-| 14 | **2FA**：TOTP（RFC 6238）可选启用，pending 激活机制防止 API 静默替换用户 2FA | `src/providers/portal.ts` |
-| 14a | **记住我（可信设备）**：勾选后会话 TTL 365d（可配）；2FA 复验周期 = TTL/7（最小 1 天）——过期免密码直跳 2FA 步骤页；1FA 弱会话不延长 | `src/providers/portal.ts` |
-| 14b | **人脸 2FA（P1）**：客户端提取 128-d 向量（原始画面不出设备）；**混合加密**上传（一次性 AES-256-GCM 载荷 + RSA-OAEP 包裹密钥）；挑战 nonce 单次消费；眨眼断言（客户端证据，v1 残余风险见 §3.7）；锁定更严（3 次/15min）；模板 pending 首验门 + 与用户删除联动；资产 SHA-256 校验、静态路由白名单 | `src/providers/portal.ts` |
-| 14c | **语音 2FA（P2）**：浏览器 MFCC 78-d 提取（纯 JS，零依赖）；随机数字挑战 + nonce 单次消费；注册质量门（样本两两余弦 ≥ 0.85）；与 face 同严锁定；**两条注册路径**：管理 HMAC 票（单次使用，10min）与登录时自助（仅零方法账户——已有方法者须先过既有因子） | `src/providers/portal.ts` |
-| 15 | **服务绑定**：portal/authelia/redis/nginx 全部只绑定 127.0.0.1 | `src/providers/portal.ts` 等 |
-| 16 | **凭据目录加固**：config/cache 目录 0600（递归 harden），密钥只在 configDir，**state.json 永不写入 secret** | `src/config.ts` `hardenDir`；`src/state.ts` |
-
-### 2.4 进程与配置完整性
-
-| # | 设计 | 实现 |
-|---|---|---|
-| 17 | **配置写前预校验**：nginx 配置 `nginx -t` 校验失败抛错回滚 | `src/gateway.ts` |
-| 18 | **动态配置校验**：Authelia `config validate` 通过才重启 | `src/authelia.ts` |
-| 19 | **辅助进程隔离**：框架进程带 `SERVICE_TUNNELS_ROLE` 标记 + 内部端口注册表，双保险——发现结果与用户服务互不混同 | `src/discovery.ts` `src/internal.ts` |
-| 20 | **孤儿进程清理**：guardian 守护进程在宿主崩溃/SIGKILL 时清理全部辅助进程与隧道 | `src/guardian.ts` `src/cleanup.ts` |
-| 21 | **原子下载**：工具二进制下载后原子 rename，防止半成品文件被当作可用工具执行 | `src/tools.ts` `downloadTo` |
-
-### 2.5 端口归属（Port Ownership）
-
-| # | 设计 | 实现 |
-|---|---|---|
-| 22 | **隧道目标端口归属校验**：`verifyPortOwner` 确认端口监听进程属于当前用户（UID/用户名比对），他人端口需 `--force` 显式放行 | `src/discovery.ts` `verifyPortOwner` |
+### Boundary C: auth portal (credential handling)
+- Attacker: public users attempting to log in, credential guessing, session hijacking
+- Attack surface: portal login page (forward-auth), Authelia, session cookies
+- Key defenses: scrypt password hashing, HMAC-signed sessions, rate limiting against brute force, 2FA,
+  credentials stored only in 0600 directories
 
 ---
 
-## 3. 已知风险声明（Known Risks）
+## 2. Security Posture
 
-以下风险**必须**如实告知用户，不可回避：
+Every item below is **implemented in code**, not just declared in this document. Parentheses point to the source
+location (see the §6 appendix).
 
-### 3.1 第三方二进制误报
-- **frpc**：长期被 Kaspersky/360 等安全软件标记为 `HackTool/RiskWare`
-  （VirusTotal 检出率高）——这是 **frp 项目自身被恶意软件滥用的结果**，
-  与本包无关。`expose` 使用 frpc 前会打印风险提示。用户需自行加白名单或
-  换用 ngrok/cloudflared。
-- **ngrok**：正规签名，低-中风险；**cloudflared / authelia / nginx**：低风险。
-- **未签名 exe**（如 frpc）在 Windows 触发 SmartScreen"未识别的应用"提示。
+### 2.1 Secure by default
 
-### 3.2 行为检测（Behavioral Detection）
-任何"公网暴露 + 反向隧道"行为都可能被 Windows Defender 网络保护 / 企业
-EDR / 网关反隧道策略拦截——这与程序名无关，是用户显式行为的预期成本。
-本文档不提供绕过企业策略的方法。
+| # | Design | Implementation |
+|---|---|---|
+| 1 | **D4 no forwarding by default**: the proxy forwards nothing unless a virtual host is explicitly enrolled (`expose --mode proxy/both` registers a binding); anything not enrolled gets 403 | `src/proxy.ts` `resolveServiceHost` |
+| 2 | **Proxy/tunnel targets are restricted to 127.0.0.1**, hard-coded, with no Host forwarding | `src/proxy.ts` `proxyTarget` |
+| 3 | **The discovery cache is the allowlist**: a proxied port must be present in the caller's process-tree discovery cache (5s TTL), so a remote attacker cannot use the proxy as a pivot to reach unexposed services such as Redis/MySQL on the same host | `src/discovery.ts` |
+| 4 | **Public exposure requires auth by default**: `expose --auth auto` is on by default (the provider is authelia/portal depending on the platform) | `src/expose.ts` |
+| 5 | **Fail-closed auth decisions**: a forward-auth probe timeout (3s), connection failure, or unexpected status code always denies — never allows | `src/proxy.ts` `checkForwardAuthReq` |
 
-### 3.3 二进制供应链（Supply Chain）
-- 工具二进制从**官方源**下载（GitHub Releases / equinox / npm registry），
-  失败自动回退中国镜像（Gitee/ghproxy/npmmirror）；
-- 下载后运行 `--version` 做基本完整性校验；
-- **⚠️ 已知缺口**：design.md §8.1 声称的 `checksums.sha256` 校验**尚未实现**。
-  目前无发布者签名与哈希固定验证。这是公开发布前的高优先级待办项
-  （见 §5）。
+### 2.2 Input and injection protection
 
-### 3.4 自托管基础设施
-- bore / ssh / frpc 隧道依赖**用户自建服务器**，其安全性（鉴权、端口暴露、
-  服务加固）由用户负责——本包不托管任何公共端点；
-- `ssh -R` 使用 `BatchMode=yes` + `StrictHostKeyChecking=accept-new`：
-  首次连接自动接受主机密钥（面向自建/测试服务器），生产环境请自行评估。
+| # | Design | Implementation |
+|---|---|---|
+| 6 | **SSRF protection**: the proxy target URL locks the `http://127.0.0.1:<port>` authority explicitly and appends the path verbatim — authority-override attacks such as `//evil.com` or `//127.0.0.1:9999` are ineffective | `src/proxy.ts` `proxyTarget` |
+| 7 | **DNS rebinding protection**: the virtual-host suffix regex is the host allowlist — `.st.localhost` is loopback-only; remote suffixes must be configured explicitly | `src/proxy.ts` `serviceHostRegex` |
+| 8 | **Prototype pollution protection**: schema-driven parameter expansion rejects `__proto__`/`constructor`/`prototype` keys | `src/expose.ts` `unflattenParams` |
+| 9 | **Port validity**: virtual-host ports must be 2-5 digits within the valid 10–65535 range | `src/proxy.ts` `parseServiceHost` |
+| 10 | **Tunnel parameter validation**: every user input is validated fail-closed at both entry points — `TunnelManager.start()` (library boundary) and the daemon RPCs `tunnel.add`/`expose` (IPC boundary). ssh host/user starting with `-` (option injection → local RCE) is rejected; control characters in token/server/domain (frpc INI injection) are rejected; tunnel names containing path separators (path traversal) are rejected; ports must be 1–65535 (helper port 0 = auto-allow for expose); NUL bytes in args/env are rejected; baseDomain must match a host[:port] regex. All built-in tunnels use `spawn` without a shell, and tokens travel only via env/a single argv, so shell injection is impossible. For custom command tunnels (`SERVICE_TUNNELS_TUNNEL_COMMAND_*`, env registration is opt-in), **template parameters (interpolated into the shell command) are scanned for control characters in every field** and **POSIX single-quote escaped** (`resolveCustomCommand`: placeholder values have `'`→`'\''` and are only ever literals — `;`/`|`/`$`/backticks/spaces and other metacharacters are all inert and cannot rewrite the command structure) | `src/validation.ts` `src/tunnels-custom.ts` |
+| 11 | **Explicit opt-in for the `command` type**: the only tunnel type using `shell: true` is marked `dangerous` and requires an explicit `dangerous: true` over the daemon RPC (both CLI and UI confirm with the user first) | `src/daemon-server.ts` `tunnel.add` |
+| 12 | **UI CSRF protection**: every POST to the admin panel (127.0.0.1) requires a same-origin Origin plus a random CSRF token (`timingSafeEqual`), and no CORS headers are ever set — a malicious local web page cannot drive the panel to create tunnels or change passwords | `src/ui.ts` |
+| 13 | **Windows IPC authentication**: the TCP IPC requires a per-instance random secret header (stored in 0600 state.json); the POSIX unix socket is 0600 | `src/daemon-server.ts` `src/daemon.ts` |
+| 14 | **Auth provider parameter validation** (the same config-file injection surface as tunnels): a shared username character-set gate (`validateUserName` — the root fix for YAML keys / htpasswd lines / TOTP export filenames; enforced in the authelia/basic/portal UserManagers and at the daemon IPC entry point); oauth2-proxy OIDC parameters (issuerUrl must be an http(s) URL; clientId/secret reject control characters) are **escaped** before being written to TOML (TOML injection is the same class as frpc INI); authelia users_database.yml values are YAML-escaped; `autheliaReloadCmd` (a shell command) cannot be passed over IPC (library/config only) | `src/validation.ts` `src/providers/oauth2-proxy.ts` `src/authelia.ts` `src/providers/basic.ts` `src/providers/portal.ts` `src/daemon-server.ts` |
 
-### 3.5 管理凭据
-- 初始管理员密码随机生成并**只打印一次**（portal 引导），未持久化到磁盘；
-  丢失需重置。
+### 2.3 Credentials and sessions (auth portal)
 
-### 3.6 审计状态
-- **本项目尚未经过独立安全审计**。在审计完成前，请勿在不可信多租户环境
-  中部署。
+| # | Design | Implementation |
+|---|---|---|
+| 15 | **Password hashing**: scrypt (`node:crypto`, random 16B salt, 64B key) | `src/providers/portal.ts` |
+| 16 | **Session cookie**: base64url(expiry.name) + HMAC-SHA256 signature, verified with `timingSafeEqual`, HttpOnly + SameSite=Strict | `src/providers/portal.ts` |
+| 17 | **Login brute-force protection**: per-IP sliding-window rate limit (5/minute) + exponential ban + persistence | `src/providers/portal.ts` |
+| 18 | **Transport encryption**: login passwords are RSA-OAEP encrypted in the frontend; plaintext never leaves the browser | `src/providers/portal.ts` |
+| 19 | **2FA**: TOTP (RFC 6238) can be enabled; a pending-activation mechanism prevents the API from silently replacing a user's 2FA | `src/providers/portal.ts` |
+| 20 | **Remember me (trusted device)**: enables a 365d session TTL (configurable); the 2FA re-verification period is TTL/7 (minimum 1 day) — after it expires the user goes straight to the 2FA step without a password; weak 1FA sessions are never extended | `src/providers/portal.ts` |
+| 21 | **Face 2FA (P1)**: the client extracts a 128-d vector (raw frames never leave the device); uploads use **hybrid encryption** (one-time AES-256-GCM payload + RSA-OAEP wrapped key); challenge nonces are single-use; blink assertion (client-side evidence; residual v1 risk in §3.7); stricter lockout (3 attempts/15min); template first-verification gate + linkage to user deletion; asset SHA-256 verification and static-route allowlisting | `src/providers/portal.ts` |
+| 22 | **Voice 2FA (P2)**: browser-side MFCC 78-d extraction (pure JS, zero dependencies); random digit challenge + single-use nonce; enrollment quality gate (pairwise cosine ≥ 0.85); same strict lockout as face; **two enrollment paths**: an admin HMAC ticket (single-use, 10min) and self-enrollment at login (only for accounts with zero methods — accounts that already have a method must first pass that factor) | `src/providers/portal.ts` |
+| 23 | **Service binding**: portal/authelia/redis/nginx all bind to 127.0.0.1 only | `src/providers/portal.ts` etc. |
+| 24 | **Credential directory hardening**: config/cache directories are 0600 (recursive harden); keys live only in configDir; **state.json never stores secrets** | `src/config.ts` `hardenDir`; `src/state.ts` |
 
-### 3.7 生物识别 2FA（人脸/语音，P1/P2）的已知边界
-- **生物特征不是秘密**：模板泄露的补救是重新注册（re-enroll），不是改密
-  码。模板只存特征向量（templates.json，0600），永不存原始画面/录音。
-- **活体断言是客户端证据（v1）**：眨眼检测在浏览器侧完成、服务端仅信任
-  payload 标记——持有受害者向量的定向攻击者可伪造（与消费级"照片解锁"
-  同级威胁）。缓解：更严锁定（3 次/15min，指数升级）+ 审计 + 生物识别定
-  位为便利备胎（TOTP 仍是强选项）。服务端可复核活体（服务端识别模式）
-  列为后续加固（docs/biometric-2fa-design.md §11）。
-- **语音不校验读出内容（v1）**：随机数字挑战不防"持有受害者任意语音
-  录音"的定向重放（无 ASR）；仅防顺手拿固定短语录音。缓解同上（锁定/
-  审计/便利定位）；vosk-browser 内容校验列为后续加固。
-- **登录时自助注册的边界**：仅对零方法账户开放（密码 + 现场采集即注册
-  成功）——密码窃贼可借此自助加因子。接受该窗口（否则零方法账户在
-  two_factor host 完全无法登录）；已有方法者必须先过既有因子。
-- **误纳（FAR）**：face 默认 0.6（dlib/face-api 官方推荐）、voice 默认 0.90
-  余弦；失败即锁定，误纳暴露窗口受锁定制约。
-- **记住我长会话**：365d 会话被盗 → 更长利用窗口；HttpOnly + SameSite=
-  Strict + https 下 Secure；会话撤销列表列为后续加固。
+### 2.4 Process and configuration integrity
+
+| # | Design | Implementation |
+|---|---|---|
+| 25 | **Pre-write config validation**: a failing `nginx -t` validation throws and rolls back | `src/gateway.ts` |
+| 26 | **Dynamic config validation**: Authelia is restarted only after `config validate` passes | `src/authelia.ts` |
+| 27 | **Helper process isolation**: framework processes carry the `SERVICE_TUNNELS_ROLE` marker plus an internal port registry — two independent guards keep discovery results from mixing with user services | `src/discovery.ts` `src/internal.ts` |
+| 28 | **Orphan process cleanup**: the guardian process cleans up all helper processes and tunnels when the host crashes or is SIGKILLed | `src/guardian.ts` `src/cleanup.ts` |
+| 29 | **Atomic downloads**: downloaded tool binaries are renamed atomically so a partial file can never be executed as a working tool | `src/tools.ts` `downloadTo` |
+
+### 2.5 Port ownership
+
+| # | Design | Implementation |
+|---|---|---|
+| 30 | **Tunnel target port ownership check**: `verifyPortOwner` confirms the listening process belongs to the current user (UID/username comparison); other users' ports require an explicit `--force` override | `src/discovery.ts` `verifyPortOwner` |
 
 ---
 
-## 4. 漏洞报告流程（Reporting）
+## 3. Known Risks
 
-我们认真对待安全问题。请**不要**通过公开 issue 报告安全漏洞。
+The following risks **must** be disclosed to users; they cannot be glossed over:
 
-### 报告渠道
-1. **GitHub Private Security Advisory**（公开仓库启用后首选）：
+### 3.1 Third-party binary false positives
+- **frpc**: has long been flagged as `HackTool/RiskWare` by Kaspersky/360 and others
+  (high VirusTotal detection rate) — this is **the result of the frp project itself being abused by malware**,
+  unrelated to this package. `expose` prints a risk notice before using frpc. Users must allowlist it themselves or
+  switch to ngrok/cloudflared.
+- **ngrok**: properly signed, low-to-medium risk; **cloudflared / authelia / nginx**: low risk.
+- **Unsigned exes** (e.g. frpc) trigger the SmartScreen "unrecognized app" prompt on Windows.
+
+### 3.2 Behavioral detection
+Any "public exposure + reverse tunnel" behavior may be blocked by Windows Defender network protection, corporate
+EDR, or gateway anti-tunneling policies — independent of the program name; it is the expected cost of an explicit user
+action. This document does not provide ways to bypass corporate policies.
+
+### 3.3 Binary supply chain
+- Tool binaries are downloaded from **official sources** (GitHub Releases / equinox / npm registry), falling back to
+  Chinese mirrors (Gitee/ghproxy/npmmirror) on failure;
+- After downloading, `--version` is run as a basic integrity check;
+- **⚠️ Known gap**: the `checksums.sha256` verification claimed in design.md §8.1 is **not implemented yet**.
+  There is currently no publisher signature or pinned-hash verification. This is a high-priority item before public
+  release (see §5).
+
+### 3.4 Self-hosted infrastructure
+- bore / ssh / frpc tunnels depend on a **user-provided server**; its security (authentication, port exposure,
+  service hardening) is the user's responsibility — this package hosts no public endpoints;
+- `ssh -R` uses `BatchMode=yes` + `StrictHostKeyChecking=accept-new`: host keys are accepted automatically on first
+  connection (aimed at self-hosted/test servers); evaluate accordingly for production.
+
+### 3.5 Admin credentials
+- The initial admin password is generated randomly and **printed only once** (portal bootstrap); it is not persisted
+  to disk. If lost, it must be reset.
+
+### 3.6 Audit status
+- **This project has not yet undergone an independent security audit.** Do not deploy it in untrusted multi-tenant
+  environments before the audit completes.
+
+### 3.7 Known limits of biometric 2FA (face/voice, P1/P2)
+- **Biometrics are not secrets**: the remedy for a leaked template is re-enrollment, not a password change. Templates
+  store only feature vectors (templates.json, 0600) and never raw frames/recordings.
+- **Liveness assertion is client-side evidence (v1)**: blink detection runs in the browser and the server only trusts
+  the payload flag — a targeted attacker holding the victim's vector can forge it (the same threat level as consumer
+  "photo unlock"). Mitigations: stricter lockout (3 attempts/15min, escalating), auditing, and positioning biometrics
+  as a convenience fallback (TOTP remains the strong option). Server-side liveness re-verification (server-recognition
+  mode) is listed as future hardening (docs/biometric-2fa-design.md §11).
+- **Voice does not verify spoken content (v1)**: the random digit challenge does not prevent targeted replay of *any*
+  recording of the victim's voice (no ASR); it only stops casual replay of a fixed phrase. Mitigations are the same
+  (lockout/audit/convenience positioning); vosk-browser content verification is listed as future hardening.
+- **Limits of self-enrollment at login**: open only to accounts with zero methods (password + on-the-spot capture
+  enrolls successfully) — a password thief can use this to add a factor. This window is accepted (otherwise zero-method
+  accounts could not log in to a two_factor host at all); accounts that already have a method must first pass that factor.
+- **False acceptance (FAR)**: face defaults to 0.6 (dlib/face-api official recommendation), voice to 0.90 cosine;
+  a failure triggers lockout, which bounds the exposure window of a false acceptance.
+- **Long "remember me" sessions**: a stolen 365d session yields a longer exploitation window; HttpOnly +
+  SameSite=Strict + Secure under https; a session revocation list is listed as future hardening.
+
+---
+
+## 4. Reporting Vulnerabilities
+
+We take security seriously. Please **do not** report security vulnerabilities through public issues.
+
+### Reporting channels
+1. **GitHub Private Security Advisory** (preferred once the public repository is live):
    `https://github.com/<org>/service-tunnels/security/advisories`
-2. 备用：项目维护者邮箱（公开发布时在此补充）
+2. Fallback: the project maintainer's email (to be added here at public release)
 
-### 报告内容
-请包含：受影响的版本范围、漏洞描述、复现步骤（含最小配置）、影响评估、
-可能的缓解措施。公开密钥基础设施（PGP）将在审计完成后提供。
+### What to include
+Please include: affected version range, vulnerability description, reproduction steps (with a minimal
+configuration), impact assessment, and possible mitigations. A PGP key will be provided after the audit completes.
 
-### 响应承诺
-| 阶段 | 时限 |
+### Response commitments
+| Stage | Time limit |
 |---|---|
-| 确认收到 | 72 小时内 |
-| 漏洞评估（影响/严重性） | 7 天内 |
-| 修复版本发布（严重漏洞） | 14 天内 |
-| 公开披露（修复发布后） | 合理披露期（默认 90 天协调披露） |
+| Acknowledge receipt | within 72 hours |
+| Vulnerability assessment (impact/severity) | within 7 days |
+| Fix release (critical vulnerabilities) | within 14 days |
+| Public disclosure (after the fix ships) | reasonable disclosure period (90-day coordinated disclosure by default) |
 
-严重性分级遵循 [CVSS v3.1](https://www.first.org/cvss/)。
+Severity ratings follow [CVSS v3.1](https://www.first.org/cvss/).
 
 ---
 
-## 5. 审计与合规计划（Roadmap）
+## 5. Audit and Compliance Roadmap
 
-| # | 事项 | 状态 |
+| # | Item | Status |
 |---|---|---|
-| 1 | 发布前自查：凭据路径、日志脱敏、`--force` 审计 | 进行中 |
-| 2 | **二进制 checksums.sha256 校验实现**（补齐 §3.3 缺口） | **待办（高优先）** |
-| 3 | 公开发布后 1-2 个月内独立安全审计（社区/商业） | 计划 |
-| 4 | 审计报告公开 + SECURITY.md 状态更新 | 计划 |
-| 5 | PGP 公钥 + 联系邮箱公开 | 审计后 |
+| 1 | Pre-release self-review: credential paths, log redaction, `--force` auditing | In progress |
+| 2 | **Implement binary checksums.sha256 verification** (closes the §3.3 gap) | **TODO (high priority)** |
+| 3 | Independent security audit within 1-2 months of public release (community/commercial) | Planned |
+| 4 | Publish the audit report + update the SECURITY.md status | Planned |
+| 5 | Publish the PGP key + contact email | After the audit |
 
 ---
 
-## 6. 附录：安全实现位置索引
+## 6. Appendix: Where Security Is Implemented
 
-| 安全点 | 源码位置 |
+| Security point | Source location |
 |---|---|
-| D4 零转发 / fail-closed 认证 / SSRF / 后缀白名单 | `src/proxy.ts` |
-| 发现白名单 / 端口归属校验 / 角色排除 | `src/discovery.ts` |
-| 凭据目录 0600 | `src/config.ts`（`hardenDir`） |
-| state.json 无 secret | `src/state.ts` |
-| nginx -t 预校验 | `src/gateway.ts` |
+| D4 no forwarding / fail-closed auth / SSRF / suffix allowlist | `src/proxy.ts` |
+| Discovery allowlist / port ownership check / role exclusion | `src/discovery.ts` |
+| Credential directories 0600 | `src/config.ts` (`hardenDir`) |
+| state.json without secrets | `src/state.ts` |
+| nginx -t pre-validation | `src/gateway.ts` |
 | authelia config validate | `src/authelia.ts` |
-| portal 口令/会话/限流/2FA/RSA-OAEP | `src/providers/portal.ts` |
-| 生物识别 2FA：混合加密 / nonce 单次消费 / 锁定 / 注册票 / 资产白名单 | `src/providers/portal.ts` |
-| prototype pollution 防护 | `src/expose.ts` |
-| 孤儿进程清理 | `src/guardian.ts` `src/cleanup.ts` |
-| 工具下载原子性 | `src/tools.ts` |
-| 隧道参数验证（ssh 选项注入 / frpc INI 注入 / 名称路径穿越 / 端口范围） | `src/validation.ts` |
-| `command` 显式 opt-in（daemon RPC dangerous 门） | `src/daemon-server.ts` `tunnel.add` |
-| UI CSRF（同源 + token） | `src/ui.ts` |
-| Windows IPC secret 鉴权 | `src/daemon-server.ts` `src/daemon.ts` |
-| auth 用户名门（YAML 键 / htpasswd 行 / 文件名根修复） | `src/validation.ts` `validateUserName`；`src/providers/{basic,portal,authelia}.ts`；`src/daemon-server.ts` |
-| oauth2-proxy TOML 注入（OIDC 参数校验 + 转义） | `src/providers/oauth2-proxy.ts` `src/validation.ts` |
-| authelia users_database.yml YAML 转义 | `src/authelia.ts` `serializeUsers` |
-| autheliaReloadCmd 禁止经 IPC 传入 | `src/daemon-server.ts` `expose` |
+| portal passwords/sessions/rate limiting/2FA/RSA-OAEP | `src/providers/portal.ts` |
+| Biometric 2FA: hybrid encryption / single-use nonce / lockout / enrollment ticket / asset allowlist | `src/providers/portal.ts` |
+| Prototype pollution protection | `src/expose.ts` |
+| Orphan process cleanup | `src/guardian.ts` `src/cleanup.ts` |
+| Atomic tool downloads | `src/tools.ts` |
+| Tunnel parameter validation (ssh option injection / frpc INI injection / name path traversal / port range) | `src/validation.ts` |
+| Explicit `command` opt-in (daemon RPC dangerous gate) | `src/daemon-server.ts` `tunnel.add` |
+| UI CSRF (same-origin + token) | `src/ui.ts` |
+| Windows IPC secret authentication | `src/daemon-server.ts` `src/daemon.ts` |
+| Auth username gate (YAML keys / htpasswd lines / filename root fix) | `src/validation.ts` `validateUserName`; `src/providers/{basic,portal,authelia}.ts`; `src/daemon-server.ts` |
+| oauth2-proxy TOML injection (OIDC parameter validation + escaping) | `src/providers/oauth2-proxy.ts` `src/validation.ts` |
+| authelia users_database.yml YAML escaping | `src/authelia.ts` `serializeUsers` |
+| autheliaReloadCmd blocked over IPC | `src/daemon-server.ts` `expose` |
