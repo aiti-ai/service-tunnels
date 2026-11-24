@@ -254,19 +254,42 @@ Once forbidden:
   `--mode proxy` open bindings, `protocol tcp` (TCP has no auth). The error message suggests
   `--auth auto/<provider>` instead.
 
-## Design documents
+## Documentation
 
-> The design documents under `docs/` are written in Chinese; [`docs/i18n.md`](docs/i18n.md) documents the language policy in English.
+> Public design/architecture documents under `docs/` are written in Chinese; [`docs/i18n.md`](docs/i18n.md) states the
+> language policy in English (English defaults, zh catalog, language selection).
 
-- [`docs/sites-design.md`](docs/sites-design.md) — **site (auth domain) isolation + proxy exposure mode** (site / enrollment / host suffix / baseDomain)
-- [`docs/token-auth-design.md`](docs/token-auth-design.md) — **bearer token auth** (tunnel API requests; create/describe/expiry/per-site management + dual-channel verification)
-- [`docs/auth-provider.md`](docs/auth-provider.md) — **guide to writing an AuthProvider** (interface / self-describing protocol fields / minimal example / registration / checklist)
-- [`docs/design.md`](docs/design.md) — architecture / modules / auth provider model / platform matrix
-- [`docs/input-validation-security.md`](docs/input-validation-security.md) — **tunnel parameter input security** (audit + hardening plan and implementation)
+**Reference**
+
 - [`docs/api.md`](docs/api.md) — library API
 - [`docs/cli.md`](docs/cli.md) — CLI reference
 - [`docs/config.md`](docs/config.md) — configuration and directory layout
-- [`docs/i18n.md`](docs/i18n.md) — internationalization rules (English defaults, zh catalog, language selection)
+- [`docs/adaptation-kit.md`](docs/adaptation-kit.md) — integration kit: CLI / library / daemon IPC protocol / env hooks + frozen schema contract
+- [`docs/auth-provider.md`](docs/auth-provider.md) — guide to writing an AuthProvider (self-describing fields / example / checklist)
+
+**Guides**
+
+- [`docs/ipv6-direct.md`](docs/ipv6-direct.md) — IPv6 direct exposure (mode `ipv6`, no tunnel, no router mapping)
+- [`docs/oauth2-variants.md`](docs/oauth2-variants.md) — declarative OAuth2 variants on top of oauth2-proxy
+- [`docs/ddns-integration.md`](docs/ddns-integration.md) — DDNS integration (IP-follow + tunnel beacons)
+- [`docs/mirrors.md`](docs/mirrors.md) — download mirror configuration
+
+**Design**
+
+- [`docs/design.md`](docs/design.md) — architecture / modules / auth provider model / platform matrix
+- [`docs/sites-design.md`](docs/sites-design.md) — site (auth domain) isolation + proxy exposure mode
+- [`docs/token-auth-design.md`](docs/token-auth-design.md) — bearer token auth for tunnel API requests
+- [`docs/portmap-analysis.md`](docs/portmap-analysis.md) — router port mapping (UPnP/NAT-PMP/ssh-router) analysis and design
+- [`docs/ipv6-direct-expose-design.md`](docs/ipv6-direct-expose-design.md) — IPv6 direct exposure design
+- [`docs/port-identity-design.md`](docs/port-identity-design.md) — listening-port service identification (title + favicon)
+- [`docs/biometric-2fa-design.md`](docs/biometric-2fa-design.md) — face/voice 2FA + remember-me (portal provider)
+- [`docs/user-fab-inject-design.md`](docs/user-fab-inject-design.md) — injected login-info button
+- [`docs/stun-punchthrough-design.md`](docs/stun-punchthrough-design.md) — STUN hole punching backend (design draft)
+
+**Security**
+
+- [`docs/input-validation-security.md`](docs/input-validation-security.md) — tunnel parameter input security (audit + hardening)
+- [`SECURITY.md`](SECURITY.md) — threat model, security posture, known risks, reporting
 
 ## Security model
 

@@ -254,17 +254,42 @@ config path | show | get <key> | set <key> <value>   # base-domain / proxy-port 
   `--mode proxy` 开放绑定、`protocol tcp`（tcp 本身无认证），错误信息提示
   改用 `--auth auto/<provider>`。
 
-## 设计文档
+## 文档
 
-- [`docs/sites-design.md`](docs/sites-design.md) — **站点（认证域）隔离 + proxy 暴露模式**（site / enrollment / hostsubfix / baseDomain）
-- [`docs/token-auth-design.md`](docs/token-auth-design.md) — **Bearer token 认证方案**（tunnel API 请求；生成/说明/有效期/按 site 管理 + 双通道校验）
-- [`docs/auth-provider.md`](docs/auth-provider.md) — **编写 AuthProvider 指南**（接口 / 自描述协议字段 / 最小示例 / 注册 / 检查清单）
-- [`docs/design.md`](docs/design.md) — 架构 / 模块 / 认证 provider 模型 / 平台矩阵
-- [`docs/input-validation-security.md`](docs/input-validation-security.md) — **隧道参数输入安全**（审计 + 加固方案与实现）
+> `docs/` 下为公开的设计/架构文档（中文）；[`docs/i18n.md`](docs/i18n.md) 以英文说明多语规则
+> （英文默认 + zh 语言包 + 语言选择）。
+
+**参考**
+
 - [`docs/api.md`](docs/api.md) — 库 API
 - [`docs/cli.md`](docs/cli.md) — CLI 参考
 - [`docs/config.md`](docs/config.md) — 配置与目录规范
-- [`docs/i18n.md`](docs/i18n.md) — 多语规则（英文默认 + zh 语言包 + 语言选择）
+- [`docs/adaptation-kit.md`](docs/adaptation-kit.md) — 适配套件：CLI / 库 / daemon IPC 协议 / env 扩展点 + 冻结 schema 契约
+- [`docs/auth-provider.md`](docs/auth-provider.md) — 编写 AuthProvider 指南（自描述字段 / 示例 / 检查清单）
+
+**指南**
+
+- [`docs/ipv6-direct.md`](docs/ipv6-direct.md) — IPv6 直连暴露（`ipv6` 模式：免隧道、免路由器映射）
+- [`docs/oauth2-variants.md`](docs/oauth2-variants.md) — 基于 oauth2-proxy 的声明式 OAuth2 变体
+- [`docs/ddns-integration.md`](docs/ddns-integration.md) — DDNS 集成（IP 跟随 + 隧道信标）
+- [`docs/mirrors.md`](docs/mirrors.md) — 下载镜像配置
+
+**设计**
+
+- [`docs/design.md`](docs/design.md) — 架构 / 模块 / 认证 provider 模型 / 平台矩阵
+- [`docs/sites-design.md`](docs/sites-design.md) — 站点（认证域）隔离 + proxy 暴露模式
+- [`docs/token-auth-design.md`](docs/token-auth-design.md) — Bearer token 认证方案（tunnel API 请求）
+- [`docs/portmap-analysis.md`](docs/portmap-analysis.md) — 路由器动态端口映射（UPnP/NAT-PMP/ssh-router）分析与设计
+- [`docs/ipv6-direct-expose-design.md`](docs/ipv6-direct-expose-design.md) — IPv6 直连暴露设计
+- [`docs/port-identity-design.md`](docs/port-identity-design.md) — 监听端口服务识别（title + favicon）
+- [`docs/biometric-2fa-design.md`](docs/biometric-2fa-design.md) — 人脸/语音 2FA + 记住我（portal provider）
+- [`docs/user-fab-inject-design.md`](docs/user-fab-inject-design.md) — 注入式登录信息按钮
+- [`docs/stun-punchthrough-design.md`](docs/stun-punchthrough-design.md) — STUN 打洞后端（设计稿）
+
+**安全**
+
+- [`docs/input-validation-security.md`](docs/input-validation-security.md) — 隧道参数输入安全（审计 + 加固）
+- [`SECURITY.md`](SECURITY.md) — 威胁模型、安全设计、已知风险、漏洞报告
 
 ## 安全模型
 
