@@ -13,15 +13,15 @@ async function api(path,opts){
 const state={status:null,live:null,lang:(document.documentElement.lang==='zh-CN'?'zh':'en'),expanded:new Set(),logsFor:null,logsData:null,tab:'ports',protoDetect:{},authDefault:'',presets:{tunnelPresets:{},authPresets:{}},_tunnelPresetName:null,_authPresetName:null};
 const TABS=['ports','exposes','users','tokens','sites','tools','config','ddns','doctor'];
 const TAB_LABELS={ports:tr('ui.nav.dashboard'),exposes:tr('ui.nav.expose'),users:tr('ui.nav.users'),tokens:tr('ui.nav.tokens'),sites:tr('ui.nav.sites'),tools:tr('ui.tools.tab'),config:tr('ui.nav.config'),ddns:tr('ui.nav.ddns'),doctor:tr('ui.nav.doctor')};
-/** doctor tab 能力门控：/api/status netcheck=false（未实现且未开 mock）→ 隐藏。 */
+/** doctor tab capability gate: /api/status netcheck=false (not implemented and mock off) → hidden. */
 function visibleTabs(){return TABS.filter((t)=>t!=='doctor'||canDoctor());}
 let pollTimer=null;
 // ── helpers ──────────────────────────────────────────────────────────────
 function esc(v){return String(v??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
-// ── 共享展示语义（双端单源：src/ui-shared.ts → dist/ui-shared.js → /ui/shared.js）──
-// /ui/shared.js（module 脚本）加载后把全部导出挂到 window.__stShared；此处运行时
-// 优先取共享层，缺失（404/老缓存）回落 __stLocal 本地实现——等价性由
-// test/ui-shared.test.mjs 钉死（构建期同源，漂移即测试红）。
+// ── shared display semantics (single source for both sides: src/ui-shared.ts → dist/ui-shared.js → /ui/shared.js) ──
+// After /ui/shared.js (a module script) loads it attaches every export to window.__stShared; at runtime this
+// prefers the shared layer and falls back to the local __stLocal implementation when missing (404/old cache) —
+// equivalence is pinned by test/ui-shared.test.mjs (same source at build time, drift turns the test red).
 const __stLocal={
   modeOf:function(e){if(e&&e.mode)return e.mode;if(!e||!e.name)return '';if(e.name.indexOf('ipv6:')===0)return 'ipv6';if(e.name.indexOf('proxy:')===0)return 'proxy';return e.tunnelType||'';},
   fmtAddr:function(a){return a.includes(':')?'['+a+']':a;},
@@ -34,7 +34,7 @@ const __stLocal={
 };
 function SH(){return (typeof window!=='undefined'&&window.__stShared)||__stLocal;}
 function fmtAddr(a){return SH().fmtAddr(a);}
-/** Expose 条目的显示模式：优先记录自带 mode；老记录按 name 前缀推断。 */
+/** Display mode of an expose entry: prefer the record's own mode; infer old records from the name prefix. */
 function modeOf(e){return SH().modeOf(e);}
 function fmtBytes(n){return SH().fmtBytes(n);}
 function identityView(id){return SH().identityView(id);}
@@ -54,7 +54,7 @@ function openModal(html){
   const root=document.getElementById('modalRoot');
   root.innerHTML='<div class="modal-ov"><div class="modal" role="dialog" aria-modal="true">'+html+'</div></div>';
   root.querySelector('.modal-ov').onclick=(e)=>{if(e.target===e.currentTarget)root.innerHTML='';};
-  // a11y：打开即聚焦首输入控件；Esc 关闭
+  // a11y: focus the first input on open; Esc closes
   const first=root.querySelector('.modal input,.modal select,.modal textarea');
   if(first)setTimeout(()=>{try{first.focus();}catch(e){}},0);
   document.addEventListener('keydown',modalEsc);
@@ -78,7 +78,7 @@ function renderHeader(){
   dot.className='dot '+(running?'on':'off');
   txt.textContent=running?('daemon '+(d.pid||'')):tr('ui.status.stopped');
   document.getElementById('modeTxt').textContent=state.status&&state.status.mode?('mode: '+state.status.mode):'';
-  // L-j header 增强：库版本 + daemon 停止提示（pollTxt 位原为死节点，复用）
+  // L-j header enhancement: library version + daemon-stopped hint (the pollTxt slot was a dead node, reused)
   const poll=document.getElementById('pollTxt');
   if(poll){
     const ver=state.status&&state.status.version;

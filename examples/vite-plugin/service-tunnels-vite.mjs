@@ -70,10 +70,10 @@ export function serviceTunnels(opts = {}) {
     try {
       const res = await st.auth.expose(port, { auth, tunnelType, tunnelName });
       if (res.url) {
-        log(`公网 URL: ${res.url}`);
-        if (res.loginUrl) log(`登录页:   ${res.loginUrl}`);
+        log(`Public URL: ${res.url}`);
+        if (res.loginUrl) log(`Login page: ${res.loginUrl}`);
       } else {
-        log(`暴露失败: ${res.error ?? "unknown"}`);
+        log(`Expose failed: ${res.error ?? "unknown"}`);
       }
     } catch (err) {
       log(`expose failed: ${err instanceof Error ? err.message : String(err)}`);

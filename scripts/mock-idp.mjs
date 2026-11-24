@@ -1,11 +1,11 @@
 /**
- * 最小 OIDC IdP（RS256）—— 够 oauth2-proxy 用：discovery + jwks + authorize + token + userinfo。
+ * Minimal OIDC IdP (RS256) — enough for oauth2-proxy: discovery + jwks + authorize + token + userinfo.
  *
- * 额外模拟真实 IdP 的联动校验（Google site-verification 风格）：
- *  - 随机生成「域名所有权验证」文件：{ verificationPath, verificationContent }
- *  - 回调白名单：/authorize 前必须已注册 redirect_uri（/api/register-callback 注册）
- *  - 授权前主动抓取 http://<host><verificationPath> 校验内容，不匹配则返回配置提示页
- *    （页面显示需要 proxy 在哪个路径返回哪个随机串）
+ * Also simulates a real IdP's integration checks (Google site-verification style):
+ *  - generates a random "domain ownership verification" file: { verificationPath, verificationContent }
+ *  - callback allowlist: redirect_uri must be registered before /authorize (via /api/register-callback)
+ *  - before authorizing it actively fetches http://<host><verificationPath> and compares the content; on mismatch it returns a setup hint page
+ *    (the page shows which path the proxy must serve which random string on)
  */
 import { createServer } from "node:http";
 import { request as httpRequest } from "node:http";
@@ -18,19 +18,19 @@ export async function startMockIdp(opts = {}) {
   const codes = new Map();   // code -> sub
   const tokens = new Map();  // access_token -> sub
 
-  // 域名所有权验证：随机串 + 路径（模拟真实 IdP 的验证文件机制）
+  // Domain ownership verification: random string + path (simulating a real IdP's verification-file mechanism)
   const verificationPath = opts.verification?.path ?? "/.well-known/service-tunnels-verify.txt";
   const verificationContent = opts.verification?.content ?? crypto.randomBytes(12).toString("hex");
   const allowedCallbacks = new Set(opts.callbacks ?? []);
 
-  /** .localhost → 127.0.0.1（测试机 *.st.localhost 不解析）。 */
+  /** .localhost → 127.0.0.1 (*.st.localhost does not resolve on test machines). */
   const resolveHost = (host) => {
     const [h, port] = host.split(":");
     const ip = /(^|\.)localhost$/.test(h ?? "") ? "127.0.0.1" : h;
     return { host: ip, port: Number(port || 80) };
   };
 
-  /** 抓取 vhost 上的验证文件并比较内容。 */
+  /** Fetch the verification file from the vhost and compare its content. */
   const fetchVerification = (host) =>
     new Promise((resolve) => {
       const { host: ip, port } = resolveHost(host);
@@ -86,27 +86,26 @@ export async function startMockIdp(opts = {}) {
     }
     if (u.pathname === "/authorize") {
       const cb = u.searchParams.get("redirect_uri") ?? "";
-      // 1. 回调白名单（模拟用户需要在 IdP 应用里填入回调地址）
+      // 1. Callback allowlist (simulates the user configuring the callback URL in the IdP app)
       if (!allowedCallbacks.has(cb)) {
         return html({
-          body: `<h2>回调地址未注册</h2><p>请到 OAuth2 应用里填入回调地址：</p>
+          body: `<h2>Callback URL not registered</h2><p>Add this callback URL to your OAuth2 app:</p>
 <code>${cb}</code>
-<p><a href="/api/register-callback?cb=${encodeURIComponent(cb)}">一键注册（模拟填好回调）→</a></p>
-<p>当前已注册：${[...allowedCallbacks].map((c) => `<br><code>${c}</code>`).join("")}</p>`,
+<p><a href="/api/register-callback?cb=${encodeURIComponent(cb)}">Register it for me (simulated) →</a></p>
+<p>Currently registered: ${[...allowedCallbacks].map((c) => `<br><code>${c}</code>`).join("")}</p>`,
         });
       }
-      // 2. 域名所有权验证（模拟真实 IdP 主动抓取）
+      // 2. Domain ownership verification (simulates a real IdP actively fetching it)
       const host = new URL(cb).host;
       const got = await fetchVerification(host);
       if (got !== verificationContent) {
         return html({
-          body: `<h2>域名所有权验证失败</h2>
-<p>请让反向代理在 <code>http://${host}${verificationPath}</code> 返回以下随机串：</p>
+          body: `<h2>Domain ownership verification failed</h2><p>Make the reverse proxy return this random string at <code>http://${host}${verificationPath}</code>:</p>
 <code>${verificationContent}</code>
-<p>当前返回：<code>${got === null ? "（无法访问）" : got}</code></p>`,
+<p>Currently returned: <code>${got === null ? "(unreachable)" : got}</code></p>`,
         });
       }
-      // 3. 通过 → 免真登录，直接发 code
+      // 3. Passed → skip the real login and issue a code directly
       const code = crypto.randomBytes(8).toString("hex");
       codes.set(code, "u-1001");
       const loc = `${cb}?code=${code}&state=${u.searchParams.get("state") ?? ""}`;
@@ -117,7 +116,7 @@ export async function startMockIdp(opts = {}) {
       let body = "";
       for await (const c of req) body += c;
       const p = new URLSearchParams(body);
-      // oauth2-proxy 可能用 Basic Auth 或 body 传 client 凭据
+      // oauth2-proxy may send client credentials via Basic Auth or the request body
       const basic = Buffer.from((req.headers.authorization ?? "").replace(/^Basic /, ""), "base64").toString();
       const clientId = p.get("client_id") ?? basic.split(":")[0] ?? "test-client";
       const sub = codes.get(p.get("code") ?? "") ?? "u-1001";

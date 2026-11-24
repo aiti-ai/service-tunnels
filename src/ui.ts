@@ -1,12 +1,12 @@
 /**
  * UI server — zero-dependency SPA control console for service-tunnels.
  *
- * 模块化结构（TODO-6 拆分）：
- *   src/ui/client/*.js — 前端模块（core/ports/exposes/users/tokens/sites/tools/config/main），
- *                         浏览器原生 <script> 多文件（零 bundler），服务端按 /ui/*.js 提供。
- *   src/ui-helpers.ts   — 后端公共函数（daemonOrLocal/findExpose/maskParams/…）。
- *   src/ui-api.ts       — JSON API 路由（createApiHandler）。
- *   src/ui.ts           — startUi + createHandler（静态 client + API 分发 + SPA shell）。
+ * Modular structure (TODO-6 split):
+ *   src/ui/client/*.js — frontend modules (core/ports/exposes/users/tokens/sites/tools/config/main),
+ *                         plain browser <script> files (no bundler), served by the server at /ui/*.js.
+ *   src/ui-helpers.ts   — backend helper functions (daemonOrLocal/findExpose/maskParams/…).
+ *   src/ui-api.ts       — JSON API routes (createApiHandler).
+ *   src/ui.ts           — startUi + createHandler (static client + API dispatch + SPA shell).
  *
  * Security: binds 127.0.0.1, per-session CSRF on every POST (meta token +
  * X-CSRF-Token), Origin check, and a Host whitelist (127.0.0.1 / localhost /
@@ -30,9 +30,9 @@ export interface UiServerOptions {
   /** Open browser automatically (default true). */
   openBrowser?: boolean;
   /**
-   * 额外放行的 Host（如 "61.149.239.106:41148" / "ui.example.com"）——远程访问
-   * 场景（如经 portmap 暴露 UI）时，POST 的 loopback gate 按白名单放行。
-   * 未配置时维持 loopback-only（本机专用安全模型不变）。
+   * Extra allowed Hosts (e.g. "61.149.239.106:41148" / "ui.example.com") — for remote access
+   * scenarios (e.g. exposing the UI through portmap) the POST loopback gate allows them by allowlist.
+   * When unset it stays loopback-only (the local-only security model is unchanged).
    */
   allowedHosts?: string[];
 }
@@ -49,7 +49,7 @@ function openBrowser(url: string): void {
   });
 }
 
-/** 客户端静态文件目录：包根/src/ui/client（src 与 dist 部署均指向同一份）。 */
+/** Client static-file directory: <package root>/src/ui/client (both src and dist deployments point at the same copy). */
 function clientDir(): string {
   return join(dirname(import.meta.dirname), "src", "ui", "client");
 }
@@ -57,7 +57,7 @@ function clientDir(): string {
 const CLIENT_FILES = ["core.js", "ports.js", "exposes.js", "users.js", "tokens.js", "sites.js", "tools.js", "config.js", "ddns.js", "doctor.js", "main.js"];
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SPA shell — HTML + CSS only; 前端 JS 全部外置到 /ui/*.js（模块化）
+// SPA shell — HTML + CSS only; all frontend JS is externalized to /ui/*.js (modular)
 // ─────────────────────────────────────────────────────────────────────────────
 
 const CSS = `
@@ -128,7 +128,7 @@ pre.log{max-height:140px;overflow:auto;padding:6px 8px;background:var(--bg);bord
 @keyframes spin{to{transform:rotate(360deg)}}
 .empty{padding:28px;text-align:center;color:var(--dim)}
 .actions{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
-/* L-g 响应式：宽表横向滚动容器 + 窄屏收窄留白/表单单列（exposes 表由 JS 分支折叠为卡片） */
+/* L-g responsive: horizontal scroll container for wide tables + tighter padding/single-column forms on narrow screens (the exposes table collapses to cards in a JS branch) */
 .tbl-wrap{overflow-x:auto}
 @media (max-width:640px){.wrap{padding:12px}.form-grid{grid-template-columns:1fr}.modal{width:96vw}}
 `;
@@ -193,9 +193,9 @@ function createHandler(ctx: UiContext): RequestListener {
     const lang: Lang = resolveLang(url.searchParams.get("lang") ?? undefined, { LANG: acceptLang.split(",")[0] ?? "" });
     const path = url.pathname;
 
-    // ── CSRF / same-origin / loopback-host gate（allowedHosts 远程放行）──
-    // 来自本机 transport 的转发请求（TCP 源 = 127.0.0.1，portal 认证已在
-    // transport 完成）→ 视为可信。TCP 源地址不可伪造（对比 Host 头）。
+    // ── CSRF / same-origin / loopback-host gate (allowedHosts remote allowance) ──
+    // Forwarded requests from the local transport (TCP source = 127.0.0.1, portal auth already
+    // completed in the transport) → trusted. The TCP source address cannot be forged (unlike the Host header).
     const fromLocalTransport = /^(127\.0\.0\.1|::1|::ffff:127\.0\.0\.1)$/.test(req.socket.remoteAddress ?? "");
     const hostOk = isLoopbackHost(req.headers.host) || fromLocalTransport ||
       (ctx.allowedHosts ?? []).includes(String(req.headers.host ?? "").replace(/:\d+$/, "").toLowerCase());
@@ -204,9 +204,9 @@ function createHandler(ctx: UiContext): RequestListener {
         json(res, 403, { error: "non-loopback host rejected (not in allowedHosts)" });
         return;
       }
-      // fromLocalTransport：portal 认证已在 transport 完成，本机转发来的请求
-      // origin 就是用户访问 UI 的地址（公网 IP:端口 / 内网 IP:端口，不可枚举）——
-      // 不按 origin 限制（CSRF token 校验仍然生效，防 CSRF 的本质是 token 不是 origin）。
+      // fromLocalTransport: portal auth already completed in the transport, and requests forwarded locally
+      // carry the origin the user used to reach the UI (public IP:port / LAN IP:port, not enumerable) —
+      // so origin is not restricted (CSRF-token validation still applies; the essence of CSRF defense is the token, not origin).
       const origin = req.headers.origin;
       const originHost = origin ? new URL(origin).host.replace(/:\d+$/, "").toLowerCase() : "";
       const originOk = fromLocalTransport || !origin || originHost === "127.0.0.1" || originHost === "localhost" ||
@@ -224,8 +224,8 @@ function createHandler(ctx: UiContext): RequestListener {
     }
 
     try {
-      // 共享展示语义层（ui-shared.ts 的编译产物，module 脚本挂 window.__stShared；
-      // 客户端 core.js 对其缺失有本地回落，404 只降级不破页）
+      // Shared display-semantics layer (the compiled ui-shared.ts; a module script sets window.__stShared;
+      // client core.js has a local fallback when it is missing, so a 404 only degrades but never breaks the page)
       if (path === "/ui/shared.js") {
         try {
           const shared = readFileSync(join(dirname(import.meta.dirname), "dist", "ui-shared.js"), "utf8");
@@ -236,7 +236,7 @@ function createHandler(ctx: UiContext): RequestListener {
         }
         return;
       }
-      // 前端模块静态文件（/ui/*.js）
+      // Frontend module static files (/ui/*.js)
       if (path.startsWith("/ui/")) {
         const name = basename(path.slice(4));
         if (!CLIENT_FILES.includes(name)) {
@@ -251,10 +251,10 @@ function createHandler(ctx: UiContext): RequestListener {
       // JSON API
       if (path.startsWith("/api/")) {
         if (await createApiHandler(ctx, req, res, path, url, lang)) return;
-        return; // createApiHandler 已回 404
+        return; // createApiHandler already returned 404
       }
 
-      // SPA shell（任何其他 GET）
+      // SPA shell (any other GET)
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
       res.end(SHELL(lang, ctx.csrfToken));
     } catch (err) {
@@ -279,8 +279,8 @@ export async function startUi(st: ServiceTunnels, opts: UiServerOptions = {}): P
   const allowedHosts = (opts.allowedHosts ?? []).map((h) => h.replace(/:\d+$/, "").toLowerCase()).filter(Boolean);
   const server = createServer();
   const actualPort = await new Promise<number>((resolve, reject) => {
-    // 无白名单时只绑 IPv4 loopback（安全默认）；有白名单（远程访问）时优先绑
-    // 双栈 "::" 让 IPv6 客户端也能访问——IPv4-only 主机上回退 0.0.0.0。
+    // Without an allowlist bind IPv4 loopback only (secure default); with one (remote access) prefer
+    // dual-stack "::" so IPv6 clients can connect — falling back to 0.0.0.0 on IPv4-only hosts.
     const bindHost = allowedHosts.length ? "::" : "127.0.0.1";
     const onError = (err: Error) => {
       const code = (err as NodeJS.ErrnoException).code;

@@ -1,6 +1,6 @@
-/** DDNS tab（L-e 重做）— provider 凭据 / profiles / 注册条目 三卡片。
- *  provider 枚举走 /api/ddns-providers（120 家下拉）；token 遮蔽 + 👁 切换；
- *  必填/格式校验行内报错；空态引导；文案全量 ui.ddns.*。零依赖，同其他 tab。 */
+/** DDNS tab (L-e rework) — three cards: provider credentials / profiles / registered entries.
+ *  The provider list comes from /api/ddns-providers (120 providers dropdown); token masking + 👁 toggle;
+ *  inline required/format validation errors; empty-state guidance; all copy under ui.ddns.*. Zero dependencies, like the other tabs. */
 
 async function renderDdns(){
   const c=document.getElementById('content');
@@ -12,17 +12,17 @@ async function renderDdns(){
     }
     const d=await api('/api/ddns-registry',{method:'GET'});
     const pps=d.providerProfiles||{};
-    state._ddnsPps=pps; // token 查表（不落 DOM 属性）
+    state._ddnsPps=pps; // token lookup table (never stored as a DOM attribute)
     const profs=d.profiles||{};
     const entries=d.entries||[];
     let h='';
-    // 空态引导（L-k）：先凭据 → 再 profile → exposes 表单绑定自动注册
+    // Empty-state guidance (L-k): credentials first → then a profile → the exposes form binds and auto-registers
     if(!Object.keys(pps).length&&!Object.keys(profs).length&&!entries.length){
       h+='<div class="empty"><div style="font-size:26px;margin-bottom:6px">🌐</div>'
         +'<p>'+esc(tr('ui.ddns.emptyTitle'))+'</p>'
         +'<p class="hint" style="margin-top:6px;line-height:1.8">'+esc(tr('ui.ddns.emptyGuide'))+'</p></div>';
     }
-    // ── 卡片 1：provider 凭据 ──
+    // ── card 1: provider credentials ──
     h+='<div class="card" style="padding:12px;margin-bottom:10px">'
       +'<div class="section-label">'+esc(tr('ui.ddns.pp.title'))+'</div>'
       +(Object.keys(pps).length
@@ -39,7 +39,7 @@ async function renderDdns(){
       +'<div><label>token *</label><input id="ddns-pp-token" type="password" autocomplete="off" style="padding-right:26px"><button class="icon-btn ddns-eye" onclick="toggleTokenInput(this)" title="'+esc(tr('ui.ddns.reveal'))+'">👁</button></div>'
       +'</div><div class="bad hint" id="ddns-pp-err" style="display:none"></div>'
       +'<div style="margin-top:6px"><button class="btn btn-sm btn-primary" id="ddns-pp-add">'+esc(tr('ui.ddns.add'))+'</button></div></div>';
-    // ── 卡片 2：profiles（provider+域名目标）──
+    // ── card 2: profiles (provider + domain target) ──
     h+='<div class="card" style="padding:12px;margin-bottom:10px">'
       +'<div class="section-label">'+esc(tr('ui.ddns.pf.title'))+'</div>'
       +(Object.keys(profs).length
@@ -60,7 +60,7 @@ async function renderDdns(){
       +'<div><label>txtName</label><input id="ddns-pf-txt" placeholder="_st.home.example.com"></div>'
       +'</div><div class="bad hint" id="ddns-pf-err" style="display:none"></div>'
       +'<div style="margin-top:6px"><button class="btn btn-sm btn-primary" id="ddns-pf-add">'+esc(tr('ui.ddns.add'))+'</button></div></div>';
-    // ── 卡片 3：注册条目 ──
+    // ── card 3: registered entries ──
     const kindSel=(id)=>'<select id="'+id+'"><option value="tunnel">tunnel</option><option value="portmap">portmap</option><option value="ipv6">ipv6</option></select>';
     const flagBoxes=(p)=>['cname:CNAME','txtUrl:TXT(url)','ip:A','aaaa:AAAA','txt:TXT(ip:port)'].map((f)=>{const [k,l]=f.split(':');return '<label style="display:inline-flex;align-items:center;gap:4px;margin-right:8px"><input type="checkbox" id="ddns-'+p+'-'+k+'"> '+l+'</label>';}).join('');
     h+='<div class="card" style="padding:12px">'
@@ -77,7 +77,7 @@ async function renderDdns(){
             +'<td><button class="btn btn-sm btn-danger" data-del-entry="'+i+'">'+esc(tr('ui.ddns.del'))+'</button></td></tr>').join('')
           +'</tbody></table></div>'
         :'<div class="muted">'+esc(tr('ui.ddns.e.empty'))+'</div>')
-      // 添加表单 A：profile 引用
+      // Add form A: reference a profile
       +'<div class="section-label" style="margin-top:10px">'+esc(tr('ui.ddns.e.addByProfile'))+'</div>'
       +'<div class="form-grid">'
       +'<div><label>'+esc(tr('ui.ddns.e.name'))+' *</label><input id="ddns-e-name" placeholder="web-tunnel"></div>'
@@ -88,7 +88,7 @@ async function renderDdns(){
       +'<div style="margin-top:6px">'+flagBoxes('e')+'</div>'
       +'<div class="bad hint" id="ddns-e-err" style="display:none"></div>'
       +'<div style="margin-top:4px"><button class="btn btn-sm btn-primary" id="ddns-e-add">'+esc(tr('ui.ddns.add'))+'</button></div>'
-      // 添加表单 B：完整信息直填
+      // Add form B: fill in everything directly
       +'<div class="section-label" style="margin-top:12px">'+esc(tr('ui.ddns.e.addFull'))+'</div>'
       +'<div class="form-grid">'
       +'<div><label>'+esc(tr('ui.ddns.e.name'))+' *</label><input id="ddns-e2-name" placeholder="home-a"></div>'
@@ -173,7 +173,7 @@ function ddnsProviderOptions(){
   return '<option value="">'+esc(tr('ui.ddns.pickProvider',(list.length?String(list.length):'—')))+'…</option>'
     +list.map((p)=>{const name=typeof p==='string'?p:(p.name||String(p));return '<option value="'+esc(name)+'">'+esc(name)+'</option>';}).join('');
 }
-// token 遮蔽 👁：表格行内（data-tok 存原文，点击切换显示）
+// token masking 👁: inside table rows (data-tok holds the plaintext, clicking toggles)
 window.toggleToken=(btn)=>{
   const span=btn.parentElement.querySelector('.ddns-tok');
   const shown=span.dataset.shown==='1';
@@ -183,7 +183,7 @@ window.toggleToken=(btn)=>{
   span.dataset.shown=shown?'':'1';
   btn.title=tr(shown?'ui.ddns.reveal':'ui.ddns.hide');
 };
-// token 输入框 👁：password ⇄ text
+// token input 👁: password ⇄ text
 window.toggleTokenInput=(btn)=>{
   const input=btn.parentElement.querySelector('input');
   const show=input.type==='password';

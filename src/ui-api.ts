@@ -1,6 +1,6 @@
 /**
- * ui-api — src/ui.ts 拆出的 JSON API 路由（TODO-6 模块化重构）。
- * createApiHandler 处理全部 /api/* 端点；返回 true=已处理。
+ * ui-api — the JSON API routes split out of src/ui.ts (TODO-6 modularization refactor).
+ * createApiHandler handles every /api/* endpoint; returns true = handled.
  */
 import type { IncomingMessage, ServerResponse } from "http";
 import { readFileSync } from "fs";
@@ -10,7 +10,7 @@ import { parseTokenExpiry } from "./providers/token.ts";
 import { json, readJson, daemonOrLocal, maskParams, findExpose, sshDomainFor, type UiContext } from "./ui-helpers.ts";
 import { listPortmaps, stopPortmap } from "./portmap/index.ts";
 
-/** 包版本（package.json，读一次缓存；读不到 undefined——status 展示用）。 */
+/** Package version (package.json, read once and cached; undefined when unreadable — for the status view). */
 let cachedVersion: string | undefined;
 function libVersion(): string | undefined {
   if (cachedVersion === undefined) {
@@ -24,12 +24,12 @@ function libVersion(): string | undefined {
   return cachedVersion || undefined;
 }
 
-/** netcheck 能力探测（设计稿已定稿、实现未落——落库后此处自动点亮）。 */
+/** netcheck capability probe (design finalized, implementation pending — lights up automatically once it lands). */
 function hasNetcheck(st: UiContext["st"]): boolean {
   return typeof (st as { netcheck?: { run?: unknown } }).netcheck?.run === "function";
 }
 
-/** doctor hub 惰性单例（挂在 UiContext 上，与 UI server 同生命周期）。 */
+/** doctor hub lazy singleton (hung off UiContext, same lifetime as the UI server). */
 function getDoctorHub(ctx: UiContext) {
   const o = ctx as UiContext & { _doctorHub?: ReturnType<typeof createDoctorHub> };
   if (!o._doctorHub) o._doctorHub = createDoctorHub(o.st);
@@ -37,7 +37,7 @@ function getDoctorHub(ctx: UiContext) {
 }
 import { createDoctorHub, doctorMockEnabled, doctorAvailable } from "./ui-doctor.ts";
 
-/** Promise 超时兜底（超时/拒绝 → fallback，外呼探测不拖死 UI 轮询）。 */
+/** Promise timeout fallback (timeout/rejection → fallback; outbound probes must not stall UI polling). */
 async function withTimeout<T>(p: Promise<T> | undefined, ms: number, fallback: T): Promise<T> {
   if (!p) return fallback;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -53,7 +53,7 @@ async function withTimeout<T>(p: Promise<T> | undefined, ms: number, fallback: T
   }
 }
 
-/** 测试注入口：ctx 上的下划线内部字段覆盖真实探测实现（e2e 不做真实 SSDP/外呼）。 */
+/** Test injection point: underscore fields on ctx override real probe implementations (e2e does not do real SSDP/outbound calls). */
 type ProbeOverrides = UiContext & {
   _probePortmap?: (opts: { gateway?: string }) => Promise<unknown>;
   _listIpv6?: () => Array<{ address: string; scope: string; iface: string; internal: boolean }>;
@@ -89,7 +89,7 @@ if (path === "/api/status" && req.method === "GET") {
     daemon: dstat,
     mode: dstat.running ? "daemon" : "embedded",
     version: libVersion(),
-    // 真实实现优先；ST_UI_DOCTOR_MOCK=1 时 mock 骨架点亮（dev/test 专用）
+    // Real implementation first; ST_UI_DOCTOR_MOCK=1 lights up the mock skeleton (dev/test only)
     netcheck: hasNetcheck(st) || doctorMockEnabled(),
   });
   return true;
@@ -197,7 +197,7 @@ if (path === "/api/expose-stop" && req.method === "POST") {
   const name = String(body.name ?? "");
   if (!name) { json(res, 400, { error: "name required" }); return true; }
   const r = await daemonOrLocal<any>(ctx, "expose.stop", name, () => {
-    // portmap 条目（name = proxy:port:label）：停路由器映射 + 删 binding
+    // portmap entries (name = proxy:port:label): stop the router mapping + delete the binding
     if (name.startsWith("proxy:")) {
       const port = Number(name.split(":")[1]);
       const label = name.split(":")[2] ?? "";
@@ -207,7 +207,7 @@ if (path === "/api/expose-stop" && req.method === "POST") {
         ctx.st.proxy.removeBinding(port, label);
       })();
     }
-    // ipv6 条目（name = ipv6:port:label）：停独立 transport + 撤防火墙
+    // ipv6 entries (name = ipv6:port:label): stop the dedicated transport + revoke the firewall rule
     if (name.startsWith("ipv6:")) {
       return ctx.st.ipv6.stop(name);
     }
@@ -224,11 +224,11 @@ if (path === "/api/expose-stop-all" && req.method === "POST") {
     for (const b of ctx.st.proxy.bindings()) {
       try { ctx.st.proxy.removeBinding(b.port, b.label); } catch { /* gone */ }
     }
-    // portmap 条目：停全部映射（续租定时器 + 路由器规则）
+    // portmap entries: stop every mapping (renewal timer + router rules)
     for (const m of listPortmaps()) {
       try { await stopPortmap(m.key); } catch { /* gone */ }
     }
-    // ipv6 条目：停全部独立 transport（关 transport + 撤防火墙）
+    // ipv6 entries: stop every dedicated transport (close the transport + revoke the firewall rule)
     for (const t of ctx.st.ipv6.list()) {
       try { await ctx.st.ipv6.stop(t.key); } catch { /* gone */ }
     }
@@ -481,12 +481,12 @@ if (path === "/api/ssh-keys" && req.method === "POST") {
 }
 
 // ── settings ───────────────────────────────────────────────────────
-// 进行中的工具下载（并发去重：同名 ensure 同时跑会导致 npm/下载缓存冲突）
+// Tool downloads in flight (dedup: concurrent ensure calls for the same name conflict on the npm/download cache)
 const toolsEnsuring = new Set<string>();
 
 if (path === "/api/tools-ensure" && req.method === "POST") {
-  // 下载缺失工具（长耗时——HTTP 层无超时限制，前端按钮在完成前保持禁用）。
-  // allowDownload 关闭时拒绝（与 expose 的下载门控一致）。
+  // Download the missing tool (long-running — the HTTP layer has no timeout; the frontend button stays disabled until it finishes).
+  // Rejected when allowDownload is off (same download gate as expose).
   if (!ctx.st.tools.allowDownload()) {
     json(res, 403, { error: "on-demand downloads are disabled — enable 'Allow on-demand tool downloads' first" });
     return true;
@@ -536,7 +536,7 @@ if (path === "/api/port-detect" && req.method === "GET") {
   const { identifyPort } = await import("./port-identity.ts");
   let protocol: "http" | "https" | "tcp" = "tcp";
   try { protocol = await detectProtocol(port, 1200); } catch { protocol = "tcp"; }
-  // 服务识别（title/favicon；命中缓存则零成本，未命中补充探测）
+  // Service identification (title/favicon; zero cost on a cache hit, extra probing on a miss)
   let identity: unknown;
   try { identity = await identifyPort(port); } catch { /* best-effort */ }
   const types = ["ngrok", "ssh", "frpc", "cloudflared", "localtunnel", "bore", "serveo", "command"];
@@ -549,7 +549,7 @@ if (path === "/api/port-detect" && req.method === "GET") {
   return true;
 }
 
-// ── 用户自定义服务名：label > 探测 title（服务页签）──────────────────
+// ── user-defined service label: label > probed title (services tab) ──────────────────
 if (path === "/api/port-label" && req.method === "POST") {
   const body = await readJson<{ port?: number; label?: string }>(req);
   const port = Number(body.port);
@@ -558,7 +558,7 @@ if (path === "/api/port-label" && req.method === "POST") {
     return true;
   }
   const label = String(body.label ?? "").trim().slice(0, 80);
-  // daemon 优先（它是 state.json 的写者）；不在（embedded）则本进程直接写
+  // The daemon is preferred (it is the writer of state.json); when absent (embedded) this process writes directly
   const viaDaemon = await ctx.st.daemon
     .request("port.label.set", { port, label }, 5_000)
     .catch(() => null);
@@ -568,19 +568,19 @@ if (path === "/api/port-label" && req.method === "POST") {
     updateState(cachePaths(ctx.st.dirs.cacheDir).stateFile, (s) => {
       s.serviceLabels ??= {};
       if (label) s.serviceLabels[String(port)] = label;
-      else delete s.serviceLabels[String(port)]; // 空 label = 清除
+      else delete s.serviceLabels[String(port)]; // empty label = clear
     });
   }
   json(res, 200, { port, label: label || undefined });
   return true;
 }
 
-// ── presets (TODO-2): 参数变体 ──────────────────────────────────────
+// ── presets (TODO-2): parameter presets ──────────────────────────────
 if (path === "/api/presets" && req.method === "GET") {
   const kind = url.searchParams.get("kind") === "auth" ? "auth" : "tunnel";
   const type = url.searchParams.get("type") ?? undefined;
   const name = url.searchParams.get("name") ?? undefined;
-  // ?name= → get（明文，供暴露合并）；否则 list（掩码，供展示）
+  // ?name= → get (plaintext, for expose merging); otherwise list (masked, for display)
   if (name) {
     const r = await daemonOrLocal<any>(ctx, "preset.get", { kind, type, name }, () => ctx.st.presets.get(kind, type ?? "", name) ?? null, 5_000);
     json(res, 200, r ?? { error: "preset not found" });
@@ -643,11 +643,11 @@ if (path === "/api/ddns-providers" && req.method === "GET") {
   return true;
 }
 
-// ── portmap 探测（路由器 UPnP/NAT-PMP/PCP/CGNAT 判定；expose 表单「探测路由器」）
+// ── portmap probe (router UPnP/NAT-PMP/PCP/CGNAT detection; the "probe router" button on the expose form) ──
 if (path === "/api/portmap-probe" && req.method === "GET") {
   const { probePortmap } = await import("./portmap/probe.ts");
   const gateway = url.searchParams.get("gateway") ?? undefined;
-  // SSDP 等待预算可调（默认库内 3s；钳制 500ms–10s 防滥用）
+  // The SSDP budget is tunable (library default 3s; clamped to 500ms–10s to prevent abuse)
   const ssdpRaw = Number(url.searchParams.get("ssdpTimeoutMs"));
   const ssdpTimeoutMs = Number.isFinite(ssdpRaw) ? Math.min(10_000, Math.max(500, ssdpRaw)) : undefined;
   const probe = (ctx as ProbeOverrides)._probePortmap ?? probePortmap;
@@ -660,7 +660,7 @@ if (path === "/api/portmap-probe" && req.method === "GET") {
   return true;
 }
 
-// ── IPv6 候选地址（expose 表单 ipv6 模式下拉：global 标注 + 公网出口探测）──
+// ── IPv6 candidate addresses (ipv6-mode dropdown on the expose form: global markers + public egress probe) ──
 if (path === "/api/ipv6-addresses" && req.method === "GET") {
   const { listIpv6Addresses, detectPublicIpv6 } = await import("./ipv6.ts");
   const o = ctx as ProbeOverrides;
@@ -670,7 +670,7 @@ if (path === "/api/ipv6-addresses" && req.method === "GET") {
   return true;
 }
 
-// ── doctor（netcheck）：job 单例 + SSE 事件流（骨架；真实事件源落库后自动切换）──
+// ── doctor (netcheck): job singleton + SSE event stream (skeleton; switches to real event sources once they land) ──
 if (path === "/api/doctor-start" && req.method === "POST") {
   if (!doctorAvailable(ctx.st)) {
     json(res, 404, { error: "netcheck not available on this install" });

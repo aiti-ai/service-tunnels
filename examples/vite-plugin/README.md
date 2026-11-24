@@ -1,8 +1,8 @@
-# @service-tunnels/vite — Vite 插件参考实现（L2）
+# @service-tunnels/vite — Vite plugin reference implementation (L2)
 
-把 Vite dev server 一键暴露到公网（认证默认开启）。
+Exposes a Vite dev server to the public internet with one option (auth on by default).
 
-## 用法
+## Usage
 
 ```ts
 // vite.config.ts
@@ -10,35 +10,36 @@ import { serviceTunnels } from "./service-tunnels-vite.mjs";
 
 export default defineConfig({
   plugins: [
-    serviceTunnels({ auth: "auto" }),   // Windows→portal 零二进制；Linux/macOS→authelia
+    serviceTunnels({ auth: "auto" }),   // Windows → portal (no binaries); Linux/macOS → authelia
   ],
 });
 ```
 
-命令行零代码开关：`SERVICE_TUNNELS_EXPOSE=1 npm run dev`（无需改配置）。
+Zero-config CLI switch: `SERVICE_TUNNELS_EXPOSE=1 npm run dev` (no config edits needed).
 
-## 选项
+## Options
 
-| 选项 | 默认 | 说明 |
+| Option | Default | Description |
 |---|---|---|
-| `enabled` | `true` | 布尔或函数；配合 env `SERVICE_TUNNELS_EXPOSE=1` |
+| `enabled` | `true` | Boolean or function; works with env `SERVICE_TUNNELS_EXPOSE=1` |
 | `tunnelType` | `cloudflared` | ngrok / natapp / bore / serveo / ssh / frpc… |
-| `auth` | `"auto"` | `"auto"` / `"none"`（需主机允许）/ provider 名 |
-| `tunnelName` | `"vite"` | 隧道名（daemon 模式可见可管） |
-| `configDir` / `cacheDir` | `~/.config` / `~/.cache` | 可指定（0600） |
+| `auth` | `"auto"` | `"auto"` / `"none"` (needs host permission) / a provider name |
+| `tunnelName` | `"vite"` | Tunnel name (visible and manageable in daemon mode) |
+| `configDir` / `cacheDir` | `~/.config` / `~/.cache` | Overridable (0600) |
 
-## 输出
+## Output
 
 ```
-[service-tunnels] 公网 URL: https://xxxx.trycloudflare.com
-[service-tunnels] 登录页:   https://xxxx.trycloudflare.com/portal-xxx
+[service-tunnels] Public URL: https://xxxx.trycloudflare.com
+[service-tunnels] Login page: https://xxxx.trycloudflare.com/portal-xxx
 ```
 
-dev server 停止 / 进程退出自动 `shutdown()` 清理全部子进程。
+When the dev server stops or the process exits, `shutdown()` cleans up all child processes.
 
-## 安全
+## Security
 
-- 端口归属由库校验（同 OS 用户）；`auth: "none"` 只在主机 allow-auth-none
-  允许时生效；默认认证开启，公网 URL 不裸奔；无遥测。
-- 发布形态：依赖 `service-tunnels`（公共 npm）；本示例可直接 `npm i -D
-  service-tunnels` 后原样使用。
+- Port ownership is verified by the library (same OS user); `auth: "none"` only
+  takes effect when the host allows auth-none; auth is on by default, so the
+  public URL is never unauthenticated; no telemetry.
+- Distribution: depends on `service-tunnels` (public npm); this example can be
+  used as-is after `npm i -D service-tunnels`.

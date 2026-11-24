@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 /**
- * verify-policy.mjs — portal 认证策略端到端验证工具
+ * verify-policy.mjs — end-to-end verification of portal auth policies
  *
- * 验证三种暴露策略在真实 gateway(vhost)上的行为:
- *   one_factor  : 仅密码登录即可访问
- *   two_factor  : 密码后还需 TOTP(2FA) 才能访问;未完成 2FA 一律 401
- *   deny        : 即使登录成功也 403(策略级拒绝)
+ * Verifies the behavior of three exposure policies on a real gateway (vhost):
+ *   one_factor  : a password login alone grants access
+ *   two_factor  : TOTP (2FA) is required after the password; incomplete 2FA is always 401
+ *   deny        : 403 even after a successful login (policy-level denial)
  *
- * 用法: node tools/verify-policy.mjs
- * 退出码: 0 = 全部通过;1 = 有失败
+ * Usage: node tools/verify-policy.mjs
+ * Exit code: 0 = all passed; 1 = something failed
  */
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -49,13 +49,13 @@ function raw(method, port, host, path, body, cookie) {
 const get = (port, host, path, cookie) => raw("GET", port, host, path, undefined, cookie);
 const post = (port, host, path, body, cookie) => raw("POST", port, host, path, body, cookie);
 
-/** 从 Set-Cookie 提取 portal 会话/2fa 票(站点名后缀:cookie 名 st_portal_[site]_session)。 */
+/** Extract the portal session/2fa ticket from Set-Cookie (site-name suffix: cookie name st_portal_[site]_session). */
 function portalCookie(setCookie, kind) {
   const m = setCookie.match(new RegExp(`(st_portal_[a-z0-9]*_${kind})=([^;]+)`));
   return m ? `${m[1]}=${m[2]}` : null;
 }
 
-/** 从未认证 302 的 Location 提取登录页 path(如 /portal-xxx/login)。 */
+/** Extract the login page path from an unauthenticated 302 Location (e.g. /portal-xxx/login). */
 function loginPath(res) {
   try { return new URL(res.location).pathname; } catch { return res.location?.split("?")[0] ?? null; }
 }
@@ -92,8 +92,8 @@ function section(s) { console.log(`\n── ${s} ──`); }
 
 const base = mkdtempSync(join(tmpdir(), "st-policy-"));
 let st;
-// 崩溃/中断时清理:未处理异常或 Ctrl-C 会留下孤儿 portal/nginx 进程占用端口,
-// 累积到系统端口压力后,后续运行的 portal 端口竞争会让探测 403(不是本库 bug)。
+// Cleanup on crash/interrupt: an unhandled exception or Ctrl-C would leave orphan portal/nginx processes holding ports;
+// accumulating port pressure makes later portal port races probe 403 (not a library bug).
 const cleanup = () => { try { st?.shutdown?.(); } catch { /* best-effort */ } rmSync(base, { recursive: true, force: true }); };
 process.on("unhandledRejection", (e) => { console.error("\n⚠ crash:", String((e && e.message) || e).slice(0, 120)); cleanup(); process.exit(1); });
 process.on("SIGINT", () => { cleanup(); process.exit(130); });
@@ -115,8 +115,8 @@ try {
 
   const tp = await st.proxy.start({ port: 0 });
 
-  // 三个站点三种策略(各自独立 portal 实例/用户库)
-  // 站点需先在 sites.json 注册(proxy resolve 按 label 查站点)
+  // Three sites with three policies (each with its own portal instance/user store)
+  // Sites must be registered in sites.json first (proxy resolve looks the site up by label)
   const configDir = join(base, "config");
   mkdirSync(configDir, { recursive: true });
   writeFileSync(join(configDir, "sites.json"), JSON.stringify({
@@ -145,51 +145,51 @@ try {
     console.log(`expose ${site} (${policy}) → ${vhosts[site].host}`);
   }
 
-  section("one_factor (仅密码)");
+  section("one_factor (password only)");
   const va = vhosts.a.host;
   const unauthA = await get(tp, va, "/app");
-  check("未登录访问 → 302 登录", unauthA.status === 302 && unauthA.location.includes("/login?next="), `status=${unauthA.status} loc=${unauthA.location}`);
+  check("unauthenticated visit → 302 login", unauthA.status === 302 && unauthA.location.includes("/login?next="), `status=${unauthA.status} loc=${unauthA.location}`);
   const loginA = await post(tp, va, loginPath(unauthA), `username=${users.a.name}&password=${users.a.password}`);
   const cookieA = portalCookie(loginA.setCookie, "session");
-  check("密码登录直接发会话 cookie(无 2FA 步骤)", Boolean(cookieA), `cookie=${cookieA ? "yes" : "no"} status=${loginA.status}`);
+  check("password login issues a session cookie directly (no 2FA step)", Boolean(cookieA), `cookie=${cookieA ? "yes" : "no"} status=${loginA.status}`);
   const authedA = await get(tp, va, "/secret", cookieA);
-  check("带 cookie 访问 → 200 且到达服务", authedA.status === 200 && authedA.body === "echo:/secret", `status=${authedA.status} body=${authedA.body.slice(0, 20)}`);
+  check("visit with cookie → 200 and reaches the service", authedA.status === 200 && authedA.body === "echo:/secret", `status=${authedA.status} body=${authedA.body.slice(0, 20)}`);
 
-  section("two_factor (密码 + TOTP)");
+  section("two_factor (password + TOTP)");
   const vb = vhosts.b.host;
   const unauthB = await get(tp, vb, "/app");
-  check("未登录访问 → 302 登录", unauthB.status === 302 && unauthB.location.includes("/login?next="), `status=${unauthB.status}`);
+  check("unauthenticated visit → 302 login", unauthB.status === 302 && unauthB.location.includes("/login?next="), `status=${unauthB.status}`);
   const loginB = await post(tp, vb, loginPath(unauthB), `username=${users.b.name}&password=${users.b.password}`);
   const cookie2B = portalCookie(loginB.setCookie, "2fa");
-  check("密码登录后 → 进入 2FA 步骤(发 2fa 票,无会话 cookie)", Boolean(cookie2B) && !portalCookie(loginB.setCookie, "session"), `2faCookie=${cookie2B ? "yes" : "no"}`);
-  // 未完成 2FA:带 2fa 票直接访问 → 认证不过 → 302 登录(不能 200)
+  check("after password login → 2FA step (2fa ticket issued, no session cookie)", Boolean(cookie2B) && !portalCookie(loginB.setCookie, "session"), `2faCookie=${cookie2B ? "yes" : "no"}`);
+  // 2FA not completed: a direct visit with the 2fa ticket → auth fails → 302 login (never 200)
   const pre2fa = await get(tp, vb, "/secret", cookie2B);
-  check("未完成 2FA 访问 → 302 登录", pre2fa.status === 302 && pre2fa.location.includes("/login"), `status=${pre2fa.status}`);
+  check("visit without completing 2FA → 302 login", pre2fa.status === 302 && pre2fa.location.includes("/login"), `status=${pre2fa.status}`);
 
-  // 注册 bob 的 TOTP 并激活(走库的 totpEnroll/totpActivate)
+  // Enroll and activate bob's TOTP (via the library's totpEnroll/totpActivate)
   const enr = await st.auth.totpEnroll(users.b.name, "portal", "b");
   const code = totpCodes(enr.secret)[0];
   const act = await st.auth.totpActivate(users.b.name, code, "portal", "b");
-  check("TOTP 注册+激活成功", act.activated === true, `secret=${enr.secret.slice(0, 8)}…`);
+  check("TOTP enrolled + activated", act.activated === true, `secret=${enr.secret.slice(0, 8)}…`);
   const loginB2 = await post(tp, vb, loginPath(await get(tp, vb, "/app")), `username=${users.b.name}&password=${users.b.password}`);
   const cookie2B2 = portalCookie(loginB2.setCookie, "2fa");
   const totpPath = loginB2.body.match(/action="([^"]*\/login\/2fa)"/)?.[1];
-  check("再次密码登录 → 2FA 页(表单指向 /login/2fa)", Boolean(totpPath), `action=${totpPath ?? "(none)"}`);
+  check("second password login → 2FA page (form posts to /login/2fa)", Boolean(totpPath), `action=${totpPath ?? "(none)"}`);
   const codeNow = totpCodes(enr.secret)[0];
   const twofaRes = await post(tp, vb, totpPath || "/2fa", `code=${codeNow}`, cookie2B2);
   const cookieB = portalCookie(twofaRes.setCookie, "session");
-  check("2FA 提交正确 TOTP → 发会话 cookie", Boolean(cookieB), `cookie=${cookieB ? "yes" : "no"} status=${twofaRes.status}`);
+  check("correct TOTP submitted → session cookie issued", Boolean(cookieB), `cookie=${cookieB ? "yes" : "no"} status=${twofaRes.status}`);
   const authedB = await get(tp, vb, "/secret", cookieB);
-  check("带 2FA 会话访问 → 200 且到达服务", authedB.status === 200 && authedB.body === "echo:/secret", `status=${authedB.status} body=${authedB.body.slice(0, 20)}`);
+  check("visit with 2FA session → 200 and reaches the service", authedB.status === 200 && authedB.body === "echo:/secret", `status=${authedB.status} body=${authedB.body.slice(0, 20)}`);
 
-  section("deny (拒绝全部)");
+  section("deny (reject everything)");
   const vc = vhosts.c.host;
   const unauthC = await get(tp, vc, "/app");
-  check("未登录访问 → 302 登录", unauthC.status === 302, `status=${unauthC.status}`);
+  check("unauthenticated visit → 302 login", unauthC.status === 302, `status=${unauthC.status}`);
   const loginC = await post(tp, vc, loginPath(unauthC), `username=${users.c.name}&password=${users.c.password}`);
   const cookieC = portalCookie(loginC.setCookie, "session");
   const deniedC = await get(tp, vc, "/secret", cookieC);
-  check("即使登录成功带 cookie → 403(策略拒绝)", deniedC.status === 403, `status=${deniedC.status} body=${deniedC.body.slice(0, 30)}`);
+  check("even a successful login with cookie → 403 (policy denial)", deniedC.status === 403, `status=${deniedC.status} body=${deniedC.body.slice(0, 30)}`);
 
   await st.shutdown();
   app.close();
@@ -198,10 +198,10 @@ try {
 }
 
 const failed = results.filter((r) => !r.ok);
-console.log(`\n==== 结果:${results.length} 项,${failed.length} 失败 ====`);
+console.log(`\n==== result: ${results.length} checks, ${failed.length} failed ====`);
 if (failed.length) {
   for (const f of failed) console.log("  FAIL:", f.name);
   process.exit(1);
 }
-// 子进程(portal/nginx)关闭异步,显式退出避免 CLI 挂住
+// Child processes (portal/nginx) close asynchronously; exit explicitly so the CLI does not hang
 process.exit(0);

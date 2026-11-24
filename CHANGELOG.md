@@ -1,3 +1,14 @@
+## Unreleased
+
+Language and i18n cleanup (English-first public surface; Chinese stays the working language for design docs):
+
+- **docs**: `README.md` and `SECURITY.md` are now English primary, with `README.zh-CN.md` / `SECURITY.zh-CN.md` as Chinese translations (both shipped in the npm package).
+- **i18n**: schema data defaults are English everywhere (oauth2 variant labels/descriptions and generated auth schema copy); the zh catalog now covers every schema translation id, enforced by `test/i18n-parity.test.mjs`.
+- **i18n**: the oauth2-proxy pre-login setup page renders from the catalog (en/zh) and follows the instance language.
+- **i18n**: portal break-glass credential file/stdout, custom-tunnel parameter descriptions, preset summaries and the admin panel DDNS column header are English or catalog-driven.
+- **docs**: new `docs/i18n.md` documents the language policy; example READMEs translated to English.
+- **comments**: English throughout the public API surface (index/expose/proxy/gateway/i18n) and the tooling; remaining Chinese comments are translated progressively as files are touched.
+
 ## 0.3.82 (2026-11-14)
 
 - **chore: CHANGELOG 措辞修正**——0.3.81 条目中提及的内部 registry 域名字样替换为通用表述（发布内容隐私卫生，代码无变化）。

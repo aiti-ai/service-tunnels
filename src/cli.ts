@@ -136,7 +136,7 @@ interface CliArgs {
   providerSets?: Record<string, string>;
   /** --portmap-set key=value (expose mode=portmap params). */
   portmapSets?: Record<string, string>;
-  /** expose --ipv6-address <addr>: mode ipv6 的显式入口地址。 */
+  /** expose --ipv6-address <addr>: explicit entry address for mode ipv6. */
   ipv6Address?: string;
   /** -i / --interactive: prompt each schema param (readline). */
   interactive?: boolean;
@@ -153,11 +153,11 @@ interface CliArgs {
   mode?: string;
   /** --site <name> (expose): auth realm for the local vhost. */
   site?: string;
-  /** --secret <b32> (auth totp code): 直接用给定 base32 secret 生成验证码。 */
+  /** --secret <b32> (auth totp code): generate the code directly from the given base32 secret. */
   secret?: string;
-  /** --description <d> (auth token create): token 用途说明。 */
+  /** --description <d> (auth token create): what the token is for. */
   description?: string;
-  /** --expires <ISO|+2h|never|epoch> (auth token create): 有效期。 */
+  /** --expires <ISO|+2h|never|epoch> (auth token create): validity period. */
   expires?: string;
   /** ssh key add --public-key / key remove --fingerprint. */
   publicKey?: string;
@@ -184,13 +184,13 @@ interface CliArgs {
   proxyPort?: number;
   /** --base-domain <d>: user's wildcard-DNS domain for portless base URLs. */
   baseDomain?: string;
-  /** --bypass-path /health --bypass-path /metrics：认证放行白名单（可重复）。 */
+  /** --bypass-path /health --bypass-path /metrics: auth bypass allowlist (repeatable). */
   bypassPaths?: string[];
-  /** --inject-html <fragment>：静态响应注入（tunnel nginx 路径，主页面导航
-   *  的 text/html；XHR/fetch/子资源不注入）。与 --inject-position 组合。 */
+  /** --inject-html <fragment>: static response injection (tunnel nginx path, text/html for main
+   *  navigation; XHR/fetch/subresources are not injected). Combine with --inject-position. */
   injectHtml?: string;
-  /** --inject-position head|prepend：注入模式（默认 head = </head> 前插入；
-   *  prepend = 响应开头直接写，需 nginx addition 模块）。 */
+  /** --inject-position head|prepend: injection mode (default head = insert before </head>;
+   *  prepend = write at the start of the response, requires the nginx addition module). */
   injectPosition?: string;
   /** --allow-tool-download <true|false>: per-expose tool-download override. */
   allowToolDownload?: boolean;
@@ -198,17 +198,17 @@ interface CliArgs {
    *  (false = this expose must use an auth provider; an operator ban via
    *  env/config can't be re-enabled here). */
   allowAuthNone?: boolean;
-  /** authsetup: Web 管理界面端口（`st ui`）。 */
+  /** authsetup: web admin UI port (`st ui`). */
   adminPort?: number;
-  /** authsetup: 仅认证服务端口。 */
+  /** authsetup: auth-only service port. */
   authPort?: number;
-  /** authsetup/authonly: 认证服务监听地址（缺省 127.0.0.1）。 */
+  /** authsetup/authonly: auth service listen address (default 127.0.0.1). */
   listen?: string;
-  /** authsetup: 非可执行产物目录（nginx/systemd；缺省 configDir/auth）。 */
+  /** authsetup: non-executable artifacts directory (nginx/systemd; default configDir/auth). */
   out?: string;
-  /** authsetup: 可执行脚本目录（缺省 ~/.local/bin）。 */
+  /** authsetup: executable script directory (default ~/.local/bin). */
   binDir?: string;
-  /** authsetup: 同时生成 systemd unit。 */
+  /** authsetup: also generate a systemd unit. */
   withSystemd?: boolean;
   [k: string]: unknown;
 }
@@ -768,9 +768,9 @@ async function main(): Promise<void> {
     }
 
     case "discover": {
-      // CLI 模式：本地执行（以 CLI/用户 shell 进程树为根）——用户测试服务是
-      // 调用方 shell 的后代，不是 daemon 的后代（design.md §4.9）。
-      // 从 state.json 加载框架内部端口进 registry，discovery 会排除它们。
+      // CLI mode: run locally (rooted at the CLI/user shell process tree) — the user's test services are
+      // descendants of the caller's shell, not of the daemon (design.md §4.9).
+      // Load the framework's internal ports from state.json into the registry so discovery excludes them.
       const local = new InternalRegistry();
       for (const entry of st.state().internal) {
         local.register(entry.role, {
@@ -1020,8 +1020,8 @@ async function main(): Promise<void> {
     case "tunnel": {
       const op = cmd[1] ?? "list";
       const name = cmd[2];
-      // CLI 模式：隧道进程由 daemon 持有（跨 CLI 调用可见/可控）。
-      // daemon 未运行 → 自动拉起（--auto-daemon 语义：常驻进程归 daemon）。
+      // CLI mode: tunnel processes are owned by the daemon (visible/controllable across CLI calls).
+      // Daemon not running → start it automatically (--auto-daemon semantics: long-running processes belong to the daemon).
       const dstat = st.daemon.status();
       if (!dstat.running) {
         st.daemon.start();
@@ -1180,14 +1180,14 @@ async function main(): Promise<void> {
       try {
         tunnelParams = await applyExposeSets(st, "tunnel", args.tunnel ?? "ngrok", args.tunnelSets ?? {});
         providerParams = await applyExposeSets(st, "provider", typeof args.auth === "string" ? args.auth : "", args.providerSets ?? {});
-        // portmap-set: 数字字段数字化；点号键嵌套（sshRouter.host → {sshRouter:{host}}）
+        // portmap-set: numeric fields converted; dotted keys nested (sshRouter.host → {sshRouter:{host}})
         const pm = args.portmapSets ?? {};
         if (Object.keys(pm).length) {
           portmapParams = {};
           for (const [k, v] of Object.entries(pm)) {
             const val = /^(externalPort|leaseSeconds|port|ssdpTimeoutMs)$/.test(k) ? Number(v) : v;
             if (k.includes(".")) {
-              // sshRouter.host → { sshRouter: { host } }（合并多层）
+              // sshRouter.host → { sshRouter: { host } } (merge multiple levels)
               const parts = k.split(".");
               let cur = portmapParams;
               for (let i = 0; i < parts.length - 1; i++) {
@@ -1207,8 +1207,8 @@ async function main(): Promise<void> {
       }
       const res = await st.daemon.request("expose", {
         port,
-        // "auto" → expose 内部解析默认 provider（portal，全平台）
-        // "none" → 显式无认证（纯透传隧道，走 none 网关路径）
+        // "auto" → expose resolves the default provider internally (portal, all platforms)
+        // "none" → explicitly unauthenticated (pure passthrough tunnel, uses the none gateway path)
         auth: args.auth === "auto" || args.auth === true
           ? "auto"
           : args.auth === "none" ? false : Boolean(args.auth),
@@ -1242,18 +1242,18 @@ async function main(): Promise<void> {
         allowAuthNone: args.allowAuthNone,
       }, 90_000);
       if (res === null) {
-        // daemon threw at its boundary — 展示 daemon 日志尾部（防火墙失败/认证禁用/
-        // 参数非法等具体原因都在那里；此前 stderr 全丢，用户只能看到笼统提示）。
-        console.error("expose rejected by daemon — 具体原因见 daemon 日志尾部：");
+        // daemon threw at its boundary — show the daemon log tail (firewall failures / auth disabled /
+        // invalid parameters all show up there; previously stderr was dropped and users only saw a generic hint).
+        console.error(translate(lang, "cli.expose.rejected"));
         const { stateFile } = cachePaths(st.dirs.cacheDir);
         try {
           const lines = readFileSync(`${stateFile}.daemon.log`, "utf8").trim().split("\n");
-          // 优先展示错误消息行（[daemon] xxx failed: Error: ...），栈行省略
+          // Prefer error message lines ([daemon] xxx failed: Error: ...); stack lines are omitted
           const errLines = lines.filter((l) => /\[daemon\].*(failed|error)|Error:/i.test(l));
           const shown = (errLines.length ? errLines : lines).slice(-4).join("\n");
-          console.error(shown || "(daemon 日志为空)");
+          console.error(shown || translate(lang, "cli.expose.daemonLogEmpty"));
         } catch {
-          console.error("(无法读取 daemon 日志)");
+          console.error(translate(lang, "cli.expose.daemonLogUnreadable"));
         }
         process.exit(1);
       }
@@ -1361,7 +1361,7 @@ async function main(): Promise<void> {
       } else if (op === "totp" && cmd[2] === "enroll") {
         const name = cmd[3];
         if (!name) {
-          console.error("auth totp enroll <name> [--provider portal] [--site <s>] [--label <标识>]");
+          console.error("auth totp enroll <name> [--provider portal] [--site <s>] [--label <label>]");
           process.exit(2);
         }
         const label = (args.label as string | undefined) ?? undefined;
@@ -1384,8 +1384,8 @@ async function main(): Promise<void> {
         await st.auth.biometricDisable(cmd[3] ?? "", (args.method as "face" | "voice" | undefined) ?? "face", args.provider, site);
         jsonOut({ disabled: cmd[3], method: args.method ?? "face", site });
       } else if (op === "biometric" && cmd[2] === "enroll-url") {
-        // 预设置：签票 + 打印本地采集页 URL（浏览器打开即可采集；
-        // enroll 本身需要摄像头/麦克风，CLI 只给入口）
+        // Pre-setup: sign a ticket + print the local capture-page URL (open it in a browser to capture;
+        // enrollment itself needs camera/microphone, the CLI only provides the entry point)
         const name = cmd[3];
         const method = (args.method as "face" | "voice" | undefined) ?? "face";
         if (!name) {
@@ -1394,7 +1394,7 @@ async function main(): Promise<void> {
         }
         jsonOut({ site, ...(await st.auth.biometricEnrollUrl(name, method, args.provider, site)) });
       } else if (op === "totp" && cmd[2] === "code") {
-        // 不借助手机 app 生成当前 TOTP 验证码:从用户记录读 secret 或 --secret 直给
+        // Generate the current TOTP code without a phone app: read the secret from the user record, or take --secret directly
         const name = cmd[3] ?? "";
         const provider = args.provider ?? "portal";
         let secret = args.secret as string | undefined;
@@ -1404,7 +1404,7 @@ async function main(): Promise<void> {
             : join(st.dirs.cacheDir, "tmp", "sites", site, provider);
           try {
             const users = JSON.parse(readFileSync(join(dir, "users.json"), "utf8"));
-            // pending(激活前)存 totpPending,激活后移到 totpSecret——两者都可生成码
+            // Pending (before activation) lives in totpPending, and moves to totpSecret after activation — either can generate codes
             secret = users[name]?.totpSecret ?? users[name]?.totpPending;
           } catch { /* fallthrough */ }
           if (!secret) {
@@ -1448,9 +1448,9 @@ async function main(): Promise<void> {
     }
 
     case "authsetup": {
-      // 仅认证模式：一次性设置 admin 端口 / auth 端口 / basePath / site（存储），
-      // 生成管理脚本（~/.local/bin/auth-admin-<base>.*）+ 认证服务脚本
-      // （~/.local/bin/auth-server-<base>.*）+ nginx 接入碎片 +（可选）systemd unit。
+      // Auth-only mode: one-time setup of the admin port / auth port / basePath / site (storage),
+      // generating the admin script (~/.local/bin/auth-admin-<base>.*) + auth service script
+      // (~/.local/bin/auth-server-<base>.*) + nginx integration fragment + (optionally) a systemd unit.
       const {
         randomBasePath, randomSite, pickFreePort, readAuthConfig, writeAuthConfig,
         defaultBinDir, defaultOutDir, resolveCliInvocation,
@@ -1459,7 +1459,7 @@ async function main(): Promise<void> {
         renderWindowsServiceUninstall, renderFail2banFilter, renderFail2banJail,
       } = await import("./auth-setup.ts");
       const { validateSiteName } = await import("./sites.ts");
-      // basePath：显式 > 随机（/xxx 小写字母）
+      // basePath: explicit > random (/xxx lowercase letters)
       let basePath = (args.basePath ?? "").trim();
       if (basePath && !/^\/[a-z0-9][a-z0-9-]*$/.test(basePath)) {
         console.error(`authsetup: invalid --base-path "${basePath}" (expected /[a-z0-9-]+)`);
@@ -1467,8 +1467,8 @@ async function main(): Promise<void> {
       }
       basePath = basePath || randomBasePath();
       const base = basePath.replace(/^\//, "").toLowerCase();
-      // site（存储位置）：显式 > 随机；default 保留（默认站点存储，与现有
-      // 隧道/暴露共享用户库）
+      // site (storage location): explicit > random; default is reserved (the default site storage, shared
+      // with existing tunnels/exposes)
       const site = (args.site ?? "").trim() || randomSite();
       if (site !== "default") {
         try {
@@ -1478,7 +1478,7 @@ async function main(): Promise<void> {
           process.exit(2);
         }
       }
-      // 端口：显式 > 空闲探测
+      // Port: explicit > free-port probe
       const tcpFree = async (p: number): Promise<boolean> => {
         const { createServer } = await import("net");
         return new Promise((resolve) => {
@@ -1500,7 +1500,7 @@ async function main(): Promise<void> {
       }
       const listen = (args.listen ?? "127.0.0.1").trim() || "127.0.0.1";
       const policy = (args.policy as "one_factor" | "two_factor" | "deny") ?? "one_factor";
-      // 已存在同 base 配置：--force 才覆盖
+      // A config with the same base already exists: only --force overwrites
       const existing = readAuthConfig(st.dirs.configDir, base);
       if (existing && !args.force) {
         console.error(`authsetup: base "${base}" already configured (${existing.basePath}, site ${existing.site}, auth :${existing.authPort}). Pass --force to regenerate.`);
@@ -1511,7 +1511,7 @@ async function main(): Promise<void> {
         configDir: st.dirs.configDir, cacheDir: st.dirs.cacheDir,
       };
       writeAuthConfig(st.dirs.configDir, cfg);
-      // 注册 site（管理界面列出该 realm）；default 跳过（隐式站点）
+      // Register the site (the admin UI lists that realm); default is skipped (implicit site)
       if (site !== "default") {
         try {
           st.sites.add(site, { provider: "portal", basePath, policy });
@@ -1519,7 +1519,7 @@ async function main(): Promise<void> {
           console.error(`authsetup: site register warning: ${err instanceof Error ? err.message : String(err)}`);
         }
       }
-      // 生成脚本 / 产物
+      // Generate scripts / artifacts
       const { mkdirSync, writeFileSync, chmodSync } = await import("fs");
       const cli = resolveCliInvocation();
       const binDir = (args.binDir ?? "").trim() || defaultBinDir();
@@ -1541,19 +1541,19 @@ async function main(): Promise<void> {
       write(join(binDir, `auth-admin-${base}.bat`), renderAdminBat(cfg, cli));
       write(join(binDir, `auth-server-${base}.bat`), renderServerBat(cfg, cli));
       write(join(outDir, `nginx-auth-${base}.conf`), renderNginxFragment(cfg));
-      // systemd unit（默认生成；linux 上即可用）
+      // systemd unit (generated by default; usable on linux)
       {
         const scriptPath = join(binDir, `auth-server-${base}.sh`);
         write(join(outDir, `auth-server-${base}.service`), renderSystemdUnit(cfg, scriptPath));
       }
-      // Windows 服务安装/卸载脚本（默认生成；win 上管理员运行）
+      // Windows service install/uninstall scripts (generated by default; run as administrator on win)
       {
         const cliJs = process.argv[1] ?? "";
         write(join(binDir, `install-service-${base}.bat`), renderWindowsServiceInstall(cfg, cliJs));
         write(join(binDir, `uninstall-service-${base}.bat`), renderWindowsServiceUninstall(cfg));
       }
-      // fail2ban filter + jail（默认生成；linux + system nginx 场景，真实 IP 在
-      // nginx 层可见——与 portal 自带 per-IP 封禁互补，更早拦截）
+      // fail2ban filter + jail (generated by default; linux + system nginx scenario, where the real IP is
+      // visible at the nginx layer — complements portal's own per-IP banning and blocks earlier)
       write(join(outDir, `fail2ban-auth-${base}.conf`), renderFail2banFilter(cfg));
       write(join(outDir, `fail2ban-jail-${base}.conf`), renderFail2banJail(cfg));
       jsonOut({
@@ -1563,24 +1563,24 @@ async function main(): Promise<void> {
         serverScript: join(binDir, `auth-server-${base}.sh`),
         nginxFragment: join(outDir, `nginx-auth-${base}.conf`),
         generated: files,
-        // 工作流提示
+        // Workflow hints
         next: [
-          `启动管理界面调整用户: ${join(binDir, `auth-admin-${base}.sh`)}`,
-          `启动仅认证服务: ${join(binDir, `auth-server-${base}.sh`)}`,
-          `nginx 接入: 把 ${join(outDir, `nginx-auth-${base}.conf`)} 的 location 放入受保护应用 server{}`,
+          translate(lang, "cli.authsetup.next.admin", { path: join(binDir, `auth-admin-${base}.sh`) }),
+          translate(lang, "cli.authsetup.next.server", { path: join(binDir, `auth-server-${base}.sh`) }),
+          translate(lang, "cli.authsetup.next.nginx", { path: join(outDir, `nginx-auth-${base}.conf`) }),
         ],
       });
       break;
     }
 
     case "authonly": {
-      // 仅认证服务（生产进程）：外部系统 nginx auth_request 接入。
-      // start = 前台常驻（systemd Type=simple 直接 ExecStart）；无管理界面。
+      // Auth-only service (production process): external systems plug in through nginx auth_request.
+      // start = stay in the foreground (systemd Type=simple ExecStart); no admin UI.
       const op = cmd[1] ?? "start";
       const site = (args.site ?? "").trim() || "default";
       const { readAuthConfig, listAuthConfigs, authDir } = await import("./auth-setup.ts");
       if (op === "start") {
-        // 解析 basePath：显式 > 该 site 已有配置 > 报错
+        // Resolve basePath: explicit > the site's existing config > error
         let basePath = (args.basePath ?? "").trim();
         if (!basePath) {
           const cfg = listAuthConfigs(st.dirs.configDir).find((c) => c.site === site);
@@ -1594,14 +1594,14 @@ async function main(): Promise<void> {
         const listen = (args.listen ?? "").trim() || "127.0.0.1";
         const policy = (args.policy as "one_factor" | "two_factor" | "deny") ?? undefined;
         const res = await st.auth.server.start({ site, port, basePath, policy, host: listen, trustProxy: true });
-        // pid 文件（stop/status 用；避免与管理界面/隧道共享存储冲突）
+        // pid file (used by stop/status; avoids storage conflicts with the admin UI/tunnels)
         const pidFile = join(st.dirs.cacheDir, "tmp", `authonly-${site}.pid`);
         try {
           const { mkdirSync, writeFileSync } = await import("fs");
           mkdirSync(join(st.dirs.cacheDir, "tmp"), { recursive: true });
           writeFileSync(pidFile, `${process.pid}\n`, "utf8");
         } catch { /* best-effort */ }
-        // 信号清理：SIGTERM（systemd stop）/ SIGINT → 停 provider + 删 pid
+        // Signal cleanup: SIGTERM (systemd stop) / SIGINT → stop the provider + delete the pid file
         const shutdown = async () => {
           try { await st.auth.server.stop(site); } catch { /* best-effort */ }
           try { const { rmSync } = await import("fs"); rmSync(pidFile, { force: true }); } catch { /* best-effort */ }
@@ -1609,7 +1609,7 @@ async function main(): Promise<void> {
         };
         process.on("SIGTERM", shutdown);
         process.on("SIGINT", shutdown);
-        // 注册 guardian：父进程崩溃/被 SIGKILL 时收割 portal 子进程
+        // Register the guardian: reap portal child processes if the parent crashes or is SIGKILLed
         const { spawnGuardian } = await import("./guardian-spawn.ts");
         const { registrationFilePath } = await import("./pid-registry.ts");
         spawnGuardian(process.pid, {
@@ -1618,8 +1618,8 @@ async function main(): Promise<void> {
           nodePath: undefined,
         });
         jsonOut({ ...res, pid: process.pid, pidFile });
-        console.error(`[authonly] auth 服务已启动: basePath=${res.basePath} port=${res.port} site=${site}（nginx auth_request 接入见 authsetup 生成的 nginx-auth-${res.basePath.replace(/^\//, "")}.conf）`);
-        await new Promise(() => {}); // 前台常驻
+        console.error(translate(lang, "cli.authonly.started", { basePath: res.basePath, port: String(res.port), site, name: res.basePath.replace(/^\//, "") }));
+        await new Promise(() => {}); // stay in the foreground
         break;
       }
       const pidFile = join(st.dirs.cacheDir, "tmp", `authonly-${site}.pid`);
@@ -1645,7 +1645,7 @@ async function main(): Promise<void> {
         try {
           process.kill(pid, "SIGTERM");
         } catch { /* already gone */ }
-        // 等待进程退出（信号处理器会清 provider + pid）
+        // Wait for the process to exit (the signal handler clears the provider + pid file)
         const dl = Date.now() + 5_000;
         while (Date.now() < dl && alive(pid)) await new Promise((r) => setTimeout(r, 100));
         rmSync(pidFile, { force: true });
@@ -1657,8 +1657,8 @@ async function main(): Promise<void> {
         if (existsSync(pidFile)) {
           try { pid = Number((readFileSync(pidFile, "utf8").trim() || "0")); } catch { pid = null; }
         }
-        // 跨进程：注册表在本进程内是空的，实际运行态只能靠端口探针判定。
-        // 未认证探针返回 401 = 服务在跑（若绑定错误/进程死则连接失败）。
+        // Cross-process: the registry is empty inside this process, so the real running state can only be judged by a port probe.
+        // An unauthenticated probe returning 401 = the service is running (a wrong binding/dead process fails to connect).
         const cfg = listAuthConfigs(st.dirs.configDir).find((c) => c.site === site) ?? null;
         const port = cfg?.authPort ?? null;
         let running = !!pid && alive(pid);
@@ -1739,7 +1739,7 @@ async function main(): Promise<void> {
         writeDdnsConfigs(st.dirs.configDir, cfgs.filter((c) => c.name !== name));
         jsonOut({ removed: name });
       } else if (op === "ip") {
-        // 除外部探测（resolvePublicIp 4/6）外，附加本机 global IPv6 诊断（直连暴露可用）。
+        // Besides external probing (resolvePublicIp 4/6), add local global IPv6 diagnostics (usable for direct exposure).
         jsonOut({
           ipv4: await resolvePublicIp(4),
           ipv6: await resolvePublicIp(6),

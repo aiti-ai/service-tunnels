@@ -1,7 +1,7 @@
-/** Doctor（netcheck）tab — 事件流渲染走共享层 netcheckEventView/adviceView。
- *  能力门控：/api/status 的 netcheck=false 时 tab 不出现（core.js renderTabs 过滤）。
- *  SSE：EventSource（GET 免 CSRF）；断线浏览器自动重连并带 Last-Event-ID，
- *  服务端环形缓冲续传。 */
+/** Doctor (netcheck) tab — event-stream rendering goes through the shared-layer netcheckEventView/adviceView.
+ *  Capability gate: the tab is hidden when /api/status reports netcheck=false (filtered by renderTabs in core.js).
+ *  SSE: EventSource (GET, no CSRF); on disconnect the browser reconnects automatically and sends Last-Event-ID,
+ *  resuming from the server's ring buffer. */
 
 let es = null;
 let doctorLog = [];
@@ -35,7 +35,7 @@ function connectDoctorEvents(){
   if(es)es.close();
   es=new EventSource('/api/doctor-events');
   es.onmessage=(m)=>{try{onDoctorEvent(JSON.parse(m.data));}catch(e){/* skip bad frame */}};
-  es.onerror=()=>{/* 断线由浏览器自动重连（Last-Event-ID 续传）*/};
+  es.onerror=()=>{/* the browser reconnects automatically (Last-Event-ID resume) */};
 }
 function onDoctorEvent(ev){
   doctorLog.push(ev);

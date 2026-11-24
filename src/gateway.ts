@@ -48,56 +48,63 @@ export interface GatewayHost {
    *  specific: portal uses `${basePath}/login?next=`, authelia uses
    *  `${basePath}/?rd=https://$host$request_uri`. Uses nginx vars. */
   loginRedirect?: string;
-  /** oauth2-proxy 联动：域名验证文件 + 预登录设置页（免认证 location）。 */
+  /** oauth2-proxy integration: domain-verification files + a pre-login setup page (unauthenticated location). */
   setup?: {
     verification: Array<{ path: string; content: string }>;
     infoPath?: string;
-    /** 设置页 HTML 模板（nginx $host/$arg_rd 变量，return 200 直接输出）。 */
+    /** Setup page HTML template (nginx $host/$arg_rd variables, emitted with `return 200`). */
     infoHtmlTemplate?: string;
   };
-  /** 认证放行白名单（URL 路径前缀）：这些 location 不带 auth_request，直接
-   *  转发应用（/health、/metrics 等公开端点）。 */
+  /** Auth bypass allowlist (URL path prefixes): these locations carry no
+   *  auth_request and forward straight to the app (/health, /metrics, …). */
   bypassPaths?: string[];
   /**
-   * 静态响应注入（tunnel nginx 路径，类似 proxy 的 transformResponse——但
-   * nginx 配置是静态的，无法按请求回调，所以这里传固定 HTML 片段）。
-   * 两种模式都**只作用于 text/html 且仅主页面导航**（Sec-Fetch-Mode:
-   * navigate/nested-navigate 或老客户端无该头；XHR/fetch/子资源请求不注入）
-   * ——避免把用户后加载的模板片段/文件注坏。
-   * - `position: "head"`（默认）：sub_filter 在 `</head>` 前插入；
-   * - `position: "prepend"`：add_before_body 在响应开头直接写（需 nginx
-   *   addition 模块，缺失时 registerHost 报错）。
+   * Static response injection (tunnel nginx path; similar to the proxy's
+   * transformResponse, but the nginx config is static and cannot call back per
+   * request, so a fixed HTML fragment is passed here).
+   * Both modes **only touch text/html main-navigation responses**
+   * (Sec-Fetch-Mode: navigate/nested-navigate, or old clients without the
+   * header; XHR/fetch/subresource requests are not injected) — so lazily
+   * loaded template fragments/files are never corrupted.
+   * - `position: "head"` (default): sub_filter inserts before `</head>`;
+   * - `position: "prepend"`: add_before_body writes at the start of the response
+   *   (requires the nginx addition module; registerHost fails if missing).
    */
   inject?: string | GatewayInject;
-  /** 注入「登录信息按钮」（悬浮 FAB：显示登录用户名 + 退出登录，可拖动四边
-   *  停靠）。默认 false（显式开启）；仅 auth != "none"/"token" 时生效
-   *  （无会话语义不注入）。与用户自定义 inject 并存（拼接：自定义在前）。 */
+  /** Injects the "login info button" (a floating FAB showing the signed-in
+   *  username + logout; draggable and dockable on all four edges). Defaults to
+   *  false (explicit opt-in); only effective when auth != "none"/"token"
+   *  (there is no session to show). Coexists with a user-provided inject
+   *  (concatenated: user inject first). */
   loginInfoButton?: boolean;
 }
 
-/** 静态响应注入（nginx sub_filter / add_before_body 实现）。 */
+/** Static response injection (implemented with nginx sub_filter / add_before_body). */
 export interface GatewayInject {
   html: string;
-  /** "head" = `</head>` 前插入（默认）；"prepend" = 响应开头直接写。 */
+  /** "head" = insert before `</head>` (default); "prepend" = write at the start of the response. */
   position?: "head" | "prepend";
-  /** 注入后重新压缩回 gzip（默认 true）。上游被强制 identity（否则压缩流
-   *  会注坏），注入完成的明文响应由 nginx gzip 模块重新压缩——隧道链路
-   *  （边缘 → 浏览器）恢复压缩；代价是流式 HTML 分块会被 zlib 合并（
-   *  追求最早 flush 可设 false 换回流式明文）。客户端未带 Accept-Encoding
-   *  时 nginx 自动跳过压缩，无额外开销。 */
+  /** Re-compress to gzip after injection (default true). Upstream is forced to
+   *  identity (otherwise the compressed stream would be corrupted), and nginx's
+   *  gzip module re-compresses the injected plaintext response — restoring
+   *  compression on the tunnel path (edge → browser). The trade-off is that
+   *  streamed HTML chunks get merged by zlib (set false to get streaming
+   *  plaintext back at the cost of the earliest flush). When the client sends
+   *  no Accept-Encoding, nginx skips compression automatically; no extra cost. */
   recompress?: boolean;
 }
 
-/** 归一化注入参数：string → head 模式；{html, position} 按 position。 */
+/** Normalizes inject options: string → head mode; {html, position} by position. */
 export function normalizeInject(raw: string | GatewayInject | null | undefined): GatewayInject | null {
   if (!raw) return null;
   if (typeof raw === "string") return { html: raw, position: "head" };
   return { html: raw.html, position: raw.position === "prepend" ? "prepend" : "head", recompress: raw.recompress };
 }
 
-/** nginx 双引号字符串字面量：非打印/非 ASCII 字节 \xHH 转义、\" 与 \\ 转义——
- *  注入 HTML 含任意引号/JS 也能安全进入 sub_filter 替换串（nginx 单引号串
- *  无法转义单引号，故统一用双引号 + 字节转义）。 */
+/** nginx double-quoted string literal: non-printable/non-ASCII bytes become
+ *  \xHH, `"` and `\\` are escaped — injected HTML containing any quotes/JS can
+ *  still enter the sub_filter replacement safely (nginx single-quoted strings
+ *  cannot escape a single quote, so double quotes + byte escaping are used). */
 export function nginxQuote(s: string): string {
   const bytes = Buffer.from(s, "utf8");
   let out = '"';
@@ -109,8 +116,9 @@ export function nginxQuote(s: string): string {
   return out + '"';
 }
 
-/** 每 host 全局唯一 nginx 变量名（host 含点/连字符，不能直接作变量名；
- *  sha256 前缀防多 host 碰撞——nginx 变量全局唯一，重名会报错）。 */
+/** Per-host globally unique nginx variable name (a host contains dots/hyphens
+ *  and cannot be used directly; a sha256 prefix prevents collisions between
+ *  hosts — nginx variables are global and duplicate names are an error). */
 export function injectVarName(host: string, suffix: string): string {
   return `st_inj${suffix}_${createHash("sha256").update(host).digest("hex").slice(0, 16)}`;
 }
@@ -203,9 +211,10 @@ export function generateHostNginx(
   const htpasswdFile = h.htpasswdFile ?? defaults.htpasswdFile ?? "";
   const nginxPort = defaults.nginxPort;
   const nginxRoot = defaults.nginxRoot;
-  // host 已由 #sanitizeHost 校验(仅 DNS 字符)——server_name 用原样字面点:
-  // nginx 对转义点(\.)的 server_name 匹配有怪癖(1.26.3 实测多 host 共存时
-  // 请求落到默认 server 而非精确匹配),字面点匹配正常
+  // The host was already validated by #sanitizeHost (DNS characters only) —
+  // server_name uses the literal dots: nginx has quirks matching escaped
+  // dots (\.) in server_name (with several hosts, 1.26.3 sends requests to the
+  // default server instead of the exact match), while literal dots match fine.
   const escaped = h.host;
   const portal = `${basePath}/`;
   const portalPath = portal.replace(/^\//, "");
@@ -223,7 +232,7 @@ export function generateHostNginx(
     authMode === "basic"
       ? `      auth_basic "service-tunnels${h.site ? " " + h.site : ""}";\n      auth_basic_user_file ${htpasswdFile};`
       : isToken
-        ? `      auth_request /${authzPath};\n      # Bearer token 无登录页:401 直返客户端(不 error_page 跳转)\n      add_header WWW-Authenticate 'Bearer realm="service-tunnels"' always;`
+        ? `      auth_request /${authzPath};\n      # Bearer token has no login page: 401 goes straight back to the client (no error_page redirect)\n      add_header WWW-Authenticate 'Bearer realm="service-tunnels"' always;`
         : isFwd || isOauth2
           ? `      auth_request /${authzPath};\n      error_page 401 @auth_redirect;`
           : ""; // "none" — plain proxy, no auth (but still logged)
@@ -233,13 +242,14 @@ export function generateHostNginx(
       : `    location = /${authzPath} {
       internal;
       proxy_pass http://127.0.0.1:${authPort}/${authzPath};
-      # $http_host 保留原始端口（本地 http 测试）；真实隧道无端口时与 $host 等价
+      # $http_host keeps the original port (local http tests); on real tunnels without a port it equals $host
       proxy_set_header Host ${isOauth2 ? "$http_host" : "$host"};
-      # auth_request 子请求默认不转发 Cookie → 会话永远到不了 portal(auth-request
-      # 恒 401 → 302 登录);显式转发后 deny/two_factor 策略才能按会话判断。
+      # auth_request subrequests do not forward cookies by default → the session
+      # would never reach portal (auth-request is always 401 → 302 login); once
+      # forwarded, deny/two_factor policies can decide per session.
       proxy_set_header Cookie $http_cookie;
-      # nginx auth_request 子请求默认也剥离 Authorization —— token 探针必须
-      # 显式转发才拿得到 Bearer 头。
+      # nginx auth_request subrequests also strip Authorization by default — the
+      # token probe must forward it explicitly to see the Bearer header.
       ${isToken ? "      proxy_set_header Authorization $http_authorization;\n" : ""}      ${isOauth2 ? "" : `# the tunnel edge terminates TLS; authelia refuses http target URLs
       proxy_set_header X-Original-URL https://$host$request_uri;`}
       proxy_set_header X-Original-Method $request_method;
@@ -253,7 +263,7 @@ export function generateHostNginx(
     isOauth2
       ? `    location /oauth2/ {
       proxy_pass http://127.0.0.1:${authPort};
-      # $http_host 保留原始端口（本地 http 测试）；真实隧道无端口时与 $host 等价
+      # $http_host keeps the original port (local http tests); on real tunnels without a port it equals $host
       proxy_set_header Host $http_host;
       # oauth2-proxy needs the original URI to redirect back after login
       proxy_set_header X-Auth-Request-Redirect $request_uri;
@@ -295,14 +305,15 @@ export function generateHostNginx(
     }
 
 `;
-  // oauth2-proxy 联动：域名验证文件 + 预登录设置页（免认证直达；return 200
-  // 支持 $host/$arg_rd 变量——回调地址按当前隧道域名实时渲染）。
+  // oauth2-proxy integration: domain verification files + a pre-login setup page
+  // (unauthenticated direct access; `return 200` supports $host/$arg_rd
+  // variables — the callback URL is rendered for the current tunnel domain).
   const setupBlock =
     !isOauth2 || !h.setup
       ? ""
       : h.setup.verification
           .map((v) => {
-            // 渲染前白名单校验（防 nginx 配置注入）——非法直接抛错
+            // Allowlist validation before rendering (prevents nginx config injection) — invalid entries throw
             validateSetupEntry(v);
             return `    location = ${v.path} {
       default_type text/plain;
@@ -314,7 +325,7 @@ export function generateHostNginx(
           .join("") +
         (h.setup.infoPath && h.setup.infoHtmlTemplate
           ? (() => {
-              // infoPath 同样只允许 URL 路径字符；模板不得含单引号/反斜杠
+              // infoPath is also restricted to URL path characters; the template must not contain single quotes/backslashes
               validateSetupEntry({ path: h.setup.infoPath, content: "x" });
               if (/['\\]/.test(h.setup.infoHtmlTemplate)) {
                 throw new Error("invalid oauth2 setup page template: no quotes/backslashes allowed");
@@ -327,12 +338,12 @@ export function generateHostNginx(
 `;
             })()
           : "");
-  // ── 登录信息按钮（loginInfoButton）：拼接 fab 注入 + 回显 location ──
-  // 仅 fwd-auth（portal/authelia）与 basic 生效——token/none 无会话语义。
-  // token 显式开启时忽略（CLI 层应已提示，这里 fail-quiet 不炸配置）。
+  // ── login info button (loginInfoButton): concatenated fab injection + whoami location ──
+  // Only effective for fwd-auth (portal/authelia) and basic — token/none have no session semantics.
+  // Ignored when token is explicitly on (the CLI should already have warned; fail quiet here instead of breaking the config).
   const fabOn = h.loginInfoButton === true && (isFwd || authMode === "basic");
-  // cfg（basic/logoutUrl）在 writeHostFile 写 JS 文件时处理——注入的只是外链引用
-  // fab 注入与自定义 inject 拼接（自定义在前）；无自定义 inject 时 fab 单独成注入
+  // cfg (basic/logoutUrl) is handled in writeHostFile's JS file — only an external reference is injected
+  // The fab injection is concatenated with the user's inject (user inject first); without one it becomes the injection
   let injectRaw: string | GatewayInject | null = h.inject ?? null;
   if (fabOn && injectRaw == null) injectRaw = { html: loginFabScript(), position: "head" };
   else if (fabOn) {
@@ -341,13 +352,13 @@ export function generateHostNginx(
       const fabHtml = loginFabScript();
       injectRaw = inj.position === "head"
         ? { ...inj, html: inj.html + fabHtml }
-        : { ...inj, html: fabHtml + inj.html }; // prepend：fab 放最前（浏览器允许 <script> 先于内容）
+        : { ...inj, html: fabHtml + inj.html }; // prepend: fab goes first (browsers allow <script> before content)
     }
   }
-  // 回显端点：__st_auth__ —— fwd-auth proxy 到 authz?who=1；basic 空文件+头
+  // whoami endpoint: __st_auth__ — fwd-auth proxies to authz?who=1; basic serves an empty file + header
   let whoServer = "";
   if (fabOn) {
-    // fab JS 静态文件 serve（浏览器可拉：无敏感数据，纯组件代码 + 静态常量）
+    // Serve the fab JS as a static file (browser-fetchable: no sensitive data, just component code + static constants)
     whoServer = `    location = ${FAB_JS_PATH} {
       alias ${nginxRoot}/fabjs/__st_fab__.js;
       default_type application/javascript;
@@ -356,7 +367,7 @@ export function generateHostNginx(
 
 `;
     if (isFwd) {
-      whoServer += `    # 登录信息按钮数据源：已认证请求回显用户名（JSON，portal；authelia 透传头）
+      whoServer += `    # Login info button data source: authenticated requests echo the username (JSON, portal; authelia forwards headers)
     location = /__st_auth__ {
       auth_request /${authzPath};
       proxy_pass http://127.0.0.1:${authPort}/${authzPath}?who=1;
@@ -370,8 +381,8 @@ export function generateHostNginx(
 
 `;
     } else {
-      // basic：空体 200 + 用户名头
-      whoServer += `    # 登录信息按钮数据源（basic）：空体 200 + 用户名头
+      // basic: empty body 200 + username header
+      whoServer += `    # Login info button data source (basic): empty body 200 + username header
     location = /__st_auth__ {
       auth_basic "service-tunnels${h.site ? " " + h.site : ""}";
       auth_basic_user_file ${htpasswdFile};
@@ -385,25 +396,29 @@ export function generateHostNginx(
     }
   }
 
-  // ── 静态响应注入（tunnel nginx 路径，类似 proxy 的 transformResponse）──
-  // 只作用于 text/html 且仅主页面导航（Sec-Fetch-Mode: navigate /
-  // nested-navigate 或老客户端无该头；XHR/fetch/子资源请求不注入）——避免
-  // 把用户后加载的模板片段/文件注坏。head 用 sub_filter（替换串是 map 变量：
-  // 非导航请求 → 恒等 </head> 不注入）；prepend 用 add_before_body + 内部
-  // location 按请求切到空响应（return 200 ''）。
-  // 注入指令放在 location / 与 bypass 白名单 location（nginx location /
-  // 是前缀匹配——/target.html、/a/b/c 等所有直接导航页面都会命中并注入；
-  // provider 登录页/authz/setup 不注入）。
+  // ── static response injection (tunnel nginx path; similar to the proxy's transformResponse) ──
+  // Only touches text/html main-navigation responses (Sec-Fetch-Mode: navigate /
+  // nested-navigate, or old clients without the header; XHR/fetch/subresources are
+  // not injected) — so lazily loaded template fragments/files are never corrupted.
+  // head uses sub_filter (the replacement is a map variable: non-navigation
+  // requests → identity `</head>`, no injection); prepend uses add_before_body
+  // plus an internal location that switches to an empty response per request
+  // (`return 200 ''`).
+  // The injection directives live in `location /` and the bypass allowlist
+  // locations (nginx `location /` is a prefix match — /target.html, /a/b/c and
+  // every other direct navigation hits it and gets injected; provider login
+  // pages/authz/setup are not injected).
   const inject = normalizeInject(injectRaw);
-  let injectMap = ""; // http 级（conf.d 文件是 http include，map 可放）
-  let injectServer = ""; // server 级（prepend 的内部 location）
-  let injectLoc = ""; // location / 级（sub_filter / add_before_body）
+  let injectMap = ""; // http level (conf.d files are http includes, maps go here)
+  let injectServer = ""; // server level (prepend's internal location)
+  let injectLoc = ""; // location / level (sub_filter / add_before_body)
   if (inject?.position === "prepend") {
     const v = injectVarName(h.host, "p");
     const uri = `/__st_inj_${h.host}.html`;
     const emptyUri = `/__st_empty_${h.host}.html`;
-    // 拼接键：Sec-Fetch-Mode + X-Requested-With 一次判完（精确键优先，
-    // 正则键兜底老式 XHR；无头请求 → default 0 = 注入，兼容 curl/老浏览器）
+    // Combined key: Sec-Fetch-Mode + X-Requested-With decided in one go (exact
+    // keys first, a regex key catches legacy XHR; header-less requests → default
+    // 0 = inject, which keeps curl/old browsers working)
     injectMap = `map $http_sec_fetch_mode$http_x_requested_with $${v} {
   default 0;
   cors 1;
@@ -413,7 +428,7 @@ export function generateHostNginx(
 }
 
 `;
-    injectServer = `    # 响应注入（prepend：仅主页面导航的 text/html；XHR/fetch/子资源不注入）
+    injectServer = `    # Response injection (prepend: text/html main navigation only; XHR/fetch/subresources are not injected)
     location = ${uri} {
       internal;
       default_type text/html;
@@ -427,14 +442,14 @@ export function generateHostNginx(
     }
 
 `;
-    injectLoc = `      # 上游压缩会破坏注入的流式语义，统一要未压缩响应
+    injectLoc = `      # Upstream compression breaks the streaming semantics of injection; always request an uncompressed response
       add_before_body ${uri};
       proxy_set_header Accept-Encoding "";
 `;
   } else if (inject) {
     const v = injectVarName(h.host, "h");
-    // default（含 navigate/无头 curl/老浏览器）→ 注入；cors/no-cors/same-origin
-    // 与老式 XHR（正则键）→ 恒等 </head>（不注入）。
+    // default (including navigate/header-less curl/old browsers) → inject;
+    // cors/no-cors/same-origin and legacy XHR (regex key) → identity `</head>` (no injection).
     injectMap = `map $http_sec_fetch_mode$http_x_requested_with $${v} {
   default ${nginxQuote(inject.html + "</head>")};
   cors '</head>';
@@ -444,20 +459,22 @@ export function generateHostNginx(
 }
 
 `;
-    injectLoc = `      # 响应注入（head：仅主页面导航的 text/html 在 </head> 前插入；
-      # XHR/fetch/子资源不注入——map 恒等 </head>）
+    injectLoc = `      # Response injection (head: insert before </head> for text/html main navigation only;
+      # XHR/fetch/subresources are not injected — the map is the identity '</head>')
       sub_filter '</head>' '$${v}';
       sub_filter_once on;
       sub_filter_types text/html;
-      # sub_filter 无法匹配 gzip 内容——统一要未压缩响应
+      # sub_filter cannot match gzip content — always request an uncompressed response
       proxy_set_header Accept-Encoding "";
 `;
   }
-  // 注入后重压回 gzip：nginx 过滤器链数据流向为 addition → sub_filter →
-  // … → gzip → copy → chunked → write——gzip 压的是注入完成的合并输出，
-  // 不会注坏也不会双重压缩（上游已 identity；客户端未带 Accept-Encoding
-  // 时 nginx 自动跳过）。gzip_types 默认含 text/html，这里补齐被剥离压缩的
-  // 常见文本子资源。
+  // Re-compress to gzip after injection: in nginx's filter chain data flows
+  // addition → sub_filter → … → gzip → copy → chunked → write, so gzip
+  // compresses the merged, injected output — no corruption and no double
+  // compression (upstream is already identity; when the client sends no
+  // Accept-Encoding nginx skips compression). gzip_types already includes
+  // text/html by default; add the common text subresources whose compression
+  // was stripped.
   if (inject && inject.recompress !== false) {
     injectLoc += `      gzip on;
       gzip_proxied any;
@@ -465,10 +482,12 @@ export function generateHostNginx(
       gzip_types text/css application/javascript application/json image/svg+xml text/plain;
 `;
   }
-  // 认证放行白名单：不带 auth_request 的 location，直接转发应用（前缀匹配，
-  // nginx 最长前缀优先 → 覆盖 location / 的 auth_request）。同样带注入（
-  // 白名单路径的 HTML 页面也是直接请求的页面）。
-  // app 上游地址按 targetHost 走（app 只绑 ::1 时 proxy_pass 指到 [::1]）。
+  // Auth bypass allowlist: locations without auth_request that forward straight
+  // to the app (prefix match, nginx's longest prefix wins → overrides the
+  // auth_request in `location /`). They also get injection (HTML pages on
+  // allowlisted paths are direct navigation pages too).
+  // The app upstream follows targetHost (when the app only binds ::1,
+  // proxy_pass targets [::1]).
   const appUpstream = `${h.scheme === "https" ? "https" : "http"}://${bracketHost(h.targetHost ?? "127.0.0.1")}:${h.port}`;
   const bypassBlock = (h.bypassPaths ?? [])
     .map((p) => {
@@ -546,14 +565,19 @@ http {
   access_log ${nginxRoot}/access.log;
   client_max_body_size 0;
   proxy_buffering off;
-  # nginx 四类临时文件（响应缓冲/请求体缓冲/fastcgi/uwsgi/scgi）编译默认都指向
-  # /var/lib/nginx/*（只有系统 root nginx 可写）——我们以普通用户跑，不指自己
-  # 的目录会在 [crit] Permission denied 处直接断流/500：
-  #   proxy_temp:      上游响应超内存 buffer 时落盘（大文件 + 慢客户端如隧道
-  #                    edge 流控必现：6.4MB 模型稳定截断在 ~2.5-3MB）
-  #   client_body_temp: 请求体超 client_body_buffer(默认 8k/16k) 时落盘（大
-  #                    POST 必现 500：face 验证 ~12KB 加密向量表单）
-  #   fastcgi/uwsgi/scgi_temp: 本网关不用，但编译默认路径同病，一并指过来。
+  # nginx's four temp-file families (response buffering / request body /
+  # fastcgi / uwsgi / scgi) all default to /var/lib/nginx/* at compile time
+  # (writable only by a system root nginx) — we run as a normal user, and
+  # leaving them there kills the stream with [crit] Permission denied / 500:
+  #   proxy_temp:      upstream responses larger than the in-memory buffer
+  #                    spill to disk (inevitable for big files + slow clients
+  #                    such as a throttled tunnel edge: a 6.4MB model reliably
+  #                    truncates at ~2.5-3MB)
+  #   client_body_temp: request bodies above client_body_buffer (8k/16k by
+  #                    default) spill to disk (large POSTs always 500: face
+  #                    verification posts a ~12KB encrypted vector form)
+  #   fastcgi/uwsgi/scgi_temp: unused by this gateway, but the compiled-in paths
+  #                    have the same problem, so they are redirected too.
   proxy_temp_path ${nginxRoot}/proxy_temp;
   client_body_temp_path ${nginxRoot}/client_body_temp;
   fastcgi_temp_path ${nginxRoot}/fastcgi_temp;
@@ -648,7 +672,7 @@ export class GatewayController {
   /** Default auth mode/basePath/htpasswd (per-host values win). */
   #authMode: GatewayAuthMode = "forward-auth";
   #htpasswdFile = "";
-  /** 注入能力探测缓存（sub_filter / add_before_body 是否可用）。 */
+  /** Injection capability probe cache (whether sub_filter / add_before_body are available). */
   #injectCaps: { sub: boolean; addition: boolean } | null = null;
 
   constructor(opts: GatewayControllerOptions) {
@@ -722,7 +746,7 @@ export class GatewayController {
     for (const d of ["proxy_temp", "client_body_temp", "fastcgi_temp", "uwsgi_temp", "scgi_temp"]) {
       mkdirSync(join(this.#nginxRoot, d), { recursive: true });
     }
-    // 登录信息按钮（basic 模式回显端点）：空文件作 200 响应体
+    // Login info button (basic-mode whoami endpoint): an empty file as the 200 response body
     mkdirSync(join(this.#nginxRoot, "empty"), { recursive: true });
     writeFileSync(join(this.#nginxRoot, "empty", "__st_auth__"), "", "utf8");
     mkdirSync(join(this.#nginxRoot, "conf.d"), { recursive: true });
@@ -741,17 +765,18 @@ export class GatewayController {
     execFileSync(bin, ["-t", "-c", confPath], { stdio: "ignore" });
   }
 
-  /** 探测 nginx 二进制的注入模块能力（一次性，缓存）：用含目标指令的临时
-   *  配置跑 `nginx -t`。缺模块时报错在 registerHost 时立刻暴露（而非
-   *  writeConfig 时炸掉整个网关）。sub_filter 是标准构建默认模块；
-   *  add_before_body 需要 --with-http_addition_module（精简构建可能缺）。 */
+  /** Probes the nginx binary's injection-module capabilities (once, cached): runs
+   *  `nginx -t` against a temporary config containing the target directives. A
+   *  missing module then fails immediately at registerHost (instead of blowing up
+   *  the whole gateway in writeConfig). sub_filter ships in standard builds;
+   *  add_before_body needs --with-http_addition_module (slim builds may lack it). */
   async #probeInjectCaps(): Promise<{ sub: boolean; addition: boolean }> {
     if (this.#injectCaps) return this.#injectCaps;
     const bin = await this.resolveNginx();
     const root = join(this.#nginxRoot, "inject-probe");
     mkdirSync(root, { recursive: true });
-    // nginx -t 会真实 bind listen 端口：用空闲高位端口（特权端口 <1024
-    // 非 root 直接 EACCES，占用的高位端口会误报 EADDRINUSE）。
+    // nginx -t actually binds the listen port: use a free high port (ports < 1024
+    // are EACCES for non-root, and a port in use would misreport EADDRINUSE).
     const listenPort = await pickFreePort();
     const probe = (body: string): boolean => {
       const conf = [
@@ -760,7 +785,7 @@ export class GatewayController {
         `error_log ${root}/error.log crit;`,
         "events {}",
         "http {",
-        "  access_log off;", // 默认 /var/log/nginx/access.log 非 root 不可写 → -t 失败
+        "  access_log off;", // the default /var/log/nginx/access.log is not writable for non-root → -t fails
         "  server {",
         `    listen 127.0.0.1:${listenPort};`,
         body,
@@ -799,16 +824,17 @@ export class GatewayController {
       htpasswdFile: h.htpasswdFile,
     });
     writeFileSync(join(this.#nginxRoot, "conf.d", `${h.host}.conf`), body, "utf8");
-    // prepend 模式：把注入 HTML 写入 nginx 静态文件（add_before_body 子请求
-    // 读取；host 已 sanitize，文件名安全）。
+    // prepend mode: write the injected HTML to an nginx static file (read by the
+    // add_before_body subrequest; the host is sanitized, so the filename is safe).
     const inj = normalizeInject(h.inject);
     if (inj?.position === "prepend") {
       mkdirSync(join(this.#nginxRoot, "inject"), { recursive: true });
       writeFileSync(join(this.#nginxRoot, "inject", `__st_inj_${h.host}.html`), inj.html, "utf8");
     }
-    // 登录信息按钮：fab JS 写静态文件（map 参数长度限制 → 外链；见 user-fab.ts）。
-    // cfg：basic 标记 + authelia 风格 logoutUrl（basePath/logout；portal 的
-    // 回显 JSON 自带 logoutUrl 会覆盖静态值）。
+    // Login info button: the fab JS is written to a static file (map parameter
+    // length limits → external reference; see user-fab.ts).
+    // cfg: basic marker + authelia-style logoutUrl (basePath/logout; portal's
+    // whoami JSON carries its own logoutUrl, which overrides the static value).
     if (h.loginInfoButton === true) {
       mkdirSync(join(this.#nginxRoot, "fabjs"), { recursive: true });
       const cfg: { logoutUrl?: string; basic?: boolean } = {};
@@ -849,19 +875,20 @@ export class GatewayController {
     const safe = this.#sanitizeHost(host);
     const inject = normalizeInject(auth?.inject);
     if (inject) {
-      // 能力探测（一次性，缓存）：缺模块时在 registerHost 立刻报错，而不是
-      // 让 writeConfig/nginx -t 炸掉整个网关。head 需要 sub_filter（标准构建
-      // 默认有）；prepend 需要 addition 模块（--with-http_addition_module，
-      // 部分精简构建/nginx-core 缺失）。
+      // Capability probe (once, cached): a missing module fails right here in
+      // registerHost instead of letting writeConfig/nginx -t blow up the whole
+      // gateway. head needs sub_filter (present in standard builds); prepend needs
+      // the addition module (--with-http_addition_module, missing in some slim
+      // builds/nginx-core).
       const caps = await this.#probeInjectCaps();
       if (inject.position === "prepend") {
         if (!caps.addition) {
           throw new Error(
-            `inject prepend on host ${safe}: nginx 缺 addition 模块（add_before_body，需 --with-http_addition_module）——改用 head 模式（position: "head"）或安装完整 nginx`,
+            `inject prepend on host ${safe}: nginx is missing the addition module (add_before_body needs --with-http_addition_module) — switch to head mode (position: "head") or install the full nginx`,
           );
         }
       } else if (!caps.sub) {
-        throw new Error(`inject on host ${safe}: nginx 缺 sub_filter 模块（ngx_http_sub_filter_module）——无法注入，请安装完整 nginx`);
+        throw new Error(`inject on host ${safe}: nginx is missing the sub_filter module (ngx_http_sub_filter_module) — cannot inject; install the full nginx`);
       }
     }
     this.#hosts.set(safe, {
@@ -889,7 +916,7 @@ export class GatewayController {
     const safe = this.#sanitizeHost(host);
     this.#hosts.delete(safe);
     rmSync(join(this.#nginxRoot, "conf.d", `${safe}.conf`), { force: true });
-    // 清理该 host 的注入文件（prepend 模式落盘的静态文件）
+    // Clean up this host's injection files (static files written by prepend mode)
     rmSync(join(this.#nginxRoot, "inject", `__st_inj_${safe}.html`), { force: true });
     await this.#restart();
   }

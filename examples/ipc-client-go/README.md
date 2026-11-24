@@ -1,28 +1,28 @@
-# ipc-client-go — daemon IPC 最小客户端（L3 参考实现）
+# ipc-client-go — minimal daemon IPC client (L3 reference implementation)
 
-用任意语言直接对接 service-tunnels daemon 的 JSON-RPC（无需 Node/JS）：
-unix socket 上一行一个 JSON 请求/响应。协议全量规范见
-`docs/adaptation-kit.md §3`（寻址 / 帧格式 / 方法目录 / 安全边界）。
+Talk to the service-tunnels daemon's JSON-RPC directly from any language (no Node/JS needed):
+one JSON request/response per line over a unix socket. The full protocol spec lives in
+`docs/adaptation-kit.md §3` (addressing / framing / method catalogue / security boundary).
 
-## 构建与运行
+## Build and run
 
 ```bash
 go build .
-./ipc-client-go ping                       # 连通性（需先 `sts daemon start`）
-./ipc-client-go -port 5173 -tunnel cloudflared -auth auto expose   # 暴露
-./ipc-client-go tunnels                     # 列出隧道（含 url）
+./ipc-client-go ping                       # connectivity (requires `sts daemon start`)
+./ipc-client-go -port 5173 -tunnel cloudflared -auth auto expose   # expose
+./ipc-client-go tunnels                     # list tunnels (including url)
 ```
 
-## 接入点
+## Integration points
 
-- 地址：`<cacheDir>/state.json → daemon.ipc`（默认 `~/.cache/service-tunnels/state.json`）
-- 请求：`{"id":1,"method":"expose","params":{...}}\n`
-- 响应：`{"id":1,"result":{...}}\n` 或 `{"id":1,"error":"..."}\n`
-- Windows：`tcp://127.0.0.1:<port>` + HTTP POST + `x-service-tunnels-auth` 头
-  （本示例只演示 POSIX unix socket 路径）
+- Address: `<cacheDir>/state.json → daemon.ipc` (default `~/.cache/service-tunnels/state.json`)
+- Request: `{"id":1,"method":"expose","params":{...}}\n`
+- Response: `{"id":1,"result":{...}}\n` or `{"id":1,"error":"..."}\n`
+- Windows: `tcp://127.0.0.1:<port>` + HTTP POST + the `x-service-tunnels-auth` header
+  (this example only demonstrates the POSIX unix-socket path)
 
-## 安全边界（客户端须知）
+## Security boundary (what clients must know)
 
-- `type:"command"` 隧道必须显式 `dangerous:true`；
-- auth none 在主机禁止时被拒（sticky 开关）；
-- `autheliaReloadCmd` 等 operator-only 参数不可过 IPC。
+- `type:"command"` tunnels require an explicit `dangerous:true`;
+- auth none is rejected when the host forbids it (sticky switch);
+- Operator-only parameters such as `autheliaReloadCmd` cannot cross IPC.

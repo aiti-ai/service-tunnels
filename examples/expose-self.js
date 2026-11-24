@@ -16,6 +16,6 @@ server.listen(0, "127.0.0.1", async () => {
 
   const st = createServiceTunnels();                   // 全部默认目录
   const res = await st.auth.expose(port, { auth: "portal" });  // portal 认证（防路人）
-  console.log("公网 URL:", res.url ?? "（无 URL）");
+  console.log("Public URL:", res.url ?? "(no URL)");
   // 保持进程存活，Ctrl+C 退出
 });

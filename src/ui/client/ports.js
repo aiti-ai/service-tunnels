@@ -31,7 +31,7 @@ function renderPorts(){
     html+='</div>';
   }
   if(!ports.length){
-    // L-k 空态引导：给下一步（起一个本地服务）
+    // L-k empty-state guidance: point at the next step (start a local service)
     html+='<div class="empty"><div style="font-size:26px;margin-bottom:6px">🔍</div><p>'+esc(tr('ui.ports.none'))+'</p>'
       +'<p class="hint" style="margin-top:8px;line-height:1.8">'+esc(tr('ui.ports.noneGuide'))+'</p></div>';
   } else {
@@ -39,14 +39,14 @@ function renderPorts(){
       const open=state.expanded.has(s.port);
       const exs=exposeForPort(s.port);
       const urls=exs.flatMap((e)=>[(e.localUrl?{u:e.localUrl,l:tr('ui.ports.proxyLocal')+' '+esc(e.name),n:e.name}:null),(e.baseUrl?{u:e.baseUrl,l:tr('ui.ports.proxyDomain')+' '+esc(e.name),n:e.name}:null),(e.domainUrl?{u:e.domainUrl,l:tr('ui.ports.proxyDomain')+' '+esc(e.name),n:e.name}:null)].filter(Boolean));
-      // 服务识别：用户 label（人工事实）> HTTP 探测 title；tooltip 附探测元信息
+      // Service identification: user label (human fact) > HTTP-probed title; the tooltip carries probe metadata
       const id=s.identity||{};
       const isHttp=id.protocol&&id.protocol!=='tcp';
       const idMeta=isHttp?[id.protocol+(id.status?' '+id.status:''),id.server].filter(Boolean).join(' · '):'';
       const tooltip=[(id.label&&id.title)?tr('ui.ports.detected')+': '+id.title:null,idMeta].filter(Boolean).join(' · ');
-      // title/server 等来自对端响应，不可信——整串 esc 后再进 HTML 属性
+      // title/server come from the peer's response and are untrusted — escape the whole string before putting it in an HTML attribute
       const tooltipAttr=tooltip?' title="'+esc(tooltip)+'"':'';
-      // favicon 来自对端响应——src 必须过 esc + 协议白名单（http/https/站内相对路径），防属性逃逸
+      // favicon also comes from the peer — src must pass esc + a protocol allowlist (http/https/site-relative), preventing attribute escape
       const safeFav=typeof id.favicon==='string'&&(/^(https?:)?\/\//.test(id.favicon)||id.favicon.startsWith('/'))?id.favicon:null;
       const icon=safeFav?('<img class="svc-icon" src="'+esc(safeFav)+'" alt="" loading="lazy"'+tooltipAttr+'>'):"";
       const svcName=id.label||id.title;
@@ -107,13 +107,13 @@ function exposeForm(port){
   const sites=(st.sites||[]).map((x)=>x.name);
   const siteOpts=['default'].concat(sites.filter((x)=>x!=='default'));
   const defAuth=st.defaultProvider||'portal';
-  // protocol/auth 默认持久化到 state（detect 结果不被 10s 轮询重置）
+  // protocol/auth defaults persist to state (detect results are not reset by the 10s poll)
   const protoDef=state.protoDetect[port]||'auto';
   const authDef=state.authDefault||(protoDef==='tcp'?'ssh':defAuth);
-  // sel: def===undefined → 首项占位(无默认)；否则默认选中 def
+  // sel: def===undefined → first entry is a placeholder (no default); otherwise def is selected
   const sel=(id,opts,def)=>'<select id="'+id+'">'+(def===undefined?'<option value="">'+esc(tr('ui.ports.selectHint'))+'</option>':'')+opts.map((o)=>'<option value="'+o.value+'"'+((def!==undefined&&o.value===def)?' selected':'')+'>'+esc(o.label||o.value)+'</option>').join('')+'</select>';
   const ov=(v)=>({value:v});
-  // 顺序: protocol(auto detect) → mode(tunnel) → tunnel(无默认) → auth(协议联动) → site → 2FA(two_factor)
+  // Order: protocol(auto detect) → mode(tunnel) → tunnel(no default) → auth(protocol-linked) → site → 2FA(two_factor)
   return '<div class="form-grid" style="margin-bottom:8px">'
     +fld('protocol','<div id="exp-protocol-wrap">'+sel('exp-protocol',[{value:'auto',label:tr('ui.ports.protoAuto')}].concat(['http','https','tcp'].map(ov)),protoDef)+'</div>')
     +fld('mode',sel('exp-mode',['tunnel','proxy','both','portmap','ipv6'].map(ov),'tunnel'))
@@ -156,7 +156,7 @@ function schemaFields(specs){
     const hint=s.description?'<div class="hint">'+esc(s.description)+'</div>':'';
     let input;
     if(s.fixed){
-      // 固定参数(provider 名/端点等): 只读回显, 值随提交
+      // Fixed parameters (provider name/endpoints etc.): read-only echo, the value is submitted as-is
       input='<input type="text" data-k="'+esc(s.key)+'" value="'+esc(s.value||s.default||'')+'" disabled title="'+esc(tr('ui.ports.fixedHint'))+'" style="opacity:.75;cursor:not-allowed">';
     } else if(s.options&&s.options.length){
       input='<select data-k="'+esc(s.key)+'">'+s.options.map((o)=>'<option value="'+esc(o.value)+'">'+esc(o.label||o.value)+'</option>').join('')+'</select>';
@@ -173,7 +173,7 @@ function schemaFields(specs){
 // exposed globals used by inline onclick
 window.rowKey=(e,p)=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();togglePort(p);}};
 window.togglePort=(p)=>{if(state.expanded.has(p))state.expanded.delete(p);else state.expanded.add(p);state._exposePort=p;renderTab();setTimeout(afterExposeFormMount,0);};
-// 服务重命名（L-i modal 化）：预填当前 label；「清除」与「保存」分立（留空=清除语义）
+// Service rename (L-i modal): prefills the current label; "Clear" and "Save" are separate (empty = clear semantics)
 window.renameService=(port)=>{
   const cur=((((state.live||{}).ports)||[]).find((p)=>p.port===port)||{}).identity?.label||'';
   openModal('<h3>'+esc(tr('ui.ports.rename'))+' · <span class="mono">'+port+'</span></h3>'
@@ -210,7 +210,7 @@ window.showExposeDetail=async(name)=>{
       }catch(err){/* logs-list best-effort */}
     }
     const links=[e.url,e.localUrl,e.baseUrl,e.domainUrl,e.loginUrl].filter(Boolean);
-    // L-c: portmap / ipv6 详情（记录自带数据，纯展示）
+    // L-c: portmap / ipv6 details (data carried by the record, display only)
     const pm=e.portmap&&modeOf(e)==='portmap'?e.portmap:null;
     const ip6=e.ipv6&&modeOf(e)==='ipv6'?e.ipv6:null;
     openModal('<h3>'+esc(e.name)+' · <span class="mono">127.0.0.1:'+e.port+'</span></h3>'
@@ -231,7 +231,7 @@ window.showExposeDetail=async(name)=>{
       +'<button class="btn" onclick="closeModal()">'+esc(tr('ui.close'))+'</button></div>');
   }catch(err){toast(String(err),true);}
 }
-// portmap 租约剩余（leaseSeconds - 已运行时长；无 startedAt 显示全额）
+// portmap lease remaining (leaseSeconds - elapsed; without startedAt show the full amount)
 function leaseLeft(e){
   const total=e.portmap&&e.portmap.leaseSeconds;
   if(!total)return '—';
@@ -246,9 +246,9 @@ window.showLogFile=async(path)=>{
     openModal('<h3>'+esc(path.split('/').pop())+'</h3><pre class="log" style="max-height:60vh">'+esc(d.access||'(empty)')+'</pre><div class="actions" style="margin-top:10px"><div class="spacer"></div><button class="btn" onclick="closeModal()">'+esc(tr('ui.close'))+'</button></div>');
   }catch(err){toast(String(err),true);}
 };
-let authManual=false; // 用户手动改过 auth → 协议联动不再覆盖
+let authManual=false; // the user changed auth manually → protocol linking no longer overrides it
 function afterExposeFormMount(){refreshTunnelParams();renderAuthParams();syncProviderFields();syncModeFields();detectPortProtocol(state._exposePort||0);loadPresets();}
-// mode 联动: tunnel/both 显示隧道选择; ipv6 显示候选下拉（懒加载）; portmap 显示路由器映射参数区
+// mode linking: tunnel/both show the tunnel selector; ipv6 shows the candidate dropdown (lazy-loaded); portmap shows the router mapping parameters
 function syncModeFields(){
   const sel=document.getElementById('exp-mode');if(!sel)return;
   const mode=sel.value;
@@ -258,10 +258,10 @@ function syncModeFields(){
   if(tunnelWrap)tunnelWrap.style.display=(mode==='tunnel'||mode==='both')?'':'none';
   if(ipv6Wrap){ipv6Wrap.style.display=(mode==='ipv6')?'':'none';if(mode==='ipv6')loadIpv6Candidates();}
   if(pmWrap)pmWrap.style.display=(mode==='portmap')?'':'none';
-  // tunnel-param 区域: 非 tunnel/both 清空
+  // tunnel-param area: cleared when the mode is not tunnel/both
   if(mode!=='tunnel'&&mode!=='both'){const el=document.getElementById('exp-tunnel-params');if(el)el.innerHTML='';}
 }
-// ── portmap 路由器探测（L-a）：结果 toast + 表单 hint（CGNAT→建议 tunnel/ipv6）──
+// ── portmap router probe (L-a): toast with the result + form hint (CGNAT → suggest tunnel/ipv6) ──
 window.probeRouter=async()=>{
   const btn=document.getElementById('exp-pm-probe');const hint=document.getElementById('exp-pm-hint');
   if(btn){btn.disabled=true;btn.textContent='…';}
@@ -280,7 +280,7 @@ window.probeRouter=async()=>{
     toast(m,true);
   }finally{if(btn){btn.disabled=false;btn.textContent=tr('ui.portmap.probe');}}
 };
-// ── ipv6 候选地址（L-b）：/api/ipv6-addresses 懒加载 → select（auto 首项 + 候选 + 手输）──
+// ── IPv6 candidate addresses (L-b): /api/ipv6-addresses lazy load → select (auto first + candidates + manual entry) ──
 window.loadIpv6Candidates=async(force)=>{
   if(state.ipv6Cands&&!force)return;
   try{state.ipv6Cands=await api('/api/ipv6-addresses');}
@@ -324,7 +324,7 @@ function syncProviderFields(){
   renderAuthParams();
   if(hint)hint.textContent=ssh?tr('ui.ports.sshHint'):(v==='token'?tr('ui.ports.tokenHint'):'');
 }
-// auth 默认随协议: tcp → ssh; http/https/auto → defaultProvider(portal)
+// auth default follows the protocol: tcp → ssh; http/https/auto → defaultProvider(portal)
 function syncAuthDefault(){
   const prov=document.getElementById('exp-provider');if(!prov||authManual)return;
   const proto=document.getElementById('exp-protocol').value;
@@ -357,7 +357,7 @@ window.doExpose=async(port)=>{
   const mode=document.getElementById('exp-mode').value;
   const needsTunnel=(mode==='tunnel'||mode==='both');
   const tunnel=needsTunnel?document.getElementById('exp-tunnel').value:'';
-  // 必选校验: 仅 tunnel/both 需要 tunnel; protocol 默认 auto → 不传由库 detect
+  // Required-field check: only tunnel/both need a tunnel; protocol defaults to auto → not sent, the library detects
   const req=(v,n)=>{if(!v){toast(esc(n)+' '+tr('ui.ports.fieldRequired'),true);return false;}return true;};
   if(needsTunnel&&!req(tunnel,'tunnel'))return;
   const body={
@@ -365,12 +365,12 @@ window.doExpose=async(port)=>{
     provider:provider==='none'||provider==='ssh'?undefined:provider,
     auth:provider==='none'?false:true,
     site:document.getElementById('exp-site').value||'default',
-    // protocol 'auto' → 不传, 库 detectProtocol 自动判定
+    // protocol 'auto' → not sent; the library's detectProtocol decides
     ...(protocol&&protocol!=='auto'?{protocol}:{}),
     policy:document.getElementById('exp-policy').value||undefined,
   };
   if(needsTunnel)body.tunnel=tunnel;
-  // ipv6 模式: 入口地址（select 候选 / __manual 手输 / auto 缺省自动检测）
+  // ipv6 mode: entry address (select a candidate / __manual typing / auto = auto-detect)
   if(mode==='ipv6'){
     const sel6=document.getElementById('exp-ipv6-address');
     const v=sel6?sel6.value:'auto';
@@ -379,7 +379,7 @@ window.doExpose=async(port)=>{
     else if(v&&v!=='auto')addr=v;
     if(addr)body.ipv6={address:addr};
   }
-  // portmap 模式: 路由器映射参数（空值不传，走库默认）
+  // portmap mode: router mapping parameters (empty values are not sent, library defaults apply)
   if(mode==='portmap'){
     const pm={};
     const m=document.getElementById('exp-pm-method');if(m&&m.value&&m.value!=='auto')pm.method=m.value;
@@ -390,9 +390,9 @@ window.doExpose=async(port)=>{
   }
   if(ssh)body.provider='ssh';
   if(needsTunnel&&protocol==='tcp'){const tcp=(st.tunnelTcpSupport||[]);if(tcp.length&&!tcp.includes(tunnel)){toast(tr('ui.ports.tcpNotSupport'),true);return;}}
-  // tunnel / auth 参数分组
+  // tunnel / auth parameter groups
   const read=(root)=>{const o={};document.querySelectorAll(root+' [data-k]').forEach((el)=>{const v=el.value;if(v!=='')o[el.dataset.k]=el.type==='number'?Number(v):v;});return o;};
-  // TODO-2: 选中 preset 时,表单留空的字段用已存值(敏感字段不回显,提交时合并明文)
+  // TODO-2: with a preset selected, fields left empty use the stored value (sensitive fields are not echoed; plaintext is merged on submit)
   const mergePreset=async(kind,cur)=>{const n=kind==='tunnel'?state._tunnelPresetName:state._authPresetName;if(!n)return cur;const type=document.getElementById(kind==='tunnel'?'exp-tunnel':'exp-provider').value;try{const d=await api('/api/presets?kind='+kind+'&type='+encodeURIComponent(type)+'&name='+encodeURIComponent(n));if(d&&d.params){const out={...cur};for(const[k,v]of Object.entries(d.params)){if(!(k in out))out[k]=v;}return out;}}catch(e){}return cur;};
   const tp=needsTunnel?await mergePreset('tunnel',read('#exp-tunnel-params')):{};
   if(Object.keys(tp).length)body.tunnelParams=tp;
@@ -436,7 +436,7 @@ function presetSummary(params){
   const sec=Object.keys(params||{}).filter((k)=>/token|secret|password|key/i.test(k)).length;
   return plain+(sec?(plain?' · ':'')+sec+' 🔒':'');
 }
-// ── Presets (TODO-2): 参数变体栏（下拉选用/另存为/编辑/删除） ──────────────
+// ── Presets (TODO-2): parameter preset bar (select/save-as/edit/delete) ─────────────
 function presetBar(kind,type){
   if(!type)return '';
   const presets=(state.presets&&state.presets[kind+'Presets']&&state.presets[kind+'Presets'][type])||[];
@@ -455,7 +455,7 @@ window.applyPreset=async(kind,type)=>{
   try{
     const d=await api('/api/presets?kind='+kind+'&type='+encodeURIComponent(type)+'&name='+encodeURIComponent(name));
     if(!d||d.error){toast((d&&d.error)||tr('ui.ports.presetLoadFailed'),true);return;}
-    // 非敏感字段带入; 敏感字段留空 + placeholder 提示用已存值
+    // Non-sensitive fields are filled in; sensitive fields stay empty with a placeholder hinting the stored value is used
     const root=kind==='tunnel'?'exp-tunnel-params':'exp-auth-params';
     document.querySelectorAll('#'+root+' [data-k]').forEach((el)=>{
       const k=el.dataset.k;
@@ -496,7 +496,7 @@ window.loadPresets=async()=>{
   }catch(e){/* best-effort */}
 };
 document.addEventListener('change',(e)=>{
-  // expose 行按钮统一 data 属性 + 事件委托（name/path 含引号时不再进 onclick JS 上下文）
+  // Expose-row buttons use data attributes + event delegation (quotes in name/path never enter the onclick JS context)
 document.addEventListener('click',(ev)=>{
   const el=ev.target instanceof Element?ev.target.closest('[data-st-detail],[data-st-stop],[data-logfile]'):null;
   if(!el)return;
@@ -504,7 +504,7 @@ document.addEventListener('click',(ev)=>{
   else if(el.dataset.stStop!==undefined)stopExpose(el.dataset.stStop);
   else if(el.dataset.logfile!==undefined)showLogFile(el.dataset.logfile);
 });
-// 委托监听（元素级绑定会在 10s 轮询重渲染后丢失——exp-mode 联动曾因此失灵）
+// Delegated listeners (element-level bindings are lost when the 10s poll re-renders — the exp-mode linking broke because of this)
   if(e.target&&e.target.id==='exp-tunnel')refreshTunnelParams();
   if(e.target&&e.target.id==='exp-provider'){authManual=true;syncProviderFields();}
   if(e.target&&e.target.id==='exp-protocol')syncAuthDefault();

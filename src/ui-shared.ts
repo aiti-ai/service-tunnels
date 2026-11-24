@@ -1,30 +1,30 @@
 /**
- * ui-shared — 双端共享展示语义（库 `st ui` 与 pi-web 扩展共同消费）。
+ * ui-shared — display semantics shared by both consumers (the library's `st ui` and the pi-web extension).
  *
- * 无依赖纯函数 + 类型：modeOf / fmtAddr / fmtBytes / identityView /
- * ddnsBadge / netcheckEventView / adviceView。禁止 DOM / Node API / 网络访问
- * ——两端（浏览器与 Node）都必须能原样 import。
+ * Dependency-free pure functions + types: modeOf / fmtAddr / fmtBytes / identityView /
+ * ddnsBadge / netcheckEventView / adviceView. No DOM / Node API / network access
+ * — both sides (browser and Node) must be able to import it unchanged.
  *
- * 消费方式：
- *   - 库 UI：构建产物 dist/ui-shared.js 以 `<script type="module"
- *     src="/ui/shared.js">` 加载，模块顶层把全部导出挂到
- *     `window.__stShared`（下方 "browser mount" 段）；core.js 运行时优先取
- *     `window.__stShared`，缺失时回落本地实现（等价性由 test/ui-shared.test.mjs
- *     钉死，漂移即测试红）。
- *   - pi-web 扩展：`import { modeOf, identityView, … } from
+ * Consumption:
+ *   - library UI: the build artifact dist/ui-shared.js is loaded via `<script type="module"
+ *     src="/ui/shared.js">`; the module top level attaches every export to
+ *     `window.__stShared` (the "browser mount" section below); core.js prefers
+ *     `window.__stShared` at runtime and falls back to its local implementation when
+ *     missing (equivalence pinned by test/ui-shared.test.mjs, drift turns the test red).
+ *   - pi-web extension: `import { modeOf, identityView, … } from
  *     "service-tunnels/src/ui-shared.ts"`（package.json exports `./src/*.ts`）。
  *
- * i18n 约定：本模块不查任何语言表——人读文案一律返回 i18n key（`ui.doctor.*`
- * 等，权威表在 src/i18n.ts CATALOG），渲染端用各自的 tr()/translate() 查。
+ * i18n convention: this module never looks up any language table — human-readable copy always returns an i18n key
+ * (ui.doctor.* etc., authoritative table in src/i18n.ts CATALOG) and renderers translate it with their own tr()/translate().
  */
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 暴露条目
+// Expose entries
 // ─────────────────────────────────────────────────────────────────────────────
 
 export type ExposeMode = "tunnel" | "proxy" | "both" | "portmap" | "ipv6";
 
-/** mode 显示规则：记录自带 mode 优先；老记录按 name 前缀（ipv6:/proxy:）推断。 */
+/** Mode display rule: the record's own mode wins; old records are inferred from the name prefix (ipv6:/proxy:). */
 export function modeOf(e: { mode?: string; name?: string; tunnelType?: string } | null | undefined): string {
   if (e && e.mode) return e.mode;
   if (!e || !e.name) return "";
@@ -34,15 +34,15 @@ export function modeOf(e: { mode?: string; name?: string; tunnelType?: string } 
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 地址 / 字节格式化
+// Address / byte formatting
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** IPv6 字面量加方括号（含端口拼接前的地址部分）；IPv4 / 域名原样。 */
+/** Bracket an IPv6 literal (the address part, before any port is appended); IPv4/domains are unchanged. */
 export function fmtAddr(a: string): string {
   return a.includes(":") ? "[" + a + "]" : a;
 }
 
-/** 字节数人读（B/KB/MB/GB，一位小数；负数/非有限原样返回 "—"）。 */
+/** Human-readable byte count (B/KB/MB/GB, one decimal; negative/non-finite returned as "—"). */
 export function fmtBytes(n: number): string {
   if (!Number.isFinite(n) || n < 0) return "—";
   if (n >= 1073741824) return (n / 1073741824).toFixed(1) + " GB";
@@ -52,26 +52,26 @@ export function fmtBytes(n: number): string {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 端口识别（port-identity 探测结果的展示视图）
+// Port identification (display view of port-identity probe results)
 // ─────────────────────────────────────────────────────────────────────────────
 
 export interface IdentityView {
-  /** favicon URL（可直接进 <img src>；调用方负责 esc）。 */
+  /** favicon URL (safe for <img src>; the caller is responsible for escaping). */
   icon?: string;
-  /** 主行文本：用户 label > 探测 title（可能与 label 同值）。 */
+  /** Main-line text: user label > probed title (may equal the label). */
   title?: string;
-  /** 次级行/tooltip 元信息串：协议 + 状态码 + Server 头（"http 200 · nginx"）。 */
+  /** Secondary line/tooltip metadata string: protocol + status code + Server header ("http 200 · nginx"). */
   tooltip?: string;
-  /** 用户自定义 label 是否存在（true 时主行是人工事实，客户端可加样式）。 */
+  /** Whether a user-defined label exists (when true the main line is a human fact and clients may style it). */
   hasLabel?: boolean;
-  /** 探测到的原始 title（仅当 label 存在且与 title 不同时带回）——客户端可拼
-   *  「探测: {detected}」前缀进 tooltip。 */
+  /** Raw probed title (returned only when a label exists and differs) — clients can prepend
+   *  a "probed: {detected}" prefix into the tooltip. */
   detected?: string;
 }
 
 /**
- * port-identity 探测结果 → 展示视图（主行 label>title 规则、tooltip 拼装）。
- * 传入 undefined（无探测数据）返回空视图 {}，调用方回落进程名渲染。
+ * port-identity probe result → display view (main-line label>title rule, tooltip assembly).
+ * Passing undefined (no probe data) returns the empty view {} and callers fall back to the process name.
  */
 export function identityView(
   id: { label?: string; title?: string; favicon?: string; protocol?: string; status?: number; server?: string } | null | undefined,
@@ -95,7 +95,7 @@ export function identityView(
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// DDNS badge（exposes 记录的 ddns 注册结果列）
+// DDNS badge (the ddns registration result column of exposes records)
 // ─────────────────────────────────────────────────────────────────────────────
 
 export interface DdnsBadge {
@@ -103,7 +103,7 @@ export interface DdnsBadge {
   items: Array<{ type: string; ok: boolean }>;
 }
 
-/** expose.ddns → badge 数据（无 ddns / 无 actions 返回 null，调用方渲染 "-"）。 */
+/** expose.ddns → badge data (null when there is no ddns or no actions; the caller renders "-"). */
 export function ddnsBadge(
   ddns?: { profile?: string; actions?: Array<{ type: string; ok: boolean }> } | null,
 ): DdnsBadge | null {
@@ -114,17 +114,17 @@ export function ddnsBadge(
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// portmap 探测结果 → 表单 hint（双端同一段 if-else 的单源化）
+// portmap probe result → form hint (single source for the same if-else on both sides)
 // ─────────────────────────────────────────────────────────────────────────────
 
 export interface PortmapProbeView {
-  /** hint 文案键（ui.portmap.probe*，权威表在 CATALOG）。 */
+  /** Hint copy key (ui.portmap.probe*, authoritative table in CATALOG). */
   key: string;
-  /** true = 结论不利于 portmap（CGNAT/路由器不支持）→ 渲染端着色提示。 */
+  /** true = the verdict is unfavourable for portmap (CGNAT/router unsupported) → renderers highlight it. */
   bad: boolean;
 }
 
-/** probePortmap 报告 → hint 键与语气（CGNAT > 公网直连 > UPnP > PCP > 不支持）。 */
+/** probePortmap report → hint key and tone (CGNAT > public direct > UPnP > PCP > unsupported). */
 export function portmapProbeView(
   report: { ipClass?: string; upnp?: { ok?: boolean }; pcp?: { ok?: boolean } } | null | undefined,
 ): PortmapProbeView {
@@ -137,23 +137,23 @@ export function portmapProbeView(
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// doctor（netcheck）事件渲染 — 双端同构（契约冻结：键名 ui.doctor.ev.<type>）
+// doctor (netcheck) event rendering — identical on both sides (frozen contract: key names ui.doctor.ev.<type>)
 // ─────────────────────────────────────────────────────────────────────────────
 
 export type NetcheckTone = "ok" | "bad" | "dim" | "warn";
 
 export interface NetcheckEventView {
   icon: string;
-  /** i18n key（ui.doctor.ev.<type>）；渲染端查各自语言表。 */
+  /** i18n key (ui.doctor.ev.<type>); renderers look it up in their own language table. */
   textKey: string;
-  /** 插值参数（渲染端 {k} 替换）。 */
+  /** Interpolation parameters (the renderer substitutes {k}). */
   params?: Record<string, string>;
   tone: NetcheckTone;
 }
 
 /**
- * NetcheckEvent（docs/netcheck-design.md §5.1）→ 渲染视图。
- * 未知事件类型兜底 ui.doctor.ev.unknown（dim），双端行为一致。
+ * NetcheckEvent (docs/netcheck-design.md §5.1) → render view.
+ * Unknown event types fall back to ui.doctor.ev.unknown (dim); both sides behave identically.
  */
 export function netcheckEventView(ev: { type: string } & Record<string, unknown>): NetcheckEventView {
   switch (ev.type) {
@@ -187,17 +187,17 @@ export function netcheckEventView(ev: { type: string } & Record<string, unknown>
 }
 
 export interface AdviceCardView {
-  /** 排序分（score，调用方按此降序）。 */
+  /** Sort score (callers order by this descending). */
   rank: number;
-  /** 角标 i18n key：实测确认 ✓ / 单源未确认 / 未实测。 */
+  /** Badge i18n key: verified ✓ / single-source unconfirmed / untested. */
   badgeKey: string;
-  /** 角标语气（映射到双端各自的 ok/warn/dim 样式）。 */
+  /** Badge tone (mapped to each side's ok/warn/dim styling). */
   tone: NetcheckTone;
-  /** 建议条目 id（透传，客户端锚定用）。 */
+  /** Advice entry id (passed through, used by clients for anchoring). */
   key: string;
 }
 
-/** Advice（设计稿 §5.7）→ 卡片角标与排序数据（confirmed/untested 规则单源）。 */
+/** Advice (design doc §5.7) → card badge and sort data (single source for the confirmed/untested rules). */
 export function adviceView(a: { id?: string; score?: number; confidence?: string; confirmed?: boolean }): AdviceCardView {
   const score = typeof a.score === "number" && Number.isFinite(a.score) ? a.score : 0;
   const confirmed = !!a.confirmed;
@@ -208,8 +208,8 @@ export function adviceView(a: { id?: string; score?: number; confidence?: string
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// browser mount — dist/ui-shared.js 以 <script type="module"> 加载时把全部导出
-// 挂到 globalThis（core.js 经 window.__stShared 取用；Node 侧无 window，跳过）。
+// browser mount — when dist/ui-shared.js is loaded via <script type="module"> it attaches every export
+// to globalThis (core.js reads window.__stShared; the Node side has no window and skips this).
 // ─────────────────────────────────────────────────────────────────────────────
 
 const exportsTable = {

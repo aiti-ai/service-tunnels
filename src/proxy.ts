@@ -74,7 +74,7 @@ export function serviceHostRegex(suffixes: string[]): RegExp {
  */
 export function parseServiceHost(host: string | undefined, suffixes: string[]): ServiceHostMatch | null {
   if (!host) return null;
-  // hostnameOnly 处理 [ipv6]:port 与裸 host[:port]，不会被 split(":") 拆坏
+  // hostnameOnly handles [ipv6]:port and bare host[:port]; split(":") cannot break it
   const hostname = hostnameOnly(host);
   const re = serviceHostRegex(suffixes);
   const m = re.exec(hostname);
@@ -103,13 +103,13 @@ export function proxyTarget(port: number, path: string, host = "127.0.0.1"): str
 }
 
 export interface ProxySetup {
-  /** 域名所有权验证文件：IdP 会直接抓取 http://<host>/<path> 校验内容。免认证直达。 */
+  /** Domain ownership verification files: the IdP fetches http://<host>/<path> and checks the content. Served without auth. */
   verification: Array<{ path: string; content: string }>;
-  /** 预登录设置提示页路径（缺省关闭；oauth2-proxy 用 /oauth2-setup）。 */
+  /** Pre-login setup page path (off by default; oauth2-proxy uses /oauth2-setup). */
   infoPath?: string;
-  /** 设置页 HTML 模板（nginx $host/$arg_rd 变量形式；node proxy 自行替换）。 */
+  /** Setup page HTML template (nginx $host/$arg_rd variables; the node proxy substitutes them itself). */
   infoHtmlTemplate?: string;
-  /** 设置页 HTML 渲染（host + 原请求路径 → html）。 */
+  /** Setup page HTML rendering (host + original request path → html). */
   infoHtml?: (host: string, next: string) => string;
 }
 
@@ -131,10 +131,10 @@ export interface ProxyAuth {
   /** Provider-owned path prefixes piped DIRECTLY to the provider port (no
    *  authz probe). oauth2-proxy's login/start/callback live under `/oauth2`. */
   providerPaths?: string[];
-  /** 认证放行白名单（URL 路径前缀）：命中则跳过认证直接转发应用（/health、
-   *  /metrics 等公开端点）。Node proxy 门禁在此放行。 */
+  /** Auth bypass allowlist (URL path prefixes): a match skips auth and forwards straight to the app (/health,
+   *  /metrics, …). The node proxy gate allows them here. */
   bypassPaths?: string[];
-  /** 免认证直达：域名验证文件 + 预登录设置页（oauth2-proxy 等 IdP 联动场景）。 */
+  /** Auth-free direct access: domain verification files + the pre-login setup page (oauth2-proxy and similar IdP integrations). */
   setup?: ProxySetup;
 }
 
@@ -158,10 +158,10 @@ export interface ProxySiteBackend {
   htpasswdFile?: string;
   /** per-site tokens file for the token gate (decision-API verification). */
   tokenFile?: string;
-  /** 该 vhost 真实服务的 base path(per-binding 覆盖全局 serviceBasePath)。 */
+  /** Base path of the real service behind this vhost (per-binding override of the global serviceBasePath). */
   serviceBasePath?: string;
-  /** 本地 app 上游监听地址(per-binding 覆盖全局 targetHost;app 只绑 ::1 时
-   *  指向 ::1)。决策 pipe/forward 用它选择上游地址。 */
+  /** Local app upstream listen address (per-binding override of the global targetHost; points at ::1 when
+   *  the app only binds ::1). The pipe/forward decision uses it to pick the upstream address. */
   targetHost?: string;
 }
 
@@ -194,17 +194,17 @@ export interface ProxyOptions {
   /** Strip this base path before forwarding (e.g. "/dev" → service sees "/"). */
   basePath?: string;
   /**
-   * IP:port 直连（mode portmap 的外部入口）——Host 为纯 IPv4 时按端口查
-   * open binding（见 ServiceHostResolveContext.allowIpDirect）。默认 false。
+   * IP:port direct access (the external entry point of mode portmap) — when Host is a bare IPv4, look up the open
+   * binding by port (see ServiceHostResolveContext.allowIpDirect). Default false.
    */
   allowIpDirect?: boolean;
-  /** transportPort → appPort（IP 直连映射；缺省时把 Host 端口当 app port）。 */
+  /** transportPort → appPort (IP-direct mapping; when absent the Host port is treated as the app port). */
   resolveIpDirectPort?: (transportPort: number) => number | null;
-  /** appPort → vhost 形式（IP 直连结果关联 vhost）。 */
+  /** appPort → vhost form (associates an IP-direct result with a vhost). */
   resolveIpDirectVhost?: (port: number) => string | null;
-  /** IP 直连专用 site 解析（允许命中 labeled binding，见 ServiceHostResolveContext）。 */
+  /** Site resolution dedicated to IP-direct access (may match labeled bindings; see ServiceHostResolveContext). */
   resolveIpDirectSite?: SiteResolver;
-  /** 真实服务的默认 base path(转发映射,见 mapServicePath)。 */
+  /** Default base path of the real service (forwarding map, see mapServicePath). */
   serviceBasePath?: string;
   /** Optional Basic password (empty = disabled). Open vhosts only. */
   password?: string;
@@ -254,10 +254,10 @@ export interface ProxyOptions {
   rootPid?: number;
   /** Force a fresh discovery scan per allow-list check (bypass TTL). */
   refresh?: boolean;
-  /** 内部可信客户端 token 旁路（见 ServiceHostResolveContext.verifyInternalToken）。
-   *  createServiceTunnels 自动 wire st.internal.verify；自建 transport 按需传入。 */
+  /** Internal trusted-client token bypass (see ServiceHostResolveContext.verifyInternalToken).
+   *  createServiceTunnels wires st.internal.verify automatically; custom transports pass it as needed. */
   verifyInternalToken?: (authorization: string | undefined) => boolean;
-  /** 进程凭证旁路（Linux，预留；见 ServiceHostResolveContext.verifyInternalProcess）。 */
+  /** Process-credential bypass (Linux, reserved; see ServiceHostResolveContext.verifyInternalProcess). */
   verifyInternalProcess?: (remoteAddress: string | undefined) => boolean;
   /** Log lines (default: no logging). */
   log?: (line: string) => void;
@@ -315,7 +315,7 @@ export interface ServiceHostResolveInput {
   cookie?: string;
   remoteAddress?: string;
   forwardedProto?: "http" | "https";
-  /** 请求实际到达的本地端口（DNAT 后 = transport 端口）。IP 直连映射键。 */
+  /** Local port the request actually arrived on (the transport port after DNAT). The IP-direct mapping key. */
   localPort?: number;
 }
 
@@ -328,55 +328,55 @@ export interface ServiceHostResolveContext {
   auth?: ProxyAuth;
   password?: string;
   basePath: string;
-  /** 真实服务的 base path(转发映射:URL 带 deployBasePath,服务端服务在 serviceBasePath)。 */
+  /** Base path of the real service (forwarding map: the URL carries deployBasePath, the service serves under serviceBasePath). */
   serviceBasePath?: string;
   /**
-   * IP:port 直连（mode portmap 的外部入口）：Host 为纯 IPv4 时按端口查
-   * open binding（enrollment/D4 与 auth 照常生效，仅 Host 匹配方式不同）。
-   * 只匹配 open binding——labeled/site 绑定需要域名语义，不适用。
-   * IP 无 DNS rebinding 面，安全模型不受影响。默认 false。
+   * IP:port direct access (the external entry point of mode portmap): when Host is a bare IPv4, look up the open
+   * binding by port (enrollment/D4 and auth apply as usual; only Host matching differs).
+   * Only open bindings match — labeled/site bindings need domain semantics and do not apply.
+   * An IP has no DNS-rebinding surface, so the security model is unaffected. Default false.
    *
-   * Host 端口是 proxy transport 端口（DNAT 后的内部端口），与 binding 的
-   * app port 不同——通过 resolveIpDirectPort 把 transportPort 映射回 appPort。
+   * The Host port is the proxy transport port (internal port after DNAT), not the binding's
+   * app port — resolveIpDirectPort maps transportPort back to appPort.
    */
   allowIpDirect?: boolean;
-  /** transportPort（IP 直连的 Host 端口）→ appPort。返回 null = 未映射。 */
+  /** transportPort (the Host port of IP-direct access) → appPort. null = not mapped. */
   resolveIpDirectPort?: (transportPort: number) => number | null;
-  /** appPort → 命中的 vhost 形式（`<port>[-<label>].<suffix>`），IP 直连结果
-   *  关联 vhost 用（决策 pipe 的 vhost 字段）。返回 null = 无 vhost。 */
+  /** appPort → the matched vhost form (`<port>[-<label>].<suffix>`) so an IP-direct result can be
+   *  associated with a vhost (the pipe decision's vhost field). null = no vhost. */
   resolveIpDirectVhost?: (port: number) => string | null;
-  /** IP 直连专用的 site 解析：与 resolveSite 相同语义，但允许命中 labeled
-   *  binding（IP 无 label 语义；open 形式的 vhost 请求仍必须严格 open）。 */
+  /** Site resolution dedicated to IP-direct access: same semantics as resolveSite, but labeled bindings
+   *  may match (an IP has no label semantics; open-form vhost requests must still be strictly open). */
   resolveIpDirectSite?: SiteResolver;
-  /** 本地 app 上游监听地址（127.0.0.1 缺省；app 只绑 ::1 时传 ::1）。
-   *  provider/gateway 上游仍是 127.0.0.1（它们绑定于此），不受影响。 */
+  /** Local app upstream listen address (127.0.0.1 by default; pass ::1 when the app only binds ::1).
+   *  Provider/gateway upstreams stay 127.0.0.1 (they bind there) and are unaffected. */
   targetHost?: string;
-  /** 内部可信客户端 token 旁路：校验 `Authorization: Bearer <token>` 是否
-   *  命中 service-tunnels 实例的内存轮换 token ring（不落盘、TTL、定期
-   *  轮换）。命中 → 跳过 basic/token/forward-auth 认证，直接放行，覆盖
-   *  所有 vhost（不论 site/provider）。
-   *  用途：嵌入方（如 aiti-ai service-tunnels 扩展）接管登录、拦截所有
-   *  请求后，AI 内部 curl/fetch 的请求也会被阻断；宿主把当前内部 token
-   *  通过环境变量注入子进程（st.internal.envForChild()），子进程请求带上
-   *  `Authorization: Bearer $ST_INTERNAL_TOKEN` 即放行。
-   *  库内由 createServiceTunnels 自动 wire（st.internal.verify）；嵌入方
-   *  自建 ProxyManager 时按需传入。 */
+  /** Internal trusted-client token bypass: checks whether `Authorization: Bearer <token>`
+   *  matches a token in a service-tunnels instance's in-memory rotating token ring (never persisted, TTL, periodic
+   *  rotation). A match → skip basic/token/forward-auth and allow directly, covering
+   *  every vhost (regardless of site/provider).
+   *  Use case: once an embedder (e.g. the aiti-ai service-tunnels extension) takes over login and
+   *  intercepts every request, the AI's internal curl/fetch requests are blocked too; the host injects
+   *  the current internal token into child processes through the environment (st.internal.envForChild()),
+   *  `Authorization: Bearer $ST_INTERNAL_TOKEN` and it is let through.
+   *  Wired automatically inside the library by createServiceTunnels (st.internal.verify); embedders that
+   *  build their own ProxyManager pass it as needed. */
   verifyInternalToken?: (authorization: string | undefined) => boolean;
-  /** 进程凭证旁路（Linux 优先，预留接口）：给定请求的 remoteAddress，反查
-   *  发起 pid 的 environ 是否带 SERVICE_TUNNELS_MARKER（= 库 spawn 的子进程）
-   *  → 命中即放行，子进程无需带 token。
-   *  复用 marker.ts + discovery.ts 的 /proc/net/tcp → pid + /proc/<pid>/environ
-   *  反查；调用方应带短 TTL 缓存避免每请求扫 /proc。非 Linux / 探测失败
-   *  返回 false（降级为纯 token 校验）。库核心默认不 wire（避免核心路径
-   *  引入 /proc 依赖）；createLinuxProcessProbe 提供独立实现供嵌入方接入。 */
+  /** Process-credential bypass (Linux first, reserved interface): given a request's remoteAddress, look up
+   *  whether the originating pid's environ carries SERVICE_TUNNELS_MARKER (= a child process spawned by the library)
+   *  → allow it; the child needs no token.
+   *  Reuses marker.ts + discovery.ts (/proc/net/tcp → pid, then /proc/<pid>/environ);
+   *  callers should cache briefly instead of scanning /proc on every request. Returns false on non-Linux
+   *  or when probing fails (falls back to pure token checks). The library core does not wire it by default
+   *  (to keep /proc out of the core path); createLinuxProcessProbe offers a standalone implementation for embedders. */
   verifyInternalProcess?: (remoteAddress: string | undefined) => boolean;
 }
 
 /**
- * 转发路径映射:公共 URL 带 deployBasePath(/dev),真实服务服务于 serviceBasePath。
- * 剥 deployBasePath 前缀 → 接 serviceBasePath;provider 路径(登录页等)不经过此
- * 映射——它们直接 pipe 到 provider 端口,provider 已按 deployBasePath 合并监听。
- * 例:deploy=/dev, svc="" → /dev/hello → /hello;svc=/app → /app/hello;svc=/dev → 不变。
+ * Forwarding path mapping: the public URL carries deployBasePath (/dev), while the real service serves under serviceBasePath.
+ * Strip the deployBasePath prefix → re-attach serviceBasePath; provider paths (login pages etc.) bypass this
+ * mapping — they are piped straight to the provider port, and providers listen with deployBasePath already merged.
+ * Example: deploy=/dev, svc="" → /dev/hello → /hello; svc=/app → /app/hello; svc=/dev → unchanged.
  */
 export function mapServicePath(url: string, deployBasePath: string, serviceBasePath: string): string {
   const qIdx = url.indexOf("?");
@@ -389,9 +389,9 @@ export function mapServicePath(url: string, deployBasePath: string, serviceBaseP
     if (p === deploy) p = "/";
     else if (p.startsWith(`${deploy}/`)) p = p.slice(deploy.length);
   }
-  // p 为 "/" 时返回 svc + "/"(带尾斜杠)——base 应用(vite base=/dev/)对无尾斜杠的
-  // /dev 返回 404("did you mean to visit /dev/")。pi-web 已设
-  // skipTrailingSlashRedirect:true,Next 不再做 308 尾斜杠规范化,无死循环。
+  // When p is "/" return svc + "/" (with a trailing slash) — a base app (vite base=/dev/) returns 404 for
+  // /dev without the trailing slash ("did you mean to visit /dev/"); pi-web sets
+  // skipTrailingSlashRedirect:true, so Next no longer 308s the trailing slash and there is no redirect loop.
   const out = svc ? (p === "/" ? `${svc}/` : `${svc}${p.startsWith("/") ? p : `/${p}`}`) : (p || "/");
   return out + query;
 }
@@ -402,26 +402,26 @@ export async function resolveServiceHost(
 ): Promise<ServiceHostDecision> {
   const hostname = hostnameOnly(input.host);
   const targetHost = ctx.targetHost ?? "127.0.0.1";
-  // 内部可信客户端旁路（token 优先 + 进程凭证兜底）：命中即跳过所有认证
-  // backend（basic/token/forward-auth），直接走转发。覆盖所有 vhost，不论
-  // site/provider。token 由 st.internal（内存轮换 ring）校验，宿主把它通过
-  // 环境变量注入子进程；进程凭证旁路复用 marker + /proc 反查（Linux，预留）。
+  // Internal trusted-client bypass (token first + process credential as fallback): a match skips every auth
+  // backend (basic/token/forward-auth) and forwards directly. Covers all vhosts regardless of
+  // site/provider. Tokens are verified by st.internal (in-memory rotating ring) and the host injects them into
+  // child processes via the environment; the process-credential bypass reuses marker + /proc lookups (Linux, reserved).
   const internalBypass =
     (ctx.verifyInternalToken?.(input.authorization) ?? false) ||
     (ctx.verifyInternalProcess?.(input.remoteAddress) ?? false);
-  /** bypass 时跳过认证 backend，直接放行。 */
+  /** When bypassing, skip the auth backend and forward directly. */
   const gate: (b: ProxySiteBackend, i: ServiceHostResolveInput) => Promise<ServiceHostDecision | null> =
     internalBypass ? async () => null : (b, i) => gateBackend(b, i);
-  // IP:port 直连（mode portmap 的外部入口）：Host 为 IPv4 或 IPv6 字面量 →
-  // 按端口查 open binding。与 open vhost 同路径（enrollment + auth 照常），
-  // 只差 Host 解析。Host 头对 IPv6 必须带方括号（[2001:db8::1]:8080）。
+  // IP:port direct access (the external entry point of mode portmap): Host is an IPv4 or IPv6 literal →
+  // look up the open binding by port. Same path as an open vhost (enrollment + auth as usual), only Host
+  // resolution differs. IPv6 Host headers must carry brackets ([2001:db8::1]:8080).
   if (ctx.allowIpDirect && (isIpv4Host(hostname) || isIpv6Host(hostname))) {
     const hostPort = Number(parseHostPort(input.host ?? "").port || 0);
     if (!Number.isFinite(hostPort) || hostPort < 1 || hostPort > 65535)
       return { kind: "deny", status: 403, body: "invalid port on ip-direct host" };
-    // DNAT 只改包的目标地址/端口，HTTP Host 头仍是原始外部端口。真实到达端口是
-    // input.localPort（= transport 端口）——优先用它映射回 app port；Host 端口兜底
-    // （低层 createProxyServer 场景 localPort 与 Host 端口一致）。
+    // DNAT only rewrites the packet's destination address/port; the HTTP Host header still carries the original
+    // external port. The port actually reached is input.localPort (= the transport port) — prefer it to map back to the
+    // app port, falling back to the Host port (in low-level createProxyServer scenarios localPort equals the Host port).
     const reachPort = input.localPort ?? hostPort;
     const port = ctx.resolveIpDirectPort?.(reachPort) ?? hostPort;
     if (!ctx.isAllowed(port)) {
@@ -445,7 +445,7 @@ export async function resolveServiceHost(
     }
     const sb = openBackend?.serviceBasePath ?? ctx.serviceBasePath ?? "";
     const openHost = openBackend?.targetHost ?? targetHost;
-    // 解析结果关联 vhost：调用方（日志/嵌入方）能看到这个 IP:port 对应哪个 vhost。
+    // Associate the result with a vhost: callers (logs/embedders) can see which vhost this IP:port maps to.
     const vhost = ctx.resolveIpDirectVhost?.(port) ?? undefined;
     return { kind: "pipe", port, host: openHost, url: mapServicePath(input.url ?? "/", ctx.basePath, sb), ...(vhost ? { vhost } : {}) };
   }
@@ -457,8 +457,8 @@ export async function resolveServiceHost(
   }
 
   const suffixSite = !match.label ? (ctx.resolveSuffixSite?.(match.suffix) ?? null) : null;
-  // open vhost 的 per-binding serviceBasePath(如 vite base=/dev/)——else 分支
-  // 填充,末尾 forward 映射优先用它。
+  // The open vhost's per-binding serviceBasePath (e.g. vite base=/dev/) — filled by the else branch,
+  // and the trailing forward mapping prefers it.
   let openBackend: ProxySiteBackend | null = null;
 
   if (match.label || suffixSite) {
@@ -471,10 +471,10 @@ export async function resolveServiceHost(
     if (!backend) return { kind: "deny", status: 403, body: `port ${match.port} not enrolled for site "${site}"` };
     const via = await gate(backend, input);
     if (via) return via;
-    // labeled / site-domain vhost 是应用的完整入口(如嵌入方应用部署在 /dev):即使
-    // open(无 auth)也原样转发,不 strip basePath——strip 仅用于裸 <port>.<suffix>
-    // open vhost(部署前缀下的无 label 服务)
-    // 转发到真实服务:剥 deployBasePath、接服务自身 base path(per-binding 优先)
+    // A labeled / site-domain vhost is the app's full entry point (e.g. the embedder's app deployed at /dev): even when
+    // open (no auth) it forwards as-is without stripping basePath — stripping only applies to bare <port>.<suffix>
+    // open vhosts (a label-less service under a deploy prefix).
+    // When forwarding to the real service: strip deployBasePath, re-attach the service's own base path (per-binding first).
     const sb = backend.serviceBasePath ?? ctx.serviceBasePath ?? "";
     return { kind: "pipe", port: match.port, host: backend.targetHost ?? targetHost, url: mapServicePath(input.url ?? "/", ctx.basePath, sb) };
   } else {
@@ -499,7 +499,7 @@ export async function resolveServiceHost(
     }
   }
 
-  // open vhost 的 per-binding serviceBasePath(如 vite base=/dev/)优先于全局。
+  // The open vhost's per-binding serviceBasePath (e.g. vite base=/dev/) takes precedence over the global one.
   const path = mapServicePath(input.url ?? "/", ctx.basePath, openBackend?.serviceBasePath ?? ctx.serviceBasePath ?? "");
   return { kind: "forward", target: proxyTarget(match.port, path, openBackend?.targetHost ?? targetHost) };
 }
@@ -509,11 +509,11 @@ async function gateBackend(
   input: ServiceHostResolveInput,
 ): Promise<ServiceHostDecision | null> {
   if (backend.basicGatewayPort) {
-    // basic 认证在决策 API 进程内校验:嵌入方(Next middleware 类宿主)的 rewrite
-    // 无法保留 vhost Host(forbidden header),nginx gateway 的 server_name 匹配
-    // 不到会落到默认 server → auth_basic 被绕过。有效凭证 → 直接 pipe 到服务;
-    // 无效/缺失 → 401。网关仍生成 auth_basic 配置(独立 createProxyServer 保留
-    // Host 的直连路径也走同一决策,双保险)。
+    // basic auth is verified inside the decision API process: an embedder (Next-middleware-style host) rewrite
+    // cannot preserve the vhost Host (forbidden header), and the nginx gateway's server_name would not match,
+    // falling back to the default server → auth_basic bypassed. Valid credentials → pipe straight to the service;
+    // missing/invalid → 401. The gateway still emits auth_basic config (a standalone createProxyServer direct path
+    // that preserves Host goes through the same decision — belt and braces).
     const { verifyHtpasswd } = await import("./providers/basic.ts");
     if (!backend.htpasswdFile || !verifyHtpasswd(input.authorization, backend.htpasswdFile)) {
       return { kind: "deny-auth", status: 401, wwwAuthenticate: 'Basic realm="service-tunnels", charset="UTF-8"' };
@@ -521,10 +521,10 @@ async function gateBackend(
     return null;
   }
   if (backend.tokenFile) {
-    // token 认证同样在决策 API 进程内校验(与 basic 同一理由:嵌入方 rewrite
-    // 无法保留 vhost Host,nginx auth_request 会被默认 server 绕过)。
-    // Bearer token 通过 → 直接 pipe 到服务;缺失/无效/过期 → 401(WWW-Authenticate:
-    // Bearer,无登录页可跳)。
+    // Token auth is likewise verified inside the decision API process (same reason as basic: an embedder rewrite
+    // cannot preserve the vhost Host, so the nginx auth_request would be bypassed by the default server).
+    // A passing Bearer token → pipe straight to the service; missing/invalid/expired → 401 (WWW-Authenticate:
+    // Bearer; there is no login page to redirect to).
     const { verifyBearerToken } = await import("./providers/token.ts");
     if (!verifyBearerToken(input.authorization, backend.tokenFile)) {
       return { kind: "deny-auth", status: 401, wwwAuthenticate: 'Bearer realm="service-tunnels"' };
@@ -534,11 +534,11 @@ async function gateBackend(
   if (backend.forwardAuth) {
     const pathname = input.url.split("?")[0] ?? "/";
     const fw = backend.forwardAuth;
-    // 认证放行白名单：命中前缀 → 跳过认证直接转发应用（/health、/metrics 等）
+    // Auth bypass allowlist: a prefix match skips auth and forwards straight to the app (/health, /metrics, …)
     if ((fw.bypassPaths ?? []).some((p) => pathname === p || pathname.startsWith(p.replace(/\/+$/, "") + "/"))) {
       return null;
     }
-    // 免认证直达（IdP 域名验证抓取 / 预登录设置页）
+    // Auth-free direct access (IdP domain verification fetches / the pre-login setup page)
     const setup = fw.setup;
     if (setup) {
       const vf = setup.verification.find((v) => v.path === pathname);
@@ -551,7 +551,7 @@ async function gateBackend(
           kind: "static",
           status: 200,
           contentType: "text/html; charset=utf-8",
-          body: setup.infoHtml ? setup.infoHtml(input.host ?? "", next) : `<a href="/oauth2/start?rd=${encodeURIComponent(next)}">继续登录</a>`,
+          body: setup.infoHtml ? setup.infoHtml(input.host ?? "", next) : `<a href="/oauth2/start?rd=${encodeURIComponent(next)}">Continue to sign in</a>`,
         };
       }
     }
@@ -573,7 +573,7 @@ async function gateForwardAuthDecision(
   const verdict = await checkForwardAuthReq(fw, input);
   if (verdict === "ok") return null;
   if (verdict === "deny") {
-    // fail closed:策略 403(deny policy)或 provider 异常 → 直接 403,不跳登录
+    // fail closed: a policy 403 (deny policy) or a provider error → 403 directly, no login redirect
     return { kind: "deny", status: 403, body: "authentication forbidden" };
   }
   return { kind: "redirect", location: renderLoginRedirectReq(fw.loginRedirect, input) };
@@ -607,12 +607,12 @@ async function checkForwardAuthReq(
       },
       (r) => {
         r.resume();
-        // nginx auth_request 语义：任意 2xx = 放行。authelia/portal 回 200，
-        // oauth2-proxy 7.6 的 /oauth2/auth（AuthOnly）回 202 Accepted。
+        // nginx auth_request semantics: any 2xx = allow. authelia/portal return 200;
+        // oauth2-proxy 7.6's /oauth2/auth (AuthOnly) returns 202 Accepted.
         if (r.statusCode !== undefined && r.statusCode >= 200 && r.statusCode < 300) resolve("ok");
         else if (r.statusCode === 401 || r.statusCode === 302) resolve("redirect");
-        // 403 = 策略级拒绝(deny policy / authelia forbidden)——fail closed,
-        // 不能当 redirect 否则 deny 策略变成无限登录跳转。
+        // 403 = policy-level rejection (deny policy / authelia forbidden) — fail closed;
+        // it must not be treated as a redirect, otherwise a deny policy becomes an endless login loop.
         else if (r.statusCode === 403) resolve("deny");
         else resolve("deny");
       },
@@ -631,16 +631,16 @@ function renderLoginRedirectReq(template: string, input: ServiceHostResolveInput
     .replaceAll("$http_host", input.host ?? "")
     .replaceAll("$host", input.host ?? "")
     .replaceAll("$request_uri", input.url ?? "/");
-  // 混合内容防护：登录跳转 scheme 跟随浏览器实际协议。模板注册时不知道公网
-  // 协议（本地 http / 反代 TLS），这里按请求协议（forwardedProto）把 http 模板
-  // 升级为 https——否则 https 页面上登录跳转被浏览器混合内容拦截。
+  // Mixed-content protection: the login redirect scheme follows the browser's actual protocol. The template cannot know
+  // the public protocol at registration time (local http / reverse-proxy TLS), so upgrade http templates to https
+  // based on the request protocol (forwardedProto) — otherwise the login redirect is blocked as mixed content on https pages.
   if ((input.forwardedProto ?? "http") === "https" && rendered.startsWith("http://")) {
     return `https://${rendered.slice("http://".length)}`;
   }
   return rendered;
 }
 
-/** 解析 transformResponse 结果：string → head 模式；{html, position} 按 position */
+/** Parse a transformResponse result: string → head mode; {html, position} by position */
 function resolveInject(r: string | { html: string; position?: "head" | "prepend" } | null): { html: string; position: "head" | "prepend" } | null {
   if (!r) return null;
   if (typeof r === "string") return { html: r, position: "head" };
@@ -696,13 +696,13 @@ function pipeTo(
     delete headers["keep-alive"];
     if (inject && (headers["content-type"] ?? "").includes("text/html")) {
       if (inject.position === "prepend") {
-        // 前置注入：writeHead 后先写注入 → 再 pipe 上游流（不缓冲、更早执行、流式保持）
+        // Prepend injection: after writeHead, write the injection first → then pipe the upstream stream (no buffering, earlier execution, streaming preserved)
         res.writeHead(proxyRes.statusCode ?? 502, headers);
         res.write(inject.html);
         proxyRes.pipe(res);
         return;
       }
-      // head 注入：缓冲 HTML → </head> 前插入
+      // Head injection: buffer the HTML → insert before </head>
       const chunks: Buffer[] = [];
       proxyRes.on("data", (c: Buffer) => chunks.push(c));
       proxyRes.on("end", () => {
@@ -710,8 +710,8 @@ function pipeTo(
         html = html.includes("</head>") ? html.replace("</head>", inject.html + "</head>") : html + inject.html;
         const h2: Record<string, string | string[] | undefined> = { ...headers, "content-length": String(Buffer.byteLength(html)) };
         delete h2["transfer-encoding"];
-        // 防御：身份请求下上游不应返回 content-encoding，但若违规回 gzip，
-        // 明文 buffer 配压缩头会 ERR_CONTENT_DECODING_FAILED——剥掉。
+        // Defense: upstream must not return content-encoding for an identity request, but if it violates that with gzip,
+        // a plaintext buffer paired with a compression header gives ERR_CONTENT_DECODING_FAILED — strip it.
         delete h2["content-encoding"];
         res.writeHead(proxyRes.statusCode ?? 502, h2);
         res.end(html);
@@ -902,8 +902,8 @@ export function createProxyServer(opts: ProxyOptions): Server {
           html = html.includes("</head>") ? html.replace("</head>", inject.html + "</head>") : html + inject.html;
           const h2: Record<string, string | string[] | undefined> = { ...headers, "content-length": String(Buffer.byteLength(html)) };
           delete h2["transfer-encoding"];
-          // 防御：身份请求下上游不应返回 content-encoding，但若违规回 gzip，
-          // 明文 buffer 配压缩头会 ERR_CONTENT_DECODING_FAILED——剥掉。
+          // Defense: upstream must not return content-encoding for an identity request, but if it violates that with gzip,
+          // a plaintext buffer paired with a compression header gives ERR_CONTENT_DECODING_FAILED — strip it.
           delete h2["content-encoding"];
           res.writeHead(proxyRes.statusCode ?? 502, h2);
           res.end(html);

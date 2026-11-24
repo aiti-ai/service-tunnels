@@ -70,10 +70,10 @@ export type { TunnelConfig, TunnelInfo, TunnelType, ParamSpec, TunnelMeta } from
 export { extractTunnelUrl, tunnelSupportsTcp, tunnelParamSchema, tunnelParamSchemas, tunnelMeta, tunnelMetas, TUNNEL_META, coerceParam, applyParamSets, TUNNEL_SCHEMAS_VERSION } from "./tunnels.ts";
 export { CUSTOM_TUNNEL_ENV_PREFIX, customTunnelTemplates, customTunnelTemplate, isCustomTunnelType } from "./tunnels-custom.ts";
 export { authProviderSchemas, authProviderMetas, AUTH_PARAM_SCHEMAS, AUTH_SCHEMAS_VERSION } from "./auth-registry.ts";
-// 多语:零依赖自实现,i18next 风格接口(t/changeLanguage/getFixedT/…)
-//   t(key, params) — 默认实例,语言由 setLang/changeLanguage 管理
-//   translate(lang, key, params) — 显式语言版本
-//   createI18n(initial?) — 独立实例
+// i18n: zero-dependency, i18next-style interface (t/changeLanguage/getFixedT/…)
+//   t(key, params) — default instance, language managed by setLang/changeLanguage
+//   translate(lang, key, params) — explicit language
+//   createI18n(initial?) — independent instance
 //   resolveLang / localizeSpecs / localizeSchemas / withSchemaI18nKeys / CATALOG
 export {
   t,
@@ -155,15 +155,17 @@ export { createProcessProbe, createLinuxProcessProbe, createMacProcessProbe, typ
 export interface ServiceTunnelsOptions extends DirOptions {
   /** Child-process env marker prefix (default "service-tunnels"). */
   marker?: string;
-  /** Response transform hook（透传 proxy）：text/html 响应 </head> 前注入 HTML 片段（通用注入） */
+  /** Response transform hook (proxy passthrough): inject an HTML fragment before `</head>` in text/html responses (generic injection) */
   transformResponse?: (info: { port: number; url: string; method: string }) => string | { html: string; position?: "head" | "prepend" } | null;
   /**
-   * 静态响应注入（tunnel nginx 路径）：浏览器 → 隧道边缘 → nginx 网关 → 应用
-   * 的流量不经过 node proxy，transformResponse 够不着——此选项在 nginx 网关
-   * 配置里注入（sub_filter / add_before_body）。string → head 模式；
-   * { html, position } 指定模式。只作用于 text/html 且仅主页面导航
-   * （Sec-Fetch-Mode: navigate / 老客户端无该头；XHR/fetch/子资源不注入）——
-   * 避免把用户后加载的模板片段/文件注坏。单次 st.expose 的 inject 参数覆盖此全局值。
+   * Static response injection (tunnel nginx path): traffic that goes browser →
+   * tunnel edge → nginx gateway → app never passes through the node proxy, so
+   * transformResponse cannot reach it — this option injects it in the nginx
+   * gateway config instead (sub_filter / add_before_body). string → head mode;
+   * { html, position } selects the mode. Only affects text/html main navigation
+   * (Sec-Fetch-Mode: navigate / old clients without the header; XHR/fetch/
+   * subresources are not injected) — so lazily loaded template fragments/files
+   * are never corrupted. A per-expose `inject` argument overrides this global value.
    */
   inject?: string | GatewayInject;
   /** Auth provider plugins (M4+). */
@@ -207,28 +209,34 @@ export interface ServiceTunnelsOptions extends DirOptions {
    * "/dev/portal/login" — plain "/portal/login" when unset.
    */
   deployBasePath?: string;
-  /** 进程凭证旁路（Linux 优先）：给定请求 remoteAddress，反查发起 pid 的
-   *  environ 是否带 SERVICE_TUNNELS_MARKER → 命中放行（子进程无需带 token）。
-   *  与 autoWireProcessProbe 互斥：显式传入优先。非 Linux/macOS 或探测失败
-   *  返回 false（降级为纯 token 校验）。createProcessProbe() 按平台分发。 */
+  /** Process-credential bypass (Linux first): given a request's remoteAddress,
+   *  look up whether the originating pid's environ carries SERVICE_TUNNELS_MARKER
+   *  → allow it (child processes need no token).
+   *  Mutually exclusive with autoWireProcessProbe: an explicit value wins. Returns
+   *  false on non-Linux/macOS or when probing fails (falls back to pure token
+   *  checks). createProcessProbe() dispatches per platform. */
   verifyInternalProcess?: (remoteAddress: string | undefined) => boolean;
-  /** 自动 wire 进程凭证探针（想法②，免 token 旁路）。默认 false（不启用，
-   *  避免核心路径引入进程表扫描开销）。true 时库内自动接 createProcessProbe()
-   *  到 verifyInternalProcess——Linux 用 /proc（可靠）、macOS 用 lsof+ps
-   *  （实验性）、Windows 不支持恒 false。与显式 verifyInternalProcess 互斥。
-   *  命中条件：回环请求 + 发起进程继承了 SERVICE_TUNNELS_MARKER env（宿主
-   *  spawn 的后代，含 AI 自创建的孙进程）。 */
+  /** Automatically wire the process-credential probe (idea 2, token-free bypass).
+   *  Defaults to false (do not enable, to keep process-table scanning out of the
+   *  core path). When true, the library wires createProcessProbe() into
+   *  verifyInternalProcess — Linux uses /proc (reliable), macOS uses lsof+ps
+   *  (experimental), Windows is unsupported and always false. Mutually exclusive
+   *  with an explicit verifyInternalProcess.
+   *  Match condition: a loopback request whose originating process inherited the
+   *  SERVICE_TUNNELS_MARKER env (descendants spawned by the host, including
+   *  grandchild processes the AI creates itself). */
   autoWireProcessProbe?: boolean;
-  /** 内部 token ring 配置（TTL/轮换间隔/ring 大小）。 */
+  /** Internal token ring configuration (TTL/rotation interval/ring size). */
   internalToken?: InternalTokenRingOptions;
-  /** 真实服务的默认 base path(转发映射)。 */
+  /** Default base path of the real service (forwarding map). */
   serviceBasePath?: string;
   /**
-   * 禁止无认证暴露（auth none）——安全开关：false = 本实例所有 expose
-   * （tunnel/proxy/both/tcp）必须带认证；"none" 不再出现在 auth providers()
-   * 列表，auth none 请求直接失败。任何一层为 false 即生效（显式参数 < env
-   * SERVICE_TUNNELS_ALLOW_AUTH_NONE < 配置档 allow-auth-none），单次调用的
-   * true 不能覆盖环境变量/配置档的禁止。
+   * Forbid unauthenticated exposure (auth none) — a safety switch: false means
+   * every expose on this instance (tunnel/proxy/both/tcp) must carry auth;
+   * "none" no longer appears in auth providers(), and auth-none requests fail
+   * outright. Any layer set to false takes effect (explicit option < env
+   * SERVICE_TUNNELS_ALLOW_AUTH_NONE < config allow-auth-none); a per-call true
+   * cannot override the env/config prohibition.
    */
   allowAuthNone?: boolean;
 }
@@ -289,16 +297,20 @@ export interface ServiceTunnels {
     /** Persisted snapshot for state.json. */
     persisted(): import("./proxy-manager.ts").ProxyBinding[];
     /**
-     * Open-binding enrollment（高层便捷 API：port 级「登记/取消」，数据源唯一为
-     * binding 本身——无需调用方自存任何登记文件）。
+     * Open-binding enrollment (high-level convenience API: per-port enroll/unenroll,
+     * with the binding itself as the single source of truth — callers keep no
+     * registry files of their own).
      *
-     * enroll(port, {serviceBasePath}) — 登记/更新 open vhost（label=""、site="default"、
-     *   无认证）：vhost <port>.<suffix> 可达；serviceBasePath 为该端口真实服务的
-     *   base path（转发剥部署前缀后接回，如 vite base=/dev/）——传 undefined 保留
-     *   现值，传 "" 清除，传值则覆盖。幂等（同 port 覆盖写）。
-     * unenroll(port) — 取消该端口的 open 登记（同 port 其他 labeled binding 不受影响）。
-     * enrolled() — 全部 open 登记：[{port, serviceBasePath}]（serviceBasePath 缺省为
-     *   undefined——继承全局的 binding 不返回该字段）。
+     * enroll(port, {serviceBasePath}) — enroll/update an open vhost (label="", site="default",
+     *   no auth): the vhost <port>.<suffix> becomes reachable; serviceBasePath is the
+     *   base path of the real service on that port (the deploy prefix is stripped
+     *   before forwarding and re-attached afterwards, e.g. vite base=/dev/) — pass
+     *   undefined to keep the current value, "" to clear it, or a value to override.
+     *   Idempotent (re-enrolling the same port overwrites).
+     * unenroll(port) — remove that port's open enrollment (other labeled bindings on
+     *   the same port are unaffected).
+     * enrolled() — all open enrollments: [{port, serviceBasePath}] (serviceBasePath
+     *   is undefined when the binding inherits the global value).
      */
     enroll(port: number, opts?: { serviceBasePath?: string }): void;
     unenroll(port: number): void;
@@ -322,8 +334,8 @@ export interface ServiceTunnels {
      *  when exposing a tcp port). */
     tcpSupport(): string[];
   };
-  /** 用户自定义服务名（label > title 主行）：daemon port.label.set 优先，
-   *  embedded 直写 state；label 空 = 清除。 */
+  /** User-defined service label (label > title on the main line): daemon port.label.set
+   *  takes precedence, embedded mode writes state directly; an empty label clears it. */
   setServiceLabel(port: number, label: string): Promise<{ port: number; label?: string }>;
   /** Router port-mapping (mode "portmap"): capability probe + live mapping control. */
   portmap: {
@@ -334,28 +346,28 @@ export interface ServiceTunnels {
   /** IPv6 direct exposure (mode "ipv6"): public-address diagnosis + live
    *  dedicated-transport control. */
   ipv6: {
-    /** 诊断本机 IPv6 状况（分类地址列表 + 是否有 global 地址）。 */
+    /** Diagnose the machine's IPv6 situation (classified address list + whether a global address exists). */
     diagnose(): ReturnType<typeof ipv6Diagnose>;
-    /** 检测可用的公网 IPv6 地址（显式 > 枚举 > external 探测）。 */
+    /** Detect usable public IPv6 addresses (explicit > enumerate > external probe). */
     detect(prefer?: string): Promise<string[]>;
-    /** 当前存活的 ipv6 直连 transport 列表。 */
+    /** Currently live IPv6 direct transports. */
     list(): ReturnType<typeof listIpv6Transports>;
-    /** 停止一个 ipv6 直连 transport（撤销防火墙 + 关 transport）。 */
+    /** Stop one IPv6 direct transport (revoke the firewall rule + close the transport). */
     stop(key: string): Promise<boolean>;
   };
   /** Provider/tunnel parameter schemas — data-driven forms for clients
    *  (host renders inputs from these; adding a type/provider needs no
    *  client changes). */
   schemas: {
-    /** 全部隧道类型 schema;lang: "zh" 返回中文,缺省/"en" 返回英文数据默认。 */
+    /** All tunnel-type schemas; lang: "zh" returns Chinese, default/"en" returns the English data defaults. */
     tunnels(lang?: string): Record<string, ParamSpec[]>;
-    /** 单类型 schema;lang 同上。 */
+    /** Single-type schema; lang as above. */
     tunnel(type: string, lang?: string): ParamSpec[];
     authProviders(lang?: string): Promise<Record<string, ParamSpec[]>>;
-    /** Provider 页面元数据（label/已配置/待填）——picker 与「✓已配置」徽标。 */
+    /** Provider page metadata (label/configured/missing params) — picker + "✓ configured" badge. */
     authMetas(): Record<string, import("./providers/oauth2-variants.ts").AuthProviderMeta>;
     metas(): Record<string, TunnelMeta>;
-    /** Schema 契约版本（冻结承诺，adaptation-kit §5）：只增不减，破坏性变更才 bump。 */
+    /** Schema contract version (frozen promise, adaptation-kit §5): grow-only; bump only on breaking changes. */
     versions(): { tunnel: number; auth: number };
   };
   auth: {
@@ -392,7 +404,7 @@ export interface ServiceTunnels {
       provider?: string | string[],
       site?: string,
     ): Promise<string[]>;
-    /** 更新用户显示名（nickname）——不动密码/TOTP/生物模板。 */
+    /** Update the user's display name (nickname) — leaves password/TOTP/biometric templates untouched. */
     setDisplayName(
       name: string,
       displayName: string,
@@ -419,14 +431,14 @@ export interface ServiceTunnels {
      */
     defaultProvider(): string;
     /** Enroll TOTP 2FA for a user (portal) — returns secret + otpauth URL.
-     *  `label` 为 authenticator 标识（缺省 `<name>@<host>`），响应含生效 label。 */
+     *  `label` is the authenticator label (default `<name>@<host>`); the response contains the effective label. */
     totpEnroll(
       name: string,
       provider?: string,
       site?: string,
       label?: string,
     ): Promise<{ secret: string; otpauthUrl: string; label: string }>;
-    /** 默认 TOTP 标识（UI 登记前预填用）：`<name>@<host>`。 */
+    /** Default TOTP label (prefill for UI enrollment): `<name>@<host>`. */
     totpDefaultLabel(name: string, provider?: string, site?: string): Promise<{ label: string }>;
     /** Disable TOTP 2FA for a user (portal). */
     totpDisable(name: string, provider?: string, site?: string): Promise<void>;
@@ -436,29 +448,29 @@ export interface ServiceTunnels {
     totpActivate(name: string, code: string, provider?: string, site?: string): Promise<{ activated: boolean }>;
     /** Provider types exposing biometric 2FA management (portal，P1: face). */
     biometricProviders(): string[];
-    /** 该用户各生物方法注册态（active=可用；*Pending=模板待首验转正，UI 显示“待验证”）。 */
+    /** Enrollment state of each biometric method for the user (active = usable; *Pending = template awaiting first verification; UI shows "pending"). */
     biometricStatus(name: string, provider?: string, site?: string): Promise<{ face: boolean; facePending: boolean; voice: boolean; voicePending: boolean }>;
-    /** 注册人脸模板（管理 UI 浏览器采集 128-d 描述子）→ pending，首验转正。 */
+    /** Enroll a face template (128-d descriptor captured in the admin UI browser) → pending until first verification. */
     biometricEnrollFace(name: string, samples: number[][], provider?: string, site?: string): Promise<{ pending: boolean }>;
-    /** 验证人脸向量（pending 首验门）；distance = 两两 L2 距离最小值。 */
+    /** Verify face vectors (pending first-verification gate); distance = minimum pairwise L2 distance. */
     biometricVerifyFace(name: string, vectors: number[][], provider?: string, site?: string): Promise<{ matched: boolean; distance: number }>;
-    /** 注册语音模板（3 次数字串朗读 → 78-d MFCC 向量；质量门后 pending）。 */
+    /** Enroll a voice template (3 spoken digit strings → 78-d MFCC vectors; pending after the quality gate). */
     biometricEnrollVoice(name: string, utterances: number[][], provider?: string, site?: string): Promise<{ pending: boolean }>;
-    /** 验证语音向量（pending 首验门）；similarity = 两两余弦最大值。 */
+    /** Verify voice vectors (pending first-verification gate); similarity = maximum pairwise cosine. */
     biometricVerifyVoice(name: string, vectors: number[][], provider?: string, site?: string): Promise<{ matched: boolean; similarity: number }>;
-    /** portal /enroll 采集页一次性注册票（预设置路径；管理 UI 拼采集页 URL）。 */
+    /** One-time enrollment ticket for the portal /enroll capture page (pre-setup path; the admin UI builds the page URL). */
     biometricEnrollTicket(name: string, method: "face" | "voice", provider?: string, site?: string): Promise<{ token: string; method: string; expiresInMs: number }>;
-    /** 签票 + 本地采集页完整 URL（管理 UI 直接开窗；预设置路径）。 */
+    /** Sign a ticket + the full local capture-page URL (the admin UI opens it directly; pre-setup path). */
     biometricEnrollUrl(name: string, method: "face" | "voice", provider?: string, site?: string): Promise<{ token: string; method: string; expiresInMs: number; url: string | null }>;
-    /** 移除生物模板（P1: face）。 */
+    /** Remove a biometric template (P1: face). */
     biometricDisable(name: string, method: "face" | "voice", provider?: string, site?: string): Promise<void>;
     /** Provider types with local token stores (e.g. ["token"]). */
     tokenManagers(): string[];
     /**
      * Provider-local tokens (no secrets). `provider` = "all" (default) →
      * [{provider, tokens}] for every provider supporting token management.
-     * `site` scopes to an auth realm (default "default") — token 与 user
-     * 一样按 site 隔离。
+     * `site` scopes to an auth realm (default "default") — tokens are isolated per site
+     * just like users.
      */
     tokens(provider?: string, site?: string): Promise<{ provider: string; tokens: AuthToken[] }[]>;
     /**
@@ -467,7 +479,7 @@ export interface ServiceTunnels {
      */
     createToken(opts?: {
       description?: string;
-      /** epoch ms；null = 永不过期。 */
+      /** epoch ms; null = never expires. */
       expiresAt?: number | null;
       provider?: string;
       site?: string;
@@ -475,30 +487,30 @@ export interface ServiceTunnels {
     /** Revoke a token by id across `provider` (default "all"). */
     revokeToken(id: string, provider?: string | string[], site?: string): Promise<string[]>;
     /**
-     * 仅认证模式（auth-only）：启动一个独立的 forward-auth 认证服务
-     * （portal provider，固定端口 + basePath + site 存储），供外部系统 nginx
-     * `auth_request` 接入（替换 authelia）。服务本身无管理界面。用户/site
-     * 由管理界面（`st ui`）或 user/addUser 管理——同 site 同用户库。
+     * Auth-only mode: starts a standalone forward-auth service
+     * (portal provider, fixed port + basePath + site storage) that external
+     * nginx `auth_request` can plug into (replacing authelia). The service has
+     * no admin UI of its own. Users/sites are managed through the admin UI
      */
     server: {
-      /** 启动（幂等：已运行直接返回当前状态）。port 缺省随机；basePath 缺省
-       *  provider 随机名；site 缺省 "default"。返回实际端口/basePath。 */
+      /** Start (idempotent: returns the current state when already running). port defaults to random; basePath defaults to
+       *  the provider's random name; site defaults to "default". Returns the actual port/basePath. */
       start(opts?: {
         site?: string;
         port?: number;
         basePath?: string;
         policy?: "one_factor" | "two_factor" | "deny";
-        /** 会话密钥持久化文件（缺省 site 存储目录下 session.secret，0600）。 */
+        /** Session key persistence file (default session.secret in the site storage dir, 0600). */
         secretFile?: string;
-        /** 监听地址（缺省 127.0.0.1）。跨机接入时显式传。 */
+        /** Listen address (default 127.0.0.1). Pass explicitly when serving other machines. */
         host?: string;
-        /** 信任回环代理的 X-Forwarded-For（缺省 false）。仅认证模式经外部
-         *  nginx 转发时开——per-IP 封禁取真实客户端 IP。 */
+        /** Trust X-Forwarded-For from a loopback proxy (default false). Enable it only in auth-only
+         *  mode behind an external nginx — per-IP bans then use the real client IP. */
         trustProxy?: boolean;
       }): Promise<{ running: boolean; port: number; basePath: string; site: string }>;
-      /** 停止某 site 的仅认证服务。 */
+      /** Stop the auth-only service for a site. */
       stop(site?: string): Promise<void>;
-      /** 某 site 的仅认证服务状态。 */
+      /** Auth-only service status for a site. */
       status(site?: string): { running: boolean; port?: number };
     };
   };
@@ -529,8 +541,8 @@ export interface ServiceTunnels {
       remove(domain: string, fingerprint: string): Promise<{ removed: boolean }>;
     };
   };
-  /** 参数变体（Presets, TODO-2）：隧道/认证参数的命名常用。list 返回掩码
-   *  敏感字段（UI 展示）；get 返回明文（暴露合并用）；save 加密敏感字段落盘。 */
+  /** Parameter presets (Presets, TODO-2): named common tunnel/auth parameters. list returns masked
+   *  sensitive fields (for UI); get returns plaintext (for expose merging); save encrypts sensitive fields at rest. */
   presets: {
     list(kind: PresetKind, type?: string): Preset[];
     get(kind: PresetKind, type: string, name: string): Preset | undefined;
@@ -538,7 +550,7 @@ export interface ServiceTunnels {
     remove(kind: PresetKind, type: string, name: string): boolean;
     summary(params: Record<string, string>): string;
   };
-  /** self-expose（TODO-5）：宿主暴露自身端口 + allowlocal/allowHost 直连门控。 */
+  /** self-expose (TODO-5): the host exposes its own ports + allowlocal/allowHost direct-access gates. */
   self: {
     exposeSelf(opts: SelfExposeOptions): Promise<{ url: string | null; localUrl?: string; baseUrl?: string; domainUrl?: string; error?: string; name?: string }>;
     maybeExposeSelf(env?: string): Promise<{ exposed: boolean; error?: string }>;
@@ -550,25 +562,25 @@ export interface ServiceTunnels {
     setAllowHosts(hosts: string[]): void;
     isDirectAccessAllowed(host: string | undefined): boolean;
   };
-  /** 内部可信客户端放行（不落盘内存轮换 token）。嵌入方（如 aiti-ai
-   *  service-tunnels 扩展）接管登录、拦截所有请求后，AI 内部 curl/fetch
-   *  的请求也会被阻断；宿主把当前 token 通过 envForChild() 注入子进程，
-   *  子进程请求带上 `Authorization: Bearer $ST_INTERNAL_TOKEN` 即放行
-   *  （gateBackend 的内部旁路，覆盖所有 vhost）。命名 internalTokens
-   *  避开已占用的 internal（InternalRegistry）。 */
+  /** Internal trusted-client bypass (in-memory rotating token, never persisted). Once an embedder (e.g. the aiti-ai
+   *  service-tunnels extension) takes over login and intercepts every request, the AI's internal curl/fetch
+   *  requests would be blocked too; the host injects the current token into child processes via envForChild(),
+   *  child requests carrying `Authorization: Bearer $ST_INTERNAL_TOKEN` are let through
+   *  (gateBackend's internal bypass, covering all vhosts). Named internalTokens
+   *  to avoid the already-used internal (InternalRegistry). */
   internalTokens: {
-    /** 当前 token 原文（供宿主注入子进程环境变量；TTL 内稳定，随轮换更新）。 */
+    /** Current token (plaintext) for the host to inject into child-process env; stable within the TTL, updated on rotation. */
     currentToken(): string;
-    /** 环境变量片段：spawn(cmd, args, { env: { ...process.env, ...envForChild() } })。
-     *  子进程 curl 带上 `Authorization: Bearer $ST_INTERNAL_TOKEN` 即放行。 */
+    /** Environment fragment: spawn(cmd, args, { env: { ...process.env, ...envForChild() } }).
+     *  the child's curl just carries `Authorization: Bearer $ST_INTERNAL_TOKEN` are let through. */
     envForChild(): { ST_INTERNAL_TOKEN: string; ST_INTERNAL_TOKEN_EXPIRES: string };
-    /** 进程内校验 `Authorization` 是否为有效内部 token（嵌入方 middleware 可直接调）。 */
+    /** In-process check whether `Authorization` carries a valid internal token (embedder middleware can call it directly). */
     verify(authorization: string | undefined): boolean;
-    /** 立即轮换（测试 / 怀疑泄露时手动）。 */
+    /** Rotate immediately (tests / manual use when a leak is suspected). */
     rotate(): void;
-    /** ring 状态（调试/UI，不含秘密）。 */
+    /** Ring status (debug/UI; contains no secrets). */
     status(): { size: number; ttlMs: number; rotateIntervalMs: number; current: { issuedAt: number; expiresAt: number; rotatesAt: number } | null };
-    /** 停止定时器并清空 ring（shutdown）。 */
+    /** Stop the timer and clear the ring (shutdown). */
     stop(): void;
   };
   /** Current runtime state (tunnels/auth) from state.json. */
@@ -592,7 +604,7 @@ export interface ServiceTunnels {
 function resolveUserTargets(
   registry: AuthRegistry,
   provider?: string | string[],
-  /** 能力探测器：缺省 = 用户管理；传 tokenManagers 即按 token 能力解析。 */
+  /** Capability probe: default = user management; passing tokenManagers resolves token capabilities. */
   capable: (r: AuthRegistry) => string[] = (r) => r.userManagers(),
   what = "user management",
 ): string[] {
@@ -616,8 +628,8 @@ export function createServiceTunnels(opts: ServiceTunnelsOptions = {}): ServiceT
   // this file on its low-frequency scan and reaps them on parent death.
   // Scoped per parent pid so multiple owners never share a file.
   const registerPid = (role: string, pid: number) => registerPidToFile(dirs.cacheDir, process.pid, role, pid);
-  // 防火墙残留清扫（遗留项 3）：启动即对账 ipv6-fw journal——进程上次退出（含 kill -9）
-  // 未撤除的 ufw/ip6tables 放行规则一律补撤。异步后台执行，不阻塞构造。
+  // Firewall residue sweep (leftover item 3): reconcile the ipv6-fw journal at startup — any ufw/ip6tables allow rules
+  // the previous process left behind (including kill -9) are revoked. Runs asynchronously in the background, not blocking construction.
   void sweepIpv6Firewall(dirs.configDir).catch(() => {});
   if (opts.guardian !== false) {
     spawnGuardian(process.pid, { registrationFile: registrationFilePath(dirs.cacheDir, process.pid), cacheDir: dirs.cacheDir, nodePath: opts.nodePath });
@@ -751,13 +763,13 @@ export function createServiceTunnels(opts: ServiceTunnelsOptions = {}): ServiceT
   // gate, and expose already verified port ownership at enrollment time; the
   // discovery allow-list still guards the low-level st.proxy.create().
   const { primary: primaryBase, list: baseDomains } = resolveBaseDomains(dirs.configDir, opts);
-  // 内部可信客户端 token ring（不落盘、TTL、定期轮换 + overlap）。wire 到
-  // ProxyManager 作为 gateBackend 的内部旁路：带有效内部 token 的请求跳过
-  // basic/token/forward-auth 认证直接放行（覆盖所有 vhost）。嵌入方把当前
-  // token 通过 st.internalTokens.envForChild() 注入子进程，AI 的 curl 带上即放行。
+  // Internal trusted-client token ring (never persisted, TTL, periodic rotation + overlap). Wired into
+  // ProxyManager as gateBackend's internal bypass: requests with a valid internal token skip
+  // basic/token/forward-auth and are let through (covering all vhosts). The embedder injects the current
+  // token into child processes via st.internalTokens.envForChild(); the AI's curl just carries it.
   const internalRing = new InternalTokenRing(opts.internalToken ?? {});
-  // 进程凭证探针：显式 verifyInternalProcess 优先；autoWireProcessProbe=true
-  // 时按平台自动接（Linux /proc 可靠、macOS lsof+ps 实验性、Windows 不支持）。
+  // Process-credential probe: an explicit verifyInternalProcess wins; autoWireProcessProbe=true
+  // wires the platform probe automatically (Linux /proc reliable, macOS lsof+ps experimental, Windows unsupported).
   const verifyInternalProcess =
     opts.verifyInternalProcess ??
     (opts.autoWireProcessProbe ? createProcessProbe() : undefined);
@@ -770,8 +782,8 @@ export function createServiceTunnels(opts: ServiceTunnelsOptions = {}): ServiceT
     registry: authRegistry,
     gateway,
     getSites: () => readSites(dirs.configDir),
-    // IP:port 直连（mode portmap 外部入口）——仅命中已 enroll 的 open binding，
-    // enrollment(D4)与 auth 照常生效，无安全面扩大。
+    // IP:port direct access (the external entry point of mode portmap) — only hits enrolled open bindings;
+    // enrollment (D4) and auth apply as usual, so the security surface does not grow.
     allowIpDirect: true,
     // persist enrollments (mode proxy/both) to state.json — the daemon restores
     // them on restart (P4). The arrow captures `proxy` (assigned after this
@@ -823,7 +835,7 @@ async function registerExposeDdns(
   const base = resolved.record || `${entry.name}.${zone}`;
   const doWrite = async (type: "A" | "AAAA" | "CNAME" | "TXT", name: string, value: string) => {
     try {
-      // A / AAAA 是地址记录，走 upsert；CNAME/TXT 是 beacon。
+      // A / AAAA are address records and go through upsert; CNAME/TXT are beacons.
       if (type === "A" || type === "AAAA") await upsertRecord(provider, zone, { type, name, value });
       else await setBeacon({ provider, zone, name, type, value });
       actions.push({ type, name, value, ok: true });
@@ -841,8 +853,8 @@ async function registerExposeDdns(
     if (ddns.txt) await doWrite("TXT", resolved.txtName || base, `${info.externalIp}:${info.externalPort}`);
   }
   if (info.kind === "ipv6" && info.externalIp) {
-    // ipv6 直连：AAAA = 公网 v6 地址（直接可用，无需再探测）；TXT = [v6]:port。
-    // CNAME 不适用——CNAME 必须指向域名，不能指向 IP 字面量（无域名可指）。
+    // IPv6 direct: AAAA = public v6 address (directly usable, no probe needed); TXT = [v6]:port.
+    // CNAME does not apply — CNAME must point to a domain, not an IP literal (there is no domain to point to).
     if (ddns.aaaa) await doWrite("AAAA", base, info.externalIp);
     if (ddns.txt) await doWrite("TXT", resolved.txtName || base, `[${info.externalIp}]:${info.externalPort}`);
   }
@@ -857,7 +869,7 @@ const authExposeFn = async (port: number, o: Omit<ExposeOptions, "port"> = {}) =
 // per-call false tightens; per-call true can't loosen the instance/
 // env/config ban (sticky) — exposeFlow re-resolves with env+config
 const effAllowNone = o.allowAuthNone === false ? false : allowAuthNone;
-// 全局静态注入（tunnel nginx 路径）——单次 expose 的 inject 参数优先
+// Global static injection (tunnel nginx path) — a per-expose inject argument wins
 const effInject = o.inject ?? opts.inject;
 const r = await exposeFlow(port, { ...o, inject: effInject, allowAuthNone: effAllowNone, port }, {
   configDir: dirs.configDir,
@@ -995,7 +1007,7 @@ exposes.set(r.tunnel || `proxy:${port}:${r.label ?? ""}`, {
     },
     setServiceLabel: async (port: number, label: string) => {
       const trimmed = String(label ?? "").trim().slice(0, 80);
-      // daemon 是 state.json 的写者（优先）；不在（embedded）则本进程直写
+      // The daemon is the writer of state.json (preferred); when absent (embedded) this process writes directly
       const viaDaemon = await requestDaemon<{ ok?: boolean }>(dirs.cacheDir, "port.label.set", { port, label: trimmed }, 5_000).catch(() => null);
       if (viaDaemon === null) {
         const { updateState } = await import("./state.ts");
@@ -1086,7 +1098,7 @@ exposes.set(r.tunnel || `proxy:${port}:${r.label ?? ""}`, {
       removeBinding: (port: number, label: string) => proxy.removeBinding(port, label),
       restore: (bindings: ProxyBinding[]) => proxy.restore(bindings),
       persisted: () => proxy.persisted(),
-      // Open-binding 高层 API（数据源唯一为 binding 持久化）
+      // Open-binding high-level API (single source of truth: the persisted binding)
       enroll: (port: number, opts = {}) => {
         const existing = proxy.bindings().find((b) => b.port === port && b.label === "");
         const serviceBasePath = opts.serviceBasePath !== undefined
@@ -1149,8 +1161,8 @@ exposes.set(r.tunnel || `proxy:${port}:${r.label ?? ""}`, {
           await tm.stop(name);
           persistState();
           await unregisterExposeHost(name);
-          // TODO-1 (fail-clean): ssh provider 暴露停止 → 清理 backing ssh 域
-          // （该 site 无其他运行中 ssh 暴露时才删，避免误伤共用域）。
+          // TODO-1 (fail-clean): stopping an ssh provider expose → clean up the backing ssh domain
+          // (only when the site has no other running ssh expose, to avoid breaking a shared domain).
           if (ex?.provider === "ssh" && ex.site) {
             const others = [...exposes.values()].filter(
               (e) => e !== ex && e.provider === "ssh" && e.site === ex.site,
@@ -1218,8 +1230,8 @@ exposes.set(r.tunnel || `proxy:${port}:${r.label ?? ""}`, {
           return mgr.totpActivate(name, code);
         },
         biometricProviders: () => registry.biometricProviders(),
-        /** 管理端支撑：确保 face 浏览器资产（face-api.js + 模型，~8.4MB）已下载；
-         *  返回资产目录 + 文件清单（管理 UI 的采集页加载用，serve 走宿主）。 */
+        /** Admin-side support: make sure the face browser assets (face-api.js + models, ~8.4MB) are downloaded;
+         *  returns the asset dir + file list (loaded by the admin UI capture page; served by the host). */
         biometricAssetsEnsure: async (): Promise<{ dir: string; files: string[] }> => {
           const { faceAssetsDir, FACE_ASSETS } = await import("./providers/portal.ts");
           const dir = faceAssetsDir(dirs.cacheDir);
@@ -1254,17 +1266,17 @@ exposes.set(r.tunnel || `proxy:${port}:${r.label ?? ""}`, {
           return mgr.biometricEnrollTicket(name, method);
         },
         biometricEnrollUrl: async (name: string, method: "face" | "voice", provider?: string, site?: string) => {
-          // 管理侧「开启人脸/语音」= 一步直达：门户没跑（或没开 biometrics）
-          // 时按需拉起——销毁缓存实例 → 以 biometrics:true 重建 → start()
-          // （首次下载 face 资产 ~8.4MB）→ 签票 + 采集页 URL。
-          // 签票本身只依赖 secret + 用户库；拉起门户只为浏览器采集页服务。
+          // Admin-side "enable face/voice" is one step: when the portal is not running (or biometrics
+          // are off), start it on demand — drop the cached instance → rebuild with biometrics:true → start()
+          // (downloads the face assets ~8.4MB on first use) → sign a ticket + capture-page URL.
+          // Signing a ticket only needs the secret + user db; the portal is started only to serve the browser capture page.
           let mgr = registry.userManager(provider ?? "portal", site) as unknown as
             import("./auth-provider.ts").BiometricManager & { port?: number; basePath?: string };
           const port0 = mgr.port ?? 0;
           if (!port0 || port0 <= 0) {
-            // 按需拉起：沿用该站点的全部 provider 配置（sites.json providerParams
-            // + deployBasePath——与 expose.ts 同一合并规则），叠加 biometrics:true
-            // 重建实例并启动（首次下载 face 资产 ~8.4MB）。
+            // Start on demand: reuse all of the site's provider config (sites.json providerParams
+            // + deployBasePath — same merge rules as expose.ts), layer biometrics:true on top,
+            // rebuild the instance and start it (downloads the face assets ~8.4MB on first use).
             const pType = provider ?? "portal";
             const sitesCfg: Record<string, { name: string; providerParams?: Record<string, unknown>; policy?: string }> = readSites(dirs.configDir) as never;
             const siteCfg = sitesCfg?.[site ?? "default"];
@@ -1281,9 +1293,9 @@ exposes.set(r.tunnel || `proxy:${port}:${r.label ?? ""}`, {
               site,
             );
             mgr = recreated as unknown as typeof mgr;
-            // basePath 决策链与 expose.ts 一致：portal 的 forward-auth 网关必须有
-            // 非空 basePath（server 按 BASE+path 路由，空串会落到 SPA fallback →
-            // authz 探针 404）。默认取 provider 自述随机名。
+            // basePath decision chain matches expose.ts: a portal forward-auth gateway must have a
+            // non-empty basePath (the server routes by BASE+path; an empty string falls into the SPA fallback →
+            // authz probe 404). Defaults to the provider's self-reported random name.
             const pAny = recreated as unknown as {
               basePath?: string; defaultBasePath?: () => string;
               capabilities?: { nestedBasePath?: boolean };
@@ -1310,7 +1322,7 @@ exposes.set(r.tunnel || `proxy:${port}:${r.label ?? ""}`, {
           const KNOWN = ["authelia", "portal", "basic", "token", "oauth2-proxy"];
           const list = registry.list();
           const metas = authProviderMetas(dirs.configDir);
-          // oauth2 变体：已配置（凭据已由配置档携带）优先，未配置按注册顺序
+          // OAuth2 variants: configured ones first (credentials already carried by the config profile), then registration order
           const variants = list
             .filter((p) => metas[p]?.kind === "oauth2-variant")
             .sort((a, b) => Number(metas[b]?.configured) - Number(metas[a]?.configured));
@@ -1347,7 +1359,7 @@ exposes.set(r.tunnel || `proxy:${port}:${r.label ?? ""}`, {
               await registry.userManager(t, site).setUserPassword(name, password);
               done.push(t);
             } catch (err) {
-              // 该 provider 没有此用户 → 跳过（用户只存在于其中一个 provider）
+              // The provider has no such user → skip (the user exists in only one of the providers)
               if (!(err instanceof Error) || !/not (found|registered)|no such user/i.test(err.message)) throw err;
             }
           }
@@ -1362,8 +1374,8 @@ exposes.set(r.tunnel || `proxy:${port}:${r.label ?? ""}`, {
               await registry.userManager(t, site).setDisplayName(name, displayName);
               done.push(t);
             } catch (err) {
-              // basic 等不支持 displayName 的 provider → 跳过（"not support"）；
-              // 用户不存在 → 跳过（可能只在另一 provider）
+              // Providers such as basic that do not support displayName → skip ("not support");
+              // user does not exist → skip (may exist only in another provider)
               if (!(err instanceof Error) || !/not (found|registered)|no such user|not support/i.test(err.message)) throw err;
             }
           }
@@ -1384,7 +1396,7 @@ exposes.set(r.tunnel || `proxy:${port}:${r.label ?? ""}`, {
           if (!done.length) throw new Error(`user ${name} not registered`);
           return done;
         },
-        // —— token 管理（与 user 同构：按 site 隔离，见 TokenManager）——
+        // —— token management (same shape as users: isolated per site, see TokenManager) ——
         tokens: async (provider = "all", site = "default") => {
           const targets = resolveUserTargets(registry, provider, (r) => r.tokenManagers(), "token management");
           const out: { provider: string; tokens: AuthToken[] }[] = [];
@@ -1405,8 +1417,8 @@ exposes.set(r.tunnel || `proxy:${port}:${r.label ?? ""}`, {
         server: {
           start: async (o: { site?: string; port?: number; basePath?: string; policy?: "one_factor" | "two_factor" | "deny"; secretFile?: string; host?: string; trustProxy?: boolean } = {}) => {
             const site = o.site ?? "default";
-            // 仅认证模式默认持久化会话密钥（systemd 重启不全体登出）——site 存储
-            // 目录下 session.secret（0600）。与 userManager 同一 siteOpts 存储。
+            // Auth-only mode persists the session key by default (no mass logout on systemd restart) — session.secret
+            // in the site storage dir (0600). Same siteOpts storage as userManager.
             const storageDir = site === "default"
               ? join(dirs.cacheDir, "tmp", "portal")
               : join(dirs.cacheDir, "tmp", "sites", site, "portal");
@@ -1426,7 +1438,7 @@ exposes.set(r.tunnel || `proxy:${port}:${r.label ?? ""}`, {
             if (inst.status().running) {
               return { running: true, port: inst.port, basePath: inst.basePath, site };
             }
-            // basePath 决策链与 expose 一致：显式 > site 配置 > provider 默认随机名
+            // basePath decision chain matches expose: explicit > site config > provider default random name
             const sitesCfg: Record<string, { basePath?: string }> = readSites(dirs.configDir) as never;
             const siteCfg = sitesCfg?.[site];
             if (!inst.basePath) {
@@ -1497,7 +1509,7 @@ exposes.set(r.tunnel || `proxy:${port}:${r.label ?? ""}`, {
         remove: (domain: string, fingerprint: string) => ssh.removeKey(domain, fingerprint),
       },
     },
-    /** 参数变体（Presets, TODO-2）——配置档读写 + AES-256-GCM 加密。 */
+    /** Parameter presets (Presets, TODO-2) — config read/write + AES-256-GCM encryption. */
     presets: {
       list: (kind: PresetKind, type?: string) => listPresets(readConfigFile(dirs.configDir), kind, type, loadPresetsKey(dirs.cacheDir)),
       get: (kind: PresetKind, type: string, name: string) => getPreset(readConfigFile(dirs.configDir), kind, type, name, loadPresetsKey(dirs.cacheDir)),
@@ -1515,8 +1527,8 @@ exposes.set(r.tunnel || `proxy:${port}:${r.label ?? ""}`, {
       },
       summary: presetSummary,
     },
-    /** self-expose（TODO-5）：宿主暴露自身端口 + allowlocal/allowHost 门控。
-     *  allowlocal 基线来自 env SERVICE_TUNNELS_EXPOSE（缺省 true）。 */
+    /** self-expose (TODO-5): the host exposes its own ports + allowlocal/allowHost gates.
+     *  The allowlocal baseline comes from env SERVICE_TUNNELS_EXPOSE (default true). */
     self: (() => {
       const baseline = parseExposeEnv(process.env.SERVICE_TUNNELS_EXPOSE);
       const gate = createSelfGate(baseline?.allowlocal ?? true, baseline?.allowHost ?? []);
@@ -1533,9 +1545,9 @@ exposes.set(r.tunnel || `proxy:${port}:${r.label ?? ""}`, {
       };
       return selfApi;
     })(),
-    /** 内部可信客户端放行（不落盘内存轮换 token）。宿主把它注入子进程，
-     *  子进程请求带 `Authorization: Bearer $ST_INTERNAL_TOKEN` 即放行
-     *  （gateBackend 内部旁路，覆盖所有 vhost）。 */
+    /** Internal trusted-client bypass (in-memory rotating token, never persisted). The host injects it into child processes,
+     *  child requests carrying `Authorization: Bearer $ST_INTERNAL_TOKEN` are let through
+     *  (gateBackend's internal bypass, covering all vhosts). */
     internalTokens: {
       currentToken: () => internalRing.currentToken(),
       envForChild: () => internalRing.envForChild(),
@@ -1589,7 +1601,7 @@ exposes.set(r.tunnel || `proxy:${port}:${r.label ?? ""}`, {
           // proxy-mode records have no tunnel process — "running" means the
           // binding is enrolled (lazily starts its provider on first request).
           // For startTransport:false hosts (localUrl empty) this must be
-          // binding-driven, not localUrl-driven (M0a-T3, 修 pi-web 宿主补丁).
+          // binding-driven, not localUrl-driven (M0a-T3, fixes a pi-web host patch).
           running: m.tunnelName
             ? (tun?.running ?? false)
             : proxy.bindings().some((b) => b.port === m.port && (b.label ?? "") === (m.label ?? "")),
@@ -1611,7 +1623,7 @@ exposes.set(r.tunnel || `proxy:${port}:${r.label ?? ""}`, {
 }
 
 /** Pre-assign a free local port. */
-/** 仅认证模式用的 portal 实例视图（auth.server 操作需要的成员）。 */
+/** Portal instance view used by auth-only mode (the members auth.server operations need). */
 interface PortalAuthProviderLike {
   port: number;
   basePath: string;
