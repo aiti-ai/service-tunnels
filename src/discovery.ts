@@ -59,7 +59,9 @@ const CHILD_MARKER = ensureMarker();
 export function isOwnProcess(cmdline: string): boolean {
   if (!cmdline) return false;
   return (
-    /service-tunnels/.test(cmdline) ||
+    // Narrow: only the tool's own path/name (a user's project directory that merely
+    // CONTAINS "service-tunnels" must stay discoverable).
+    /(^|[/\\\s])service-tunnels([/\\\s"']|$)/.test(cmdline) ||
     /(^|[/\\])(service-tunnels|st)(\.mjs|\.js)?([\s"']|$)/.test(cmdline) ||
     /daemon-server\.ts/.test(cmdline)
   );

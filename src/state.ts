@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "fs";
+import { mkdirSync, readFileSync, renameSync, writeFileSync, chmodSync } from "fs";
 import { dirname } from "path";
 
 /**
@@ -122,7 +122,14 @@ export function writeState(stateFile: string, state: RuntimeState): void {
   const dir = dirname(stateFile);
   mkdirSync(dir, { recursive: true });
   const tmp = `${stateFile}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify(state, null, 2), "utf8");
+  writeFileSync(tmp, JSON.stringify(state, null, 2), { encoding: "utf8", mode: 0o600 });
+  // state.json can carry the Windows IPC secret: never leave it group/world readable
+  // (the cache dir is 0700 as defence in depth, but the file itself must be 0600 too).
+  try {
+    chmodSync(tmp, 0o600);
+  } catch {
+    // best-effort (Windows / exotic filesystems)
+  }
   renameSync(tmp, stateFile);
 }
 

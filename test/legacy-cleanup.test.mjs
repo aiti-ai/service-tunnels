@@ -66,6 +66,23 @@ test("item 3: sweep reconciliation — rules without a live handle are removed, 
   }
 });
 
+test("item 3: sweep leaves rules owned by another LIVE process alone (daemon vs CLI sweep)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "st-fw-owner-"));
+  try {
+    writeFwJournal(dir, [
+      { key: "k-other-live", address: "fd00::21", transportPort: 201, armedAt: "t", owner: process.ppid },
+      { key: "k-other-dead", address: "fd00::22", transportPort: 202, armedAt: "t", owner: 2_147_483_600 },
+    ]);
+    const removed = [];
+    const n = await sweepIpv6Firewall(dir, async (address) => { removed.push(address); });
+    assert.equal(n, 1, "only the dead owner's rule is removed");
+    assert.deepEqual(removed, ["fd00::22"]);
+    assert.deepEqual(readFwJournal(dir).map((e) => e.key), ["k-other-live"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("item 3: sweeping an empty journal does nothing", async () => {
   const dir = mkdtempSync(join(tmpdir(), "st-fw-empty-"));
   try {

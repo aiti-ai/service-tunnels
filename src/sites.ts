@@ -87,6 +87,16 @@ export function validateSiteName(name: string): void {
   if (name === "default") throw new Error('site "default" is implicit — add/remove is not allowed');
 }
 
+/** Site name used as a storage path segment (auth realms / ssh-backed exposes).
+ *  Broader than the public `site add` charset (ssh domains legitimately contain
+ *  uppercase), but never a path traversal (`..`, separators) — the value is
+ *  joined into cacheDir/tmp/sites/<site>/<provider>. */
+export function validateSiteSegment(name: string): void {
+  if (typeof name !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(name) || name.includes("..")) {
+    throw new Error(`invalid site name ${JSON.stringify(name)} (letters/digits/._- , ≤64 chars, no path traversal)`);
+  }
+}
+
 /** The implicit default site (always exists; keeps legacy storage paths). */
 export function defaultSiteConfig(): SiteConfig {
   return { name: "default", auth: true };

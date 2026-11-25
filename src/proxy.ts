@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import { createServer, request as httpRequest, type Server, type IncomingMessage, type ServerResponse } from "http";
 import type { Socket } from "net";
 import type { Duplex } from "stream";
@@ -263,7 +264,7 @@ export interface ProxyOptions {
   log?: (line: string) => void;
 }
 
-/** Basic-auth header check (constant-time-ish compare). */
+/** Basic-auth header check (constant-time credential comparison). */
 export function validBasicAuth(authorization: string | undefined, password: string): boolean {
   if (!authorization) return false;
   const m = /^Basic\s+([A-Za-z0-9+/=]+)$/.exec(authorization.trim());
@@ -274,7 +275,9 @@ export function validBasicAuth(authorization: string | undefined, password: stri
   } catch {
     return false;
   }
-  return decoded === `pi:${password}`;
+  const expected = Buffer.from(`pi:${password}`, "utf8");
+  const actual = Buffer.from(decoded, "utf8");
+  return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
 function authHeader(password: string): string {
@@ -417,13 +420,15 @@ export async function resolveServiceHost(
   // resolution differs. IPv6 Host headers must carry brackets ([2001:db8::1]:8080).
   if (ctx.allowIpDirect && (isIpv4Host(hostname) || isIpv6Host(hostname))) {
     const hostPort = Number(parseHostPort(input.host ?? "").port || 0);
-    if (!Number.isFinite(hostPort) || hostPort < 1 || hostPort > 65535)
+    // A Host header for the default port (`http://1.2.3.4/`) carries no port — the
+    // port actually reached (input.localPort) is authoritative then (port 80/443 access).
+    const reachPort = input.localPort ?? hostPort;
+    if (!Number.isFinite(reachPort) || reachPort < 1 || reachPort > 65535)
       return { kind: "deny", status: 403, body: "invalid port on ip-direct host" };
     // DNAT only rewrites the packet's destination address/port; the HTTP Host header still carries the original
     // external port. The port actually reached is input.localPort (= the transport port) — prefer it to map back to the
     // app port, falling back to the Host port (in low-level createProxyServer scenarios localPort equals the Host port).
-    const reachPort = input.localPort ?? hostPort;
-    const port = ctx.resolveIpDirectPort?.(reachPort) ?? hostPort;
+    const port = ctx.resolveIpDirectPort?.(reachPort) ?? (hostPort || reachPort);
     if (!ctx.isAllowed(port)) {
       return { kind: "deny", status: 403, body: `service port ${port} not allowed` };
     }

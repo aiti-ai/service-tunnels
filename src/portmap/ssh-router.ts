@@ -75,6 +75,11 @@ function runSsh(o: SshRouterOptions, remoteCmd: string, timeoutMs = 15000): Prom
     return Promise.reject(new PortmapError("bad ssh port", "BAD_ARGS"));
   if (!o.host || /[\s;|&`$()\x22'\\]/.test(o.host))
     return Promise.reject(new PortmapError("bad router host", "BAD_ARGS"));
+  // argv is `${user}@${host}` — a user starting with "-" is parsed by OpenSSH as an option
+  // (-oProxyCommand=… = local RCE). Same option-injection class already closed for tunnels.
+  const user = o.user ?? PRESETS[o.preset].user;
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(user))
+    return Promise.reject(new PortmapError(`bad router user ${JSON.stringify(user)}`, "BAD_ARGS"));
   return new Promise((resolve, reject) => {
     const args = [
       "-o", "BatchMode=yes",
@@ -82,7 +87,7 @@ function runSsh(o: SshRouterOptions, remoteCmd: string, timeoutMs = 15000): Prom
       "-o", `ConnectTimeout=${o.connectTimeout ?? 8}`,
       "-p", String(sshPort),
       ...(o.key ? ["-i", o.key] : []),
-      `${o.user ?? PRESETS[o.preset].user}@${o.host}`,
+      `${user}@${o.host}`,
       remoteCmd,
     ];
     execFile("ssh", args, { timeout: timeoutMs }, (err, stdout, stderr) => {
@@ -101,7 +106,9 @@ function buildVars(o: SshRouterOptions, req: PortmapAddRequest & { internalIp: s
   if (!Number.isInteger(int) || int < 1 || int > 65535) throw new PortmapError("bad internal port", "BAD_ARGS");
   if (!Number.isInteger(ext) || ext < 1 || ext > 65535) throw new PortmapError("bad external port", "BAD_ARGS");
   if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(req.internalIp)) throw new PortmapError("bad internal ip", "BAD_ARGS");
-  return { protocol: req.protocol ?? "tcp", int, ext, lan: req.internalIp, name: req.name };
+  // protocol is interpolated into the router command → allowlist (never trust the caller).
+  const protocol = req.protocol === "udp" ? "udp" : "tcp";
+  return { protocol, int, ext, lan: req.internalIp, name: req.name };
 }
 
 export class SshRouterBackend {

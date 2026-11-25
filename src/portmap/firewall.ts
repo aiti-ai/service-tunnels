@@ -135,17 +135,45 @@ export async function hasDesktop(): Promise<boolean> {
 }
 
 /**
- * Fire a firewall command asynchronously (fire-and-forget): spawn + unref, returning immediately without blocking.
- * User semantic: "it just needs to be on" — the rule taking effect is confirmed by checkFirewall (verified on the next operation).
- * sudo cases: commands carry sudo -n (non-interactive, never hang waiting for a password).
+ * Execute a firewall command to completion (async spawn — the event loop keeps running).
+ * Returns true only when it exited 0. The old fire-and-forget helper returned
+ * `ensured: true` even when the command could not run at all (no passwordless sudo),
+ * which made portmap/ipv6 exposes report a reachable URL while the firewall still
+ * blocked the port and disabled the documented fail-closed rollback.
  */
-function fireAsync(cmd: string, args: string[], sudo = false): void {
+function runFirewall(cmd: string, args: string[], sudo = false): Promise<boolean> {
   const realCmd = sudo ? "sudo" : cmd;
   const realArgs = sudo ? ["-n", ...(cmd ? [cmd, ...args] : args)] : args;
-  try {
-    const child = spawn(realCmd, realArgs, { stdio: "ignore", windowsHide: true, detached: process.platform !== "win32" });
-    child.unref();
-  } catch { /* best effort — checkFirewall is the safety net */ }
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (ok: boolean) => {
+      if (done) return;
+      done = true;
+      resolve(ok);
+    };
+    try {
+      const child = spawn(realCmd, realArgs, { stdio: "ignore", windowsHide: true });
+      const timer = setTimeout(() => {
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          /* gone */
+        }
+        finish(false);
+      }, SUDO_TIMEOUT + 5_000);
+      timer.unref?.();
+      child.once("error", () => {
+        clearTimeout(timer);
+        finish(false);
+      });
+      child.once("exit", (code) => {
+        clearTimeout(timer);
+        finish(code === 0);
+      });
+    } catch {
+      finish(false);
+    }
+  });
 }
 
 /** Pick the iptables/ip6tables binary: v6 addresses → ip6tables (IPv6 rules live in a separate
@@ -160,8 +188,17 @@ async function resolveIpTablesBin(ip: string): Promise<string | null> {
   return p;
 }
 
+/** Loopback needs no inbound allow rule (ufw/iptables accept `lo` before the rule
+ *  chain). Adding one is a no-op that only accumulates junk rules — tests and the
+ *  ::1/127.0.0.1 portmap simulation used to leave hundreds of them behind. */
+function isLoopbackAddr(ip: string): boolean {
+  const h = String(ip ?? "").trim().toLowerCase().replace(/^\[|\]$/g, "");
+  return h === "127.0.0.1" || h === "::1" || h === "::ffff:127.0.0.1" || h === "localhost";
+}
+
 /** Check whether `ip:port` (inbound, any source) is already open in the local firewall. */
 export async function checkFirewall(ip: string, port: number, backend?: FirewallBackend): Promise<FirewallCheck> {
+  if (isLoopbackAddr(ip)) return { backend: backend ?? "none", allowed: true, detail: "loopback — no firewall rule needed" };
   const b = backend ?? (await detectFirewall());
   if (b === "ufw") {
     // ufw status needs root (a normal user gets "You need to be root") — run it directly first, then fall back to sudo -n.
@@ -231,6 +268,7 @@ export async function checkFirewall(ip: string, port: number, backend?: Firewall
 
 /** Open `ip:port` for inbound traffic. Returns ensured=false + detail explaining the failure (permissions, etc.). */
 export async function openFirewall(ip: string, port: number, backend?: FirewallBackend): Promise<FirewallOpenResult> {
+  if (isLoopbackAddr(ip)) return { backend: backend ?? "none", ensured: true, detail: "loopback — no firewall rule needed" };
   const b = backend ?? (await detectFirewall());
   // Idempotent: check first; return immediately when already open.
   const check = await checkFirewall(ip, port, b);
@@ -249,25 +287,40 @@ export async function openFirewall(ip: string, port: number, backend?: FirewallB
 
   if (b === "windows") {
     const addArgs = ["advfirewall", "firewall", "add", "rule", `name=service-tunnels:${port}`, "dir=in", "action=allow", "protocol=TCP", `localport=${port}`];
-    fireAsync("netsh", addArgs);
+    const ok = await runFirewall("netsh", addArgs);
     return {
       backend: "windows",
-      ensured: true,
-      detail: `netsh add rule dispatched async (${desktopNote}) — verify with checkFirewall; manual: netsh advfirewall firewall add rule name="service-tunnels:${port}" dir=in action=allow protocol=TCP localport=${port}`,
+      ensured: ok,
+      detail: ok
+        ? `netsh add rule applied (${desktopNote})`
+        : `netsh add rule FAILED (needs administrator) — manual: netsh advfirewall firewall add rule name="service-tunnels:${port}" dir=in action=allow protocol=TCP localport=${port}`,
     };
   }
   // root (uid 0) needs no sudo; only non-root with passwordless sudo gets -n
   const needSudo = process.platform !== "win32" && process.getuid?.() !== 0 && sudoAvailable;
   if (b === "ufw") {
     const args = ["allow", "in", "to", ip, "port", String(port), "proto", "tcp"];
-    fireAsync(bin ?? "ufw", args, needSudo);
-    return { backend: "ufw", ensured: true, detail: `ufw allow dispatched async (${desktopNote}); manual: sudo ufw allow in to ${ip} port ${port} proto tcp` };
+    const ok = await runFirewall(bin ?? "ufw", args, needSudo);
+    return {
+      backend: "ufw",
+      ensured: ok,
+      detail: ok
+        ? `ufw allow applied (${desktopNote})`
+        : `ufw allow FAILED (needs root or passwordless sudo) — manual: sudo ufw allow in to ${ip} port ${port} proto tcp`,
+    };
   }
   if (b === "firewalld") {
-    const args = ["--permanent", `--add-port=${port}/tcp`];
-    fireAsync(bin ?? "firewall-cmd", args, needSudo);
-    fireAsync(bin ?? "firewall-cmd", ["--reload"], needSudo);
-    return { backend: "firewalld", ensured: true, detail: `firewall-cmd --permanent --add-port=${port}/tcp + reload dispatched async (${desktopNote})` };
+    const addArgs = ["--permanent", `--add-port=${port}/tcp`];
+    const addOk = await runFirewall(bin ?? "firewall-cmd", addArgs, needSudo);
+    const reloadOk = addOk ? await runFirewall(bin ?? "firewall-cmd", ["--reload"], needSudo) : false;
+    const ok = addOk && reloadOk;
+    return {
+      backend: "firewalld",
+      ensured: ok,
+      detail: ok
+        ? `firewall-cmd --permanent --add-port=${port}/tcp + reload applied (${desktopNote})`
+        : `firewall-cmd add/reload FAILED (needs root or passwordless sudo) — manual: sudo firewall-cmd --permanent --add-port=${port}/tcp && sudo firewall-cmd --reload`,
+    };
   }
   if (b === "iptables") {
     const ipt = await resolveIpTablesBin(ip);
@@ -279,8 +332,14 @@ export async function openFirewall(ip: string, port: number, backend?: FirewallB
       };
     }
     const args = ["-I", "INPUT", "1", "-p", "tcp", "--dport", String(port), "-j", "ACCEPT", "-m", "comment", "--comment", `service-tunnels:${port}`];
-    fireAsync(ipt, args, needSudo);
-    return { backend: "iptables", ensured: true, detail: `${ipt} ACCEPT ${port} dispatched async (${desktopNote}); manual: sudo ${ipt} -I INPUT 1 -p tcp --dport ${port} -j ACCEPT` };
+    const ok = await runFirewall(ipt, args, needSudo);
+    return {
+      backend: "iptables",
+      ensured: ok,
+      detail: ok
+        ? `${ipt} ACCEPT ${port} applied (${desktopNote})`
+        : `${ipt} insert FAILED (needs root or passwordless sudo) — manual: sudo ${ipt} -I INPUT 1 -p tcp --dport ${port} -j ACCEPT`,
+    };
   }
   if (b === "pfctl") {
     // pf Disabled (the macOS default) → no interception, nothing to open. Enabled → manual anchor rules required
@@ -300,6 +359,7 @@ export async function openFirewall(ip: string, port: number, backend?: FirewallB
 
 /** Delete an open rule (cleanup of rules added by this mapping when stopping; delete-only, never throws — best effort). */
 export async function removeFirewall(ip: string, port: number, backend?: FirewallBackend): Promise<void> {
+  if (isLoopbackAddr(ip)) return; // no rule was ever added
   const b = backend ?? (await detectFirewall());
   const bin =
     b === "ufw" ? await resolveCmd("ufw")

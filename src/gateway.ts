@@ -263,6 +263,7 @@ export function generateHostNginx(
     isOauth2
       ? `    location /oauth2/ {
       proxy_pass http://127.0.0.1:${authPort};
+      client_max_body_size 1m;
       # $http_host keeps the original port (local http tests); on real tunnels without a port it equals $host
       proxy_set_header Host $http_host;
       # oauth2-proxy needs the original URI to redirect back after login
@@ -277,6 +278,9 @@ export function generateHostNginx(
         ? ""
         : `    location /${portalPath} {
       proxy_pass http://127.0.0.1:${authPort}/${portalPath};
+      # login/2FA/enroll POSTs are tiny; cap them so an unauthenticated multi-GB body
+      # cannot be buffered by the provider (the http-level 0 (unlimited) is for app uploads).
+      client_max_body_size 1m;
       proxy_set_header Host $host;
       proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
       proxy_set_header X-Forwarded-Proto $scheme;
@@ -325,14 +329,15 @@ export function generateHostNginx(
           .join("") +
         (h.setup.infoPath && h.setup.infoHtmlTemplate
           ? (() => {
-              // infoPath is also restricted to URL path characters; the template must not contain single quotes/backslashes
+              // infoPath is also restricted to URL path characters; nginx single-quoted
+              // strings cannot escape a quote, so encode `'` / `\` as HTML entities
+              // (rendered identically by browsers) instead of rejecting the page —
+              // the English catalog legitimately contains an apostrophe.
               validateSetupEntry({ path: h.setup.infoPath, content: "x" });
-              if (/['\\]/.test(h.setup.infoHtmlTemplate)) {
-                throw new Error("invalid oauth2 setup page template: no quotes/backslashes allowed");
-              }
+              const tpl = h.setup.infoHtmlTemplate.replace(/\\/g, "&#92;").replace(/'/g, "&#39;");
               return `    location = ${h.setup.infoPath} {
       default_type text/html;
-      return 200 '${h.setup.infoHtmlTemplate}';
+      return 200 '${tpl}';
     }
 
 `;
@@ -537,10 +542,10 @@ ${injectLoc}      proxy_pass ${appUpstream};${h.scheme === "https" ? `
  *  the gateway context where reload didn't serve newly-added hosts). */
 export function generateGatewayNginx(cfg: GatewayConfig): string {
   const { nginxPort, hosts, nginxRoot } = cfg;
-  const defaultServer = hosts.length
-    ? ""
-    : `  server {
-    listen 127.0.0.1:${nginxPort};
+  // Always present: with hosts registered, nginx would otherwise pick the FIRST host's
+  // server block as the default and route unknown Host headers to that app (confused deputy).
+  const defaultServer = `  server {
+    listen 127.0.0.1:${nginxPort} default_server;
     server_name _;
     return 444;
   }
@@ -950,7 +955,20 @@ export class GatewayController {
     });
     this.#child = child;
     this.#opts.log?.(`nginx restart (${this.#hosts.size} hosts)`);
-    await new Promise((r) => setTimeout(r, 300));
+    // Wait until the new master actually accepts connections: returning after a fixed
+    // delay raced the first requests (ECONNRESET right after registerHost).
+    const deadline = Date.now() + 5_000;
+    while (Date.now() < deadline && !(await tcpOpen(this.#port))) {
+      if (child.exitCode !== null) {
+        this.#child = null;
+        throw new Error(`nginx restart failed (exited ${child.exitCode})`);
+      }
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    if (!(await tcpOpen(this.#port))) {
+      this.#child = null;
+      throw new Error("nginx restart did not become ready");
+    }
   }
 
   /** Green start: pick port, write config, spawn nginx, register internal. */

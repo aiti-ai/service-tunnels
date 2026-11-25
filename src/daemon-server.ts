@@ -21,7 +21,7 @@ import { InternalRegistry } from "./internal.ts";
 import { getServicePorts } from "./discovery.ts";
 import { readState, writeState, updateState } from "./state.ts";
 import type { ExposeRuntimeState } from "./state.ts";
-import { readSites, writeSites, validateSiteName, defaultSiteConfig, type SiteConfig } from "./sites.ts";
+import { readSites, writeSites, validateSiteName, validateSiteSegment, defaultSiteConfig, type SiteConfig } from "./sites.ts";
 import { listListeningPorts } from "./ports.ts";
 import { readConfigFile, writeConfigFile, resolveBaseDomains, resolveAllowAuthNone } from "./config.ts";
 import { TunnelManager, tunnelParamSchemas, tunnelMetas, TUNNEL_SCHEMAS_VERSION, type TunnelConfig } from "./tunnels.ts";
@@ -139,6 +139,14 @@ const ssh = new SshManager({ cacheDir });
 // Most recent RPC handler error (for diagnostics: when the UI turns a daemon rejection into a generic hint,
 // the real reason can be queried, e.g. auth-none banned / ngrok 8013).
 let lastError: string | null = null;
+
+/** Assistant state root. `SERVICE_TUNNELS_ASSISTANT_DIR` overrides the legacy
+ *  ~/.svc-assistant location (tests/embedders/containers; the vendored core reads the
+ *  same variable through lib/util.js). */
+function assistantBaseDir(): string {
+  const v = process.env.SERVICE_TUNNELS_ASSISTANT_DIR?.trim();
+  return v || join(homedir(), ".svc-assistant");
+}
 
 const methods = new Map<string, Handler>([
   ["ping", () => ({ pong: true, pid: process.pid })],
@@ -584,6 +592,8 @@ const methods = new Map<string, Handler>([
         }
         o = { ...o, provider: undefined, auth: false, protocol: "tcp", sshGateway: domain };
       }
+      // Fail-closed boundary: site names become storage dirs + vhost labels (path traversal).
+      if (o?.site !== undefined && o.site !== "" && o.site !== "default") validateSiteSegment(String(o.site));
       // Fail-closed boundary checks before the expose flow touches anything:
       // the port must be real, and schema-driven tunnel params must be an
       // object (the final tunnel config itself is validated at start()).
@@ -910,7 +920,7 @@ const methods = new Map<string, Handler>([
   [
     "upgrade.status",
     () => {
-      const base = join(homedir(), ".svc-assistant");
+      const base = assistantBaseDir();
       let lock: Record<string, unknown> | null = null;
       try { lock = JSON.parse(readFileSync(join(base, "lock.json"), "utf8")) as Record<string, unknown>; } catch { lock = null; }
       let lastReport: Record<string, unknown> | null = null;
@@ -929,7 +939,7 @@ const methods = new Map<string, Handler>([
     async () => {
       // abort the live assistant through its own management API (same surface
       // the standalone status page uses) - shutdown triggers the rollback path
-      const base = join(homedir(), ".svc-assistant");
+      const base = assistantBaseDir();
       let lock: Record<string, unknown> | null = null;
       try { lock = JSON.parse(readFileSync(join(base, "lock.json"), "utf8")) as Record<string, unknown>; } catch { lock = null; }
       if (!lock?.port) return { stopped: false, error: "no active assistant run" };
@@ -1026,8 +1036,22 @@ async function listen(): Promise<{ path: string; secret?: string }> {
         return;
       }
       let body = "";
-      req.on("data", (c) => (body += c));
+      let tooBig = false;
+      const MAX_IPC_BODY = 16 * 1024 * 1024;
+      req.on("data", (c) => {
+        if (tooBig) return;
+        body += c;
+        if (body.length > MAX_IPC_BODY) {
+          tooBig = true;
+          body = "";
+        }
+      });
       req.on("end", () => {
+        if (tooBig) {
+          res.writeHead(413, { "content-type": "application/json" });
+          res.end(JSON.stringify({ error: "request body too large" }));
+          return;
+        }
         void (async () => {
           try {
             const reqObj = JSON.parse(body || "{}") as { id: number; method: string; params?: unknown };

@@ -1,6 +1,7 @@
 import { GatewayController, type GatewayAuthMode, type GatewayInject, detectProtocol } from "./gateway.ts";
 import { ProxyManager } from "./proxy-manager.ts";
-import { readSites, type SiteConfig } from "./sites.ts";
+import { readSites, validateSiteSegment, type SiteConfig } from "./sites.ts";
+import { randomBytes } from "node:crypto";
 import { readConfigFile, resolveBaseDomains, resolveAllowAuthNone } from "./config.ts";
 import { RedisController } from "./redis.ts";
 import { validateBypassPaths, isUserManager, type UserManager } from "./auth-provider.ts";
@@ -87,9 +88,19 @@ const activeIpv6 = new Map<string, { proxy: ProxyManager; transportPort: number;
 // The fwCleanup closure lives only as long as the handle — after kill -9 / a crash / a restart nobody runs removeFirewall,
 // leaking ufw/ip6tables allow rules = extra inbound ports. arm writes a journal (<configDir>/ipv6-fw-journal.json),
 // stop deletes the entry on success; createServiceTunnels sweeps with sweepIpv6Firewall at startup — rules without a live handle are removed.
-interface FwJournalEntry { key: string; address: string; transportPort: number; armedAt: string }
+interface FwJournalEntry { key: string; address: string; transportPort: number; armedAt: string; owner?: number }
 function fwJournalPath(configDir: string): string {
   return join(configDir, "ipv6-fw-journal.json");
+}
+/** A pid is alive when it can be signalled (EPERM = exists but other user). */
+function ownerAlive(pid: number | undefined): boolean {
+  if (!pid || !Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "EPERM";
+  }
 }
 /** @internal consumed by tests (journal round-trip) */
 export function readFwJournal(configDir: string): FwJournalEntry[] {
@@ -109,7 +120,9 @@ export function writeFwJournal(configDir: string, entries: FwJournalEntry[]): vo
 }
 function fwJournalArm(configDir: string, entry: { key: string; address: string; transportPort: number }): void {
   const entries = readFwJournal(configDir).filter((e) => e.key !== entry.key);
-  entries.push({ ...entry, armedAt: new Date().toISOString() });
+  // owner: the startup sweep only removes rules whose owning process is gone (a CLI
+  // command's sweep used to delete the daemon's live ipv6 firewall rules).
+  entries.push({ ...entry, armedAt: new Date().toISOString(), owner: process.pid });
   writeFwJournal(configDir, entries);
 }
 function fwJournalDisarm(configDir: string, key: string): void {
@@ -132,6 +145,10 @@ export async function sweepIpv6Firewall(
   let removed = 0;
   for (const e of entries) {
     if (live.has(e.key)) { keep.push(e); continue; }
+    // Another LIVE process owns this rule (e.g. the daemon serving a mode=ipv6 expose while
+    // a short-lived CLI command constructs the library and runs this startup sweep).
+    // Only entries whose owner is gone — or legacy entries without an owner — are swept.
+    if (typeof e.owner === "number" && e.owner !== process.pid && ownerAlive(e.owner)) { keep.push(e); continue; }
     try {
       await removeFn(e.address, e.transportPort);
       removed++;
@@ -442,17 +459,29 @@ async function pickPort(): Promise<number> {
  */
 function defaultTunnelName(
   port: number,
-  o: { site?: string; provider?: string; protocol?: string },
+  o: { site?: string; provider?: string; protocol?: string; label?: string; },
 ): string {
   const parts = [`expose-${port}`];
   if (o.site && o.site !== "default") parts.push(o.site);
   if (o.provider && o.provider !== "auto" && o.provider !== "none") parts.push(o.provider);
+  // Same port + site + provider exposed under different labels must not reuse one
+  // tunnel name (the second expose would stop the first one).
+  if (o.label) parts.push(o.label);
   if (o.protocol === "tcp") parts.push("tcp");
   return parts.join("-");
 }
 
 export async function expose(port: number, opts: ExposeOptions, ctx: ExposeContext): Promise<ExposeResult> {
   const mode = opts.mode ?? "tunnel";
+  // Public ExposeOptions allows the shorthand `auth: "<provider>"` (the CLI/UI normalize to
+  // provider + true). Normalize at the ONE entry point: the tunnel branch below only understood
+  // true/"auto" and silently exposed WITHOUT auth for the string form.
+  if (typeof opts.auth === "string" && opts.auth !== "auto" && opts.auth !== "none") {
+    opts = { ...opts, provider: opts.provider ?? opts.auth, auth: true };
+  }
+  // Site names become provider storage directories + vhost labels: fail closed at the
+  // public boundary for every caller (CLI --site, daemon RPC, library embedder).
+  if (opts.site && opts.site !== "default") validateSiteSegment(opts.site);
   if (opts.protocol === "tcp" && mode !== "tunnel") {
     return { url: null, tunnel: "", protocol: "tcp", error: "protocol tcp requires --mode tunnel" };
   }
@@ -1011,7 +1040,7 @@ async function exposeTunnel(
       }
       target = gwPort;
     }
-    const name = opts.tunnelName ?? defaultTunnelName(port, { site: opts.site, provider: opts.provider, protocol: "tcp" });
+    const name = opts.tunnelName ?? defaultTunnelName(port, { site: opts.site, provider: opts.provider, protocol: "tcp", label: opts.label });
     await ctx.tunnels.stop(name);
     await ctx.onTunnelStop?.(name);
     ctx.tunnels.add({
@@ -1043,7 +1072,7 @@ async function exposeTunnel(
     // "none" auth — route through the shared nginx gateway TOO (like basic but
     // with no auth), so access/error logs are recorded for every expose. The
     // only difference from basic is the absence of auth directives.
-    const name = opts.tunnelName ?? defaultTunnelName(port, { site: opts.site });
+    const name = opts.tunnelName ?? defaultTunnelName(port, { site: opts.site, label: opts.label });
     const nginxPort = opts.nginxPort ?? 0;
     const gateway = ctx.gateway ?? new GatewayController({
       configDir: ctx.configDir,
@@ -1134,7 +1163,7 @@ async function exposeTunnel(
 
   // edge-auth providers (ngrok edge-oidc) skip the local gateway entirely
   if (provider.capabilities.edgeAuth && !provider.capabilities.localGateway) {
-    const name = opts.tunnelName ?? defaultTunnelName(port, { site: opts.site, provider: providerType });
+    const name = opts.tunnelName ?? defaultTunnelName(port, { site: opts.site, provider: providerType, label: opts.label });
     const tunnelAuth = provider.renderTunnelAuth?.() ?? {};
     await ctx.tunnels.stop(name);
     await ctx.onTunnelStop?.(name);
@@ -1193,7 +1222,7 @@ async function exposeTunnel(
   const gatewayPort = await gateway.start(authMode);
 
   // tunnel pointing at the gateway
-  const name = opts.tunnelName ?? defaultTunnelName(port, { site: opts.site, provider: providerType });
+  const name = opts.tunnelName ?? defaultTunnelName(port, { site: opts.site, provider: providerType, label: opts.label });
   await ctx.tunnels.stop(name);
   await ctx.onTunnelStop?.(name);
   ctx.tunnels.add({
@@ -1220,6 +1249,13 @@ async function exposeTunnel(
     // The local port protocol must not be used for this — pi-web is local http + localtunnel public https,
     // using the local protocol would redirect the login page to http → browser mixed-content block.
     const publicScheme = /^https:\/\//i.test(url ?? "") ? "https" : "http";
+    // Cookie Secure flag: the https tunnel terminates TLS at the edge, so the local
+    // portal cannot infer the public scheme. Flip it here (a provider restart, once per
+    // expose) — otherwise the session cookie travels without Secure on an https site.
+    if (publicScheme === "https") {
+      const secureProvider = provider as unknown as { setSecureCookies?: (v: boolean) => Promise<void> | void };
+      try { await secureProvider.setSecureCookies?.(true); } catch { /* keep the non-Secure cookie instead of failing the expose */ }
+    }
     // $http_host keeps the port (tunnels with a random port such as bore/ssh; equals $host when there is none)
     // token/basic have no login page: no 302 redirect is generated (gateway's token mode has no
     // @auth_redirect, 401 goes straight back; basic mode never references loginRedirect)
@@ -1302,8 +1338,10 @@ export function sanitizeBasePath(p: string): string {
 /** Random secret for bootstrap users without an explicit password. */
 function randomSecret(len = 12): string {
   const chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+  // Bootstrap user passwords — CSPRNG only.
+  const buf = randomBytes(len);
   let out = "";
-  for (let i = 0; i < len; i++) out += chars[Math.floor(Math.random() * chars.length)];
+  for (let i = 0; i < len; i++) out += chars[buf[i]! % chars.length];
   return out;
 }
 

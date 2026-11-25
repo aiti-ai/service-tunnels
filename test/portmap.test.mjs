@@ -619,6 +619,27 @@ exit 0`);
   }
 });
 
+test("firewall: openFirewall reports ensured=false when the command fails (no false success)", { skip: process.platform === "win32" }, async () => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { openFirewall } = await import("../src/portmap/firewall.ts");
+  const dir = mkdtempSync(join(tmpdir(), "st-fw-fail-"));
+  await writeFake(dir, "sudo", `exit 1`);
+  // -C (check) and -I (insert) both fail → the command cannot open the port
+  await writeFake(dir, "iptables", `exit 1`);
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${dir}${process.platform === "win32" ? ";" : ":"}${oldPath}`;
+  try {
+    const o = await openFirewall("10.203.10.50", 4190, "iptables");
+    assert.equal(o.ensured, false, "a failed command must not be reported as ensured");
+    assert.match(o.detail, /FAILED/);
+  } finally {
+    process.env.PATH = oldPath;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 /* ---------------- host firewall (ufw/firewalld/iptables) ---------------- */
 
 test("firewall: firewalld open sequence (query → permanent add → reload) + idempotent", { skip: process.platform === "win32" }, async () => {

@@ -33,17 +33,30 @@ export function parseBody(req: IncomingMessage): Promise<Record<string, string>>
   });
 }
 
+/** Upper bound for JSON request bodies (the API is admin-facing; 1MB is plenty and stops
+ *  a remote client from making the UI process buffer an unbounded body). */
+const MAX_JSON_BYTES = 1024 * 1024;
+
 export function readJson<T = Record<string, unknown>>(req: IncomingMessage): Promise<T> {
   return new Promise((resolve) => {
     let b = "";
-    req.on("data", (chunk) => (b += chunk));
+    let tooBig = false;
+    req.on("data", (chunk) => {
+      if (tooBig) return;
+      b += chunk;
+      if (b.length > MAX_JSON_BYTES) {
+        tooBig = true;
+        b = "";
+      }
+    });
     req.on("end", () => {
       try {
-        resolve(JSON.parse(b || "{}") as T);
+        resolve((tooBig ? {} : JSON.parse(b || "{}")) as T);
       } catch {
         resolve({} as T);
       }
     });
+    req.on("error", () => resolve({} as T));
   });
 }
 

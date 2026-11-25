@@ -1,4 +1,5 @@
-import { existsSync, readdirSync } from "fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync, rmSync } from "fs";
+import { randomUUID } from "node:crypto";
 import { join } from "path";
 import { pathToFileURL } from "url";
 import type { AuthProvider, AuthProviderFactory, ProviderContext, UserManager, TokenManager } from "./auth-provider.ts";
@@ -240,6 +241,12 @@ export class AuthRegistry {
    *  sites (default keeps the legacy paths — zero migration). */
   #siteOpts(type: string, site: string): Record<string, unknown> {
     if (!site || site === "default") return { site: "default" };
+    // The site name becomes a filesystem path segment (storageDir/dataDir) — reject
+    // traversal before anything is written (callers: CLI --site, daemon RPC, library).
+    // Broader than the public `site add` charset (ssh domains keep uppercase).
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(site) || site.includes("..")) {
+      throw new Error(`invalid site name ${JSON.stringify(site)} (letters/digits/._- , ≤64 chars, no path traversal)`);
+    }
     return {
       site,
       storageDir: join(this.#ctx.cacheDir, "tmp", "sites", site, type),
@@ -255,11 +262,32 @@ export async function loadProviderPlugins(configDir: string): Promise<AuthProvid
   const out: AuthProviderFactory[] = [];
   for (const entry of readdirSync(dir)) {
     if (!entry.endsWith(".js") && !entry.endsWith(".mjs")) continue;
+    const file = join(dir, entry);
     try {
-      const mod = (await import(pathToFileURL(join(dir, entry)).href)) as {
-        default?: AuthProviderFactory;
-        factory?: AuthProviderFactory;
-      };
+      let mod: { default?: AuthProviderFactory; factory?: AuthProviderFactory };
+      try {
+        mod = (await import(pathToFileURL(file).href)) as { default?: AuthProviderFactory; factory?: AuthProviderFactory };
+      } catch (err) {
+        // `.js` under configDir has no package.json, so Node parses it as CommonJS —
+        // an ESM plugin (`export const factory = …`) fails with "Unexpected token 'export'"
+        // and was silently skipped. Retry via a sibling `.mjs` copy (the extension makes
+        // the format unambiguous; relative imports keep resolving; removed after import).
+        if (!entry.endsWith(".js")) throw err;
+        const tmp = `${file}.${process.pid}.${randomUUID().slice(0, 8)}.mjs`;
+        try {
+          writeFileSync(tmp, readFileSync(file, "utf8"), "utf8");
+          mod = (await import(pathToFileURL(tmp).href)) as {
+            default?: AuthProviderFactory;
+            factory?: AuthProviderFactory;
+          };
+        } finally {
+          try {
+            rmSync(tmp, { force: true });
+          } catch {
+            /* best-effort */
+          }
+        }
+      }
       const factory = mod.default ?? mod.factory;
       if (typeof factory === "function") out.push(factory);
     } catch (err) {

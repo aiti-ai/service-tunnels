@@ -368,6 +368,30 @@ test("UI: CSRF/same-origin protection on mutating requests", { timeout: 30_000 }
     assert.ok(badHostStatus === 400 || badHostStatus === 403,
       `bad host with valid token: validation or host gate (got ${badHostStatus})`);
 
+    // GET endpoints are Host-gated too (DNS rebinding could otherwise read /api/config,
+    // which carries the OIDC client secret, from an attacker-controlled page).
+    const badHostGet = await new Promise((resolve) => {
+      const r = request(
+        { host: "127.0.0.1", port, path: "/api/config", method: "GET", headers: { Host: "evil.example.com" } },
+        (res) => { res.resume(); resolve(res.statusCode ?? 0); },
+      );
+      r.on("error", () => resolve(0));
+      r.end();
+    });
+    assert.equal(badHostGet, 403, "non-loopback Host GET rejected (rebinding defense)");
+
+    // a malformed Host header must not crash the process (async handler rejection)
+    const malformedHost = await new Promise((resolve) => {
+      const r = request(
+        { host: "127.0.0.1", port, path: "/", method: "GET", headers: { Host: "a b" } },
+        (res) => { res.resume(); resolve(res.statusCode ?? 0); },
+      );
+      r.on("error", () => resolve(0));
+      r.end();
+    });
+    assert.equal(malformedHost, 400, "malformed Host → 400 instead of an unhandled rejection");
+    assert.equal((await fetch(`http://127.0.0.1:${port}/`)).status, 200, "UI still serves after a malformed Host");
+
     // legit same-origin POST with the token → 200
     const ok = await fetch(`http://127.0.0.1:${port}/api/settings`, {
       method: "POST",

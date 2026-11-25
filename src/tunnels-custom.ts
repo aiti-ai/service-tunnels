@@ -139,6 +139,17 @@ const CONTROL_RE = /[\x00-\x1f\x7f]/;
  *  can never break out of the operator-written template into new shell syntax.
  *  Values are data, never shell fragments. */
 export function shellQuote(value: string): string {
+  if (process.platform === "win32") {
+    // cmd.exe: double quotes protect & | < > ^ and spaces, but `%` (environment
+    // expansion) and `!` (delayed expansion) expand even inside quotes and cannot
+    // be neutralised — fail closed for them (and for embedded quotes).
+    if (/["%!]/.test(value)) {
+      throw new Error(
+        `shell value ${JSON.stringify(value)} cannot be quoted safely for cmd.exe (contains " / % / !) — adjust the tunnel template or use a POSIX shell`,
+      );
+    }
+    return `"${value}"`;
+  }
   return `'${value.replace(/'/g, "'\\''")}'`;
 }
 

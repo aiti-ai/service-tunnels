@@ -78,7 +78,8 @@ export class UpnpBackend {
   async add(req: PortmapAddRequest & { internalIp?: string }): Promise<PortmapMapping> {
     const internalIp = req.internalIp ?? (await localIpFor(this.#gateway));
     const leaseSeconds = req.leaseSeconds ?? DEFAULT_LEASE;
-    const protocol = req.protocol ?? "tcp";
+    // SOAP body + mapping record: never pass a caller-provided string into the XML.
+    const protocol = req.protocol === "udp" ? "udp" : "tcp";
     const description = req.description || "service-tunnels";
     const maxAttempts = req.externalPort ? (req.forceReplace ? 2 : 1) : 8;
     let lastError: PortmapError | null = null;
@@ -137,6 +138,7 @@ export class UpnpBackend {
   }
 
   async remove(externalPort: number, protocol: "tcp" | "udp" = "tcp"): Promise<void> {
+    protocol = protocol === "udp" ? "udp" : "tcp";
     await soapRequest(
       this.service,
       "DeletePortMapping",

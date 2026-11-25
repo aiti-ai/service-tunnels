@@ -188,20 +188,40 @@ window.UI_CSRF = '${csrf}';
 
 function createHandler(ctx: UiContext): RequestListener {
   return async (req, res) => {
-    const url = new URL(req.url ?? "", `http://${req.headers.host}`);
+    let url: URL;
+    try {
+      // A malformed Host header must not crash the process (the handler is async —
+      // a throw here becomes an unhandled rejection and kills the UI server).
+      url = new URL(req.url ?? "", `http://${req.headers.host ?? "localhost"}`);
+    } catch {
+      res.writeHead(400, { "content-type": "text/plain" });
+      res.end("bad request");
+      return;
+    }
     const acceptLang = String(req.headers["accept-language"] ?? "");
     const lang: Lang = resolveLang(url.searchParams.get("lang") ?? undefined, { LANG: acceptLang.split(",")[0] ?? "" });
     const path = url.pathname;
 
-    // ── CSRF / same-origin / loopback-host gate (allowedHosts remote allowance) ──
-    // Forwarded requests from the local transport (TCP source = 127.0.0.1, portal auth already
-    // completed in the transport) → trusted. The TCP source address cannot be forged (unlike the Host header).
-    const fromLocalTransport = /^(127\.0\.0\.1|::1|::ffff:127\.0\.0\.1)$/.test(req.socket.remoteAddress ?? "");
-    const hostOk = isLoopbackHost(req.headers.host) || fromLocalTransport ||
+    // ── Host allowlist (DNS-rebinding defence) for EVERY method ──
+    // A rebinding page connects to 127.0.0.1 but sends Host = the attacker domain, so the
+    // TCP peer alone proves nothing (every local/forwarded request has a loopback peer).
+    // Remote forwarders must be listed in allowedHosts; loopback hosts always pass.
+    const hostOk = isLoopbackHost(req.headers.host) ||
       (ctx.allowedHosts ?? []).includes(String(req.headers.host ?? "").replace(/:\d+$/, "").toLowerCase());
+    if (!hostOk) {
+      json(res, 403, { error: "host rejected (not loopback / not in allowedHosts)" });
+      return;
+    }
+
+    // ── POST CSRF / same-origin gate (allowedHosts remote allowance) ──
+    // Forwarded requests from the local transport (TCP source = 127.0.0.1, portal auth already
+    // completed in the transport) → the Origin check is relaxed. The TCP source address cannot be
+    // forged (unlike the Host header) — but it does not authenticate, hence the Host gate above.
+    const fromLocalTransport = /^(127\.0\.0\.1|::1|::ffff:127\.0\.0\.1)$/.test(req.socket.remoteAddress ?? "");
     if (req.method === "POST") {
-      if (!hostOk) {
-        json(res, 403, { error: "non-loopback host rejected (not in allowedHosts)" });
+      const declared = Number(req.headers["content-length"] ?? 0);
+      if (Number.isFinite(declared) && declared > 1_048_576) {
+        json(res, 413, { error: "request body too large" });
         return;
       }
       // fromLocalTransport: portal auth already completed in the transport, and requests forwarded locally

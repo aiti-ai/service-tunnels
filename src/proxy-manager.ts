@@ -191,11 +191,17 @@ export class ProxyManager {
     const key = `${b.port}:${b.label}`;
     const prev = this.#bindings.get(key);
     this.#bindings.set(key, b);
-    // The binding for the same port:label is replaced and the provider changed (e.g. portal → basic) → the host's
-    // gateway registration cache is invalidated: otherwise #resolveSite's basic/forward-auth branch sees
-    // #registered.has(key) as always true and skips registerHost, so the new provider's auth config
-    // (auth_basic / auth_request) is never written into nginx → the default server passes traffic unauthenticated.
-    if (prev && prev.provider !== b.provider) {
+    // Same port:label re-enrolled with different auth semantics: the registered
+    // provider/gateway config (provider, site, policy, bypass list, params) is baked
+    // into the host registration, so drop the cache and let the next request re-register.
+    if (
+      prev &&
+      (prev.provider !== b.provider ||
+        prev.site !== b.site ||
+        JSON.stringify(prev.policy ?? null) !== JSON.stringify(b.policy ?? null) ||
+        JSON.stringify(prev.bypassPaths ?? null) !== JSON.stringify(b.bypassPaths ?? null) ||
+        JSON.stringify(prev.providerParams ?? null) !== JSON.stringify(b.providerParams ?? null))
+    ) {
       for (const k of [...this.#registered]) {
         if (k.startsWith(`${key}:`)) this.#registered.delete(k);
       }
@@ -307,42 +313,63 @@ export class ProxyManager {
   async start(port?: number): Promise<number> {
     if (this.#server) return this.#port;
     const wanted = port ?? 4180;
-    const listenPort =
-      wanted === 0
-        ? await pickFreePort()
-        : wanted === 4180 && (await tcpOpen(4180))
-          ? await pickFreePort()
-          : wanted;
-    const server = createProxyServer({
-      port: listenPort,
-      suffixes: this.#allSuffixes,
-      basePath: this.#opts.basePath,
-      serviceBasePath: this.#opts.serviceBasePath,
-      password: this.#opts.password,
-      allowIpDirect: this.#opts.allowIpDirect,
-      targetHost: this.#opts.targetHost ?? "127.0.0.1",
-      resolveIpDirectPort: (tp) => this.#resolveIpDirectPort(tp),
-      resolveIpDirectVhost: (p) => this.#resolveIpDirectVhost(p),
-      resolveIpDirectSite: (p, s, l, v) => this.#resolveIpDirectSite(p, s, l, v),
-      transformResponse: this.#opts.transformResponse,
-      isPortAllowed: this.#opts.isPortAllowed,
-      verifyInternalToken: this.#opts.verifyInternalToken,
-      verifyInternalProcess: this.#opts.verifyInternalProcess,
-      resolveLabel: (label) => this.#resolveLabel(label),
-      resolveSuffixSite: (suffix) => this.#resolveSuffixSite(suffix),
-      resolveSite: (p, site, label, vhost) => this.#resolveSite(p, site, label, vhost),
-      log: this.#opts.log ?? (() => {}),
-    });
-    await new Promise<void>((resolve, reject) => {
-      server.once("listening", resolve);
-      server.once("error", reject);
-    });
-    this.#server = server;
-    const addr = server.address();
-    this.#port = typeof addr === "object" && addr ? addr.port : listenPort;
-    this.#opts.registerInternal?.(this.#opts.internalRole ?? "proxy", this.#port);
-    this.#opts.log?.(`proxy transport on 127.0.0.1:${this.#port}`);
-    return this.#port;
+    let listenPort: number | null = null;
+    // At most two attempts: the default 4180 is a preference, not a contract — another
+    // process (nginx gateway, a second instance) can claim it between the probe and bind.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (listenPort === null) {
+        listenPort =
+          wanted === 0
+            ? await pickFreePort()
+            : wanted === 4180 && (await tcpOpen(4180))
+              ? await pickFreePort()
+              : wanted;
+      }
+      const server = createProxyServer({
+        port: listenPort,
+        suffixes: this.#allSuffixes,
+        basePath: this.#opts.basePath,
+        serviceBasePath: this.#opts.serviceBasePath,
+        password: this.#opts.password,
+        allowIpDirect: this.#opts.allowIpDirect,
+        targetHost: this.#opts.targetHost ?? "127.0.0.1",
+        resolveIpDirectPort: (tp) => this.#resolveIpDirectPort(tp),
+        resolveIpDirectVhost: (p) => this.#resolveIpDirectVhost(p),
+        resolveIpDirectSite: (p, s, l, v) => this.#resolveIpDirectSite(p, s, l, v),
+        transformResponse: this.#opts.transformResponse,
+        isPortAllowed: this.#opts.isPortAllowed,
+        verifyInternalToken: this.#opts.verifyInternalToken,
+        verifyInternalProcess: this.#opts.verifyInternalProcess,
+        resolveLabel: (label) => this.#resolveLabel(label),
+        resolveSuffixSite: (suffix) => this.#resolveSuffixSite(suffix),
+        resolveSite: (p, site, label, vhost) => this.#resolveSite(p, site, label, vhost),
+        log: this.#opts.log ?? (() => {}),
+      });
+      try {
+        await new Promise<void>((resolve, reject) => {
+          server.once("listening", resolve);
+          server.once("error", reject);
+        });
+      } catch (err) {
+        try {
+          server.close();
+        } catch {
+          /* never started */
+        }
+        if (wanted === 4180 && attempt === 0) {
+          listenPort = await pickFreePort();
+          continue;
+        }
+        throw err;
+      }
+      this.#server = server;
+      const addr = server.address();
+      this.#port = typeof addr === "object" && addr ? addr.port : listenPort;
+      this.#opts.registerInternal?.(this.#opts.internalRole ?? "proxy", this.#port);
+      this.#opts.log?.(`proxy transport on 127.0.0.1:${this.#port}`);
+      return this.#port;
+    }
+    throw new Error("proxy transport: failed to start");
   }
 
   async stop(): Promise<void> {
