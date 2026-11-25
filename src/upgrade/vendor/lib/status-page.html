@@ -72,7 +72,8 @@ button:disabled{opacity:.35;cursor:not-allowed}
 .st-sub{font-size:11px;color:var(--muted);font-family:var(--mono)}
 .steps li.run .st-sub{color:var(--accent)}
 .steps li.fail .st-sub{color:var(--err)}
-.console{background:var(--console-bg);font-family:var(--mono);font-size:12px;line-height:1.6;padding:12px 16px;height:300px;overflow-y:auto;white-space:pre-wrap;word-break:break-all}
+.console{background:var(--console-bg);font-family:var(--mono);font-size:12px;line-height:1.6;padding:12px 16px;min-height:180px;height:42vh;overflow-y:auto;white-space:pre-wrap;word-break:break-all}
+.console-empty{color:var(--muted);font-family:var(--sans,var(--mono));white-space:normal;line-height:1.7;padding:18px 6px}
 .console-in{padding:8px 12px;border-top:1px solid var(--line);font-size:11px;color:var(--muted)}
 .follow{font-size:11px;color:var(--muted);cursor:pointer;user-select:none;font-family:var(--mono)}
 .pbar{display:flex;gap:16px;align-items:center;flex-wrap:wrap;padding:10px 16px;background:var(--panel);border:1px solid var(--line);border-radius:10px;margin-top:12px;font-size:13px}
@@ -115,9 +116,8 @@ button:disabled{opacity:.35;cursor:not-allowed}
   <span id="rtBox" style="display:none;align-items:center;gap:8px;margin-right:10px">
     <span id="rtTxt" class="dim" style="font-size:12px"></span>
     <button class="btn btn-sm" id="rtPause">⏸ <span data-i18n="rtPause">Pause auto-stop</span></button>
-    <button class="btn btn-sm danger" id="rtNow">⏹ <span data-i18n="rtNow">Stop now</span></button>
   </span>
-  <button class="danger" id="btnStop"><span data-i18n="stopAssistant">Stop assistant</span></button>
+  <button class="danger" id="btnStop" title=""><span data-i18n="stopAssistant">⏹ Stop assistant (this page)</span></button>
   <button id="btnLang" title="Language / 语言" style="display:inline-flex;align-items:center;justify-content:center;padding:6px 8px" aria-label="Language / 语言"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/></svg></button>
 </header>
 
@@ -131,7 +131,7 @@ button:disabled{opacity:.35;cursor:not-allowed}
   </div>
   <div class="card">
     <h2><span data-i18n="consoleTitle">parent console</span> <span id="bufInfo" style="float:right;font-weight:400" data-i18n="ring500">ring 500</span> <span class="follow" id="follow">&#9679; <span data-i18n="follow">follow</span></span></h2>
-    <div class="console" id="console"></div>
+    <div class="console" id="console"><div class="console-empty" id="consoleEmpty" data-i18n="consoleEmpty">Waiting for the orchestration to start — the {name} console output and assistant event lines stream here.</div></div>
     <div class="console-in">
       <!-- display-only console: no stdin input (security boundary, see httpd.js) -->
     </div>
@@ -158,11 +158,6 @@ button:disabled{opacity:.35;cursor:not-allowed}
   <button id="btnRe"><span data-i18n="restartParent">Restart parent</span></button>
 </div>
 
-<div class="card logs-card">
-  <h2 data-i18n="eventsTitle">Assistant events (events.jsonl)</h2>
-  <div class="logs" id="logs"></div>
-</div>
-
 <div class="dead" id="dead">
   <span data-i18n="deadTitle">Assistant has stopped (SSE closed)</span><br><br>
   <span class="mono" style="font-size:12px" id="reportPath"></span><br><br>
@@ -182,10 +177,10 @@ if (qs.get("tk")) { sessionStorage.setItem("ua_tk", TK); history.replaceState(nu
 const I18N_EN = {
   "title": "Upgrade Assistant",
   "h1": "Upgrade Assistant",
-  "stopAssistant": "Stop assistant",
+  "stopAssistant": "⏹ Stop assistant (this page only)",
   "rtPause": "Pause auto-stop",
   "rtResume": "Resume auto-stop",
-  "rtNow": "Stop now",
+  "consoleEmpty": "Waiting for the orchestration to start — the {name} console output and assistant event lines stream here.",
   "rtLeft": "auto-stop in {t}",
   "rtPaused": "auto-stop paused",
   "abortRollback": "Abort the running upgrade, roll back and stop the assistant?",
@@ -218,6 +213,7 @@ const I18N_EN = {
   "doneStopped": "Service stopped — port released, unit down. Close this page or relaunch below.",
   "doneUnregistered": "Service unregistered — unit removed. Relaunch manually below or close.",
   "doneRestarted": "Service restarted — healthy again. This page stays up for observation.",
+  "doneRegistered": "Registered and switched to the managed service. The bare process is gone — close this page or unregister below.",
   "rollback": "Roll back to the old version",
   "restartParent": "Restart {name}",
   "eventsTitle": "ASSISTANT EVENTS (events.jsonl)",
@@ -262,10 +258,10 @@ const I18N = {
   "zh-CN": {
     "title": "升级助手",
     "h1": "升级助手",
-    "stopAssistant": "停止助手",
+    "stopAssistant": "⏹ 停止助手（仅本页）",
     "rtPause": "暂停自动停止",
     "rtResume": "恢复自动停止",
-    "rtNow": "立即停止",
+    "consoleEmpty": "等待编排开始——{name} 控制台输出与助手事件行将在此实时滚动。",
     "rtLeft": "{t} 后自动停止",
     "rtPaused": "自动停止已暂停",
     "abortRollback": "中止升级并回滚，然后停止助手？",
@@ -297,6 +293,7 @@ const I18N = {
     "doneStopped": "服务已停止——端口已释放，单元已停。关闭本页或在下方重新拉起。",
     "doneUnregistered": "服务已注销——单元已删除。可在下方手动重新拉起，或关闭本页。",
     "doneRestarted": "服务已重启——恢复健康。本页保持在线供观察。",
+    "doneRegistered": "已注册并切换为服务托管。裸进程已停止——关闭本页，或稍后在下方注销。",
     "parentLabel": "服务",
     "rollback": "回滚到旧版本",
     "restartParent": "重启 {name}",
@@ -477,13 +474,13 @@ function badge(){
   b.className = "badge " + (cur?"RUN":"ARMED");
 }
 function log(lv,msg,extra){
+  // merged timeline: assistant event lines render into the single console
   const t = new Date().toTimeString().slice(0,8);
-  $("logs").insertAdjacentHTML("beforeend",
-    `<div class="row"><span class="t">${t}</span><span class="lv-${lv}">${esc(msg)}${extra?` <span style="color:var(--dim)">${esc(extra)}</span>`:""}</span></div>`);
-  const el = $("logs"); el.scrollTop = el.scrollHeight;
+  con("assistant", `[${t}] ${msg}${extra?` — ${extra}`:""}`);
 }
 function con(src,text){
   const c = $("console");
+  const empty = document.getElementById("consoleEmpty"); if (empty) empty.remove();
   const prefix = src && src!=="parent" ? `<span style="color:var(--dim)">[${esc(src)}] </span>` : "";
   c.insertAdjacentHTML("beforeend", `<div>${prefix}${ansi(text)}</div>`);
   while (c.childElementCount > 500) c.removeChild(c.firstChild);
@@ -530,12 +527,23 @@ function renderStatus(){
     `<div class="url"><span class="dot"></span><span style="color:var(--dim)">${esc(u.kind||"url")}</span><a href="${esc(u.url)}">${esc(u.url)}</a><button class="copy" onclick="navigator.clipboard.writeText('${esc(u.url)}')">${t("copy")}</button></div>`
   ).join("") : "";
   if (status.phase==="DONE" && status.finalState==="DONE"){
-    $("bannerOk").classList.add("show");
-    $("okVer").textContent = "v"+status.target;
-    // notify the opener (main pi-web page): upgrade finished — it can prompt the
-    // user to refresh; postMessage is best-effort (opener may be gone)
-    try { window.opener?.postMessage({ source: "aiti-updater", type: "upgrade-done", version: status.target, plan: status.plan }, "*"); } catch {}
-    tickCd();
+    const __plan = status.plan || "upgrade";
+    if (__plan === "upgrade") {
+      // upgrade plan: version banner + countdown self-stop
+      $("bannerOk").classList.add("show");
+      $("okVer").textContent = "v"+(status.target || "?");
+      try { window.opener?.postMessage({ source: "aiti-updater", type: "upgrade-done", version: status.target, plan: __plan }, "*"); } catch {}
+      tickCd();
+    } else {
+      // terminal/restart plans: the same banner element, plan-specific text
+      // (no "vnull", no self-stop countdown)
+      $("bannerOk").innerHTML = __plan === "restart-service" ? t("doneRestarted")
+        : __plan === "stop-service" ? t("doneStopped")
+        : __plan === "unregister-service" ? t("doneUnregistered")
+        : t("doneRegistered");
+      $("bannerOk").classList.add("show");
+      try { window.opener?.postMessage({ source: "aiti-updater", type: "assistant-done", plan: __plan }, "*"); } catch {}
+    }
   }
   if (status.finalState==="ROLLBACK"){ $("bannerRb").classList.add("show"); }
   if (status.phase==="FAILED"){ $("bannerErr").classList.add("show"); }
@@ -708,9 +716,7 @@ document.getElementById("rtPause").onclick = async () => {
   try { await fetch("/runtime-pause?tk="+encodeURIComponent(TK), {method:"POST", headers:{"X-Assistant-Token":TK}}); } catch {}
   await refreshStatus();
 };
-document.getElementById("rtNow").onclick = async () => {
-  try { await fetch("/shutdown?tk="+encodeURIComponent(TK), {method:"POST", headers:{"X-Assistant-Token":TK}}); } catch {}
-};
+
 refreshStatus().then(connect);
 </script>
 </body>
