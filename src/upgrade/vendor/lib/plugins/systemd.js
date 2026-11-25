@@ -33,6 +33,9 @@ async function unitContent(spec) {
     "",
     "[Service]",
     `Type=simple`,
+    // explicit User: without it the unit runs as root whenever the registering
+    // assistant itself ran privileged (root pi-web → root register → root unit)
+    spec.user ? `User=${spec.user}` : null,
     `ExecStart=${exec}`,
     spec.cwd ? `WorkingDirectory=${spec.cwd}` : null,
     envLines || null,

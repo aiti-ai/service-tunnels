@@ -62,6 +62,7 @@ function createOrchestrator(deps) {
     return {
       name: (cfg.service && cfg.service.displayName) || svcName, port: cfg.parent.port,
       cmd: src.cmd, args: src.args, cwd: src.cwd, env: { ...(src.env || {}), ...(sv.env || {}) },
+      user: sv.user || null,
     };
   }
 

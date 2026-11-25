@@ -169,6 +169,7 @@ function resolveConfig(cfg, base, problems) {
     }
     if (sv.env && typeof sv.env !== "object") problems.push(`"service.env" must be an object`);
     if (sv.replace !== undefined && typeof sv.replace !== "boolean") problems.push(`"service.replace" must be a boolean`);
+    if (sv.user !== undefined && (typeof sv.user !== "string" || !/^[a-z_][a-z0-9_-]{0,31}$/i.test(sv.user))) problems.push(`"service.user" must be a short username string`);
   }
 
   // ---- upgrade section ----
