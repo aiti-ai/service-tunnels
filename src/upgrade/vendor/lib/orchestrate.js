@@ -525,6 +525,14 @@ function createOrchestrator(deps) {
         const last = cg.split("/").pop() || "";
         if (!last.endsWith(".service") || last.startsWith("session-")) return `occupier pid ${pid} is a bare/transient process — safe to take over`;
         const unitBase = last.replace(/\.service$/, "");
+        // transient units (pi sessions, systemd-run) have NO UnitFileState —
+        // they are not hosting, they are just how this particular bare process
+        // happened to be launched. Same rule as the runform detection.
+        const show = await new Promise((resolve) => {
+          require("child_process").execFile("systemctl", ["show", last, "--property=UnitFileState", "--no-pager"], { timeout: 5000 }, (err, stdout) => resolve(String(stdout || "")));
+        });
+        const persistent = !!String(show).match(/UnitFileState=(\S+)/);
+        if (!persistent) return `occupier pid ${pid} runs under transient unit ${last} — treated as bare process, safe to take over`;
         const target = cfg.service.name.replace(/\.service$/, "");
         if (unitBase === target) return `occupier is the target unit itself (${last}) — replace path`;
         if (cfg.service.replace === true) return `replace=true — will displace foreign unit ${last}`;
