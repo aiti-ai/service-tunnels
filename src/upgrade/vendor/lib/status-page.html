@@ -135,7 +135,7 @@ button:disabled{opacity:.35;cursor:not-allowed}
 <div class="actions" id="actions">
   <button class="primary" id="btnUp"><span data-i18n="triggerUpgrade">Trigger upgrade</span></button>
   <button id="btnRb"><span data-i18n="rollback">Rollback</span></button>
-  <button id="btnRe"><span data-i18n="restartParent">Restart parent</span></button>
+  <button id="btnRe"><span data-i18n="restartParent">Restart {name}</span></button>
 </div>
 
 <div class="grid">
@@ -145,7 +145,7 @@ button:disabled{opacity:.35;cursor:not-allowed}
     <div class="vbar" id="vbar" data-i18n="verifyIdle">verify: idle</div>
   </div>
   <div class="card">
-    <h2><span data-i18n="consoleTitle">parent console</span> <span id="bufInfo" style="float:right;font-weight:400" data-i18n="ring500">ring 500</span> <span class="follow" id="follow">&#9679; <span data-i18n="follow">follow</span></span></h2>
+    <h2><span data-i18n="consoleTitle">{name} console</span> <span id="bufInfo" style="float:right;font-weight:400" data-i18n="ring500">ring 500</span> <span class="follow" id="follow">&#9679; <span data-i18n="follow">follow</span></span></h2>
     <div class="console" id="console"><div class="console-empty" id="consoleEmpty" data-i18n="consoleEmpty">Waiting for the orchestration to start — the {name} console output and assistant event lines stream here.</div></div>
     <div class="console-in">
       <!-- display-only console: no stdin input (security boundary, see httpd.js) -->
@@ -154,7 +154,7 @@ button:disabled{opacity:.35;cursor:not-allowed}
 </div>
 
 <div class="banner ok" id="bannerOk"><span data-i18n="doneBanner">Upgrade done</span> <b id="okVer"></b> &mdash; <span data-i18n="doneRefresh">refresh the target page to see the new version</span> <span class="spacer"></span><span class="cd" id="cd">--</span></div>
-<div class="banner rb" id="bannerRb" data-i18n="rbBanner">Upgrade failed &mdash; rolled back automatically, parent restored</div>
+<div class="banner rb" id="bannerRb" data-i18n="rbBanner">Upgrade failed &mdash; rolled back automatically, {name} restored</div>
 <div class="banner err" id="bannerErr" data-i18n="failBanner">FINAL STATE FAILED &mdash; rollback did not succeed, manual intervention required</div>
 
 <div class="pbar">
@@ -199,11 +199,11 @@ const I18N_EN = {
   "progressTitle": "PROGRESS &middot; NINE STEPS",
   "verifyIdle": "verify: idle",
   "ring500": "ring 500",
-  "consoleTitle": "parent console",
+  "consoleTitle": "{name} console",
   "follow": "follow",
   "doneBanner": "Upgrade done",
   "doneRefresh": "refresh the target page to see the new version",
-  "rbBanner": "Upgrade failed &mdash; rolled back automatically, parent restored",
+  "rbBanner": "Upgrade failed &mdash; rolled back automatically, {name} restored",
   "failBanner": "FINAL STATE FAILED &mdash; rollback did not succeed, manual intervention required",
   "parentLabel": "service",
   "version": "version",
@@ -230,7 +230,6 @@ const I18N_EN = {
   "deadTitle": "Assistant has stopped (SSE closed)",
   "deadRefresh": "Refresh your browser to reach the",
   "newVersion": "new version",
-  "ofParent": "of the parent",
   "confirmUpgrade": "Trigger the upgrade? Services will be stopped and the target rebuilt (recover: rollback button / standalone status page).",
   "confirmRegister": "Register and switch to the managed service? The bare process stops and the service takes over (assistant verifies; rollback is automatic on failure).",
   "confirmStop": "Stop {name}? pi-web goes down — this page (the assistant) stays up and shows the result.",
@@ -284,7 +283,7 @@ const I18N = {
     "follow": "跟随",
     "doneBanner": "升级完成",
     "doneRefresh": "请刷新目标页面查看新版本",
-    "rbBanner": "升级失败——已自动回滚，parent 已恢复",
+    "rbBanner": "升级失败——已自动回滚，{name} 已恢复",
     "failBanner": "终态失败——回滚未成功，需要人工处理",
     "version": "版本",
     "port": "端口",
@@ -309,9 +308,8 @@ const I18N = {
     "restartParent": "重启 {name}",
     "eventsTitle": "助手事件（events.jsonl）",
     "deadTitle": "助手已停止（SSE 断开）",
-    "deadRefresh": "请刷新浏览器访问 parent 的",
+    "deadRefresh": "请刷新浏览器访问 {name} 的",
     "newVersion": "新版本",
-    "ofParent": "",
     "confirmUpgrade": "确认开始升级？服务将停止并重建目标（恢复手段：回滚按钮 / 独立状态页）。",
     "confirmRegister": "确认注册并切换为服务托管？裸进程将停止，由服务接管（助手实时验证；失败自动回滚）。",
     "confirmStop": "确认停止 {name}？pi-web 将下线——本页（助手）保持在线并显示结果。",
@@ -359,7 +357,7 @@ const I18N = {
     "copy": "复制",
   },
 };
-let SVC_NAME = "parent"; // caller-specified display name (status.parent.name), updated on /status
+let SVC_NAME = "service"; // caller-specified display name (status.parent.name), updated on /status
 function t(k, params){ const tb = I18N[LANG] || (LANG === "en" ? I18N_EN : null) || I18N["zh-CN"];
   let s = tb && tb[k] != null ? tb[k] : (I18N_EN[k] != null ? I18N_EN[k] : k);
   if (params) for (const p of Object.keys(params)) s = s.split("{" + p + "}").join(params[p]);
@@ -518,7 +516,7 @@ async function refreshStatus(){
 function renderStatus(){
   const p = status.parent||{};
   applyPlan(status.plan); // switch step list + re-init state before any render
-  SVC_NAME = p.name || "parent";
+  SVC_NAME = p.name || "service";
   $("pname").textContent = SVC_NAME;
   $("pver").textContent = p.version?("v"+p.version):"-";
   $("ppid").textContent = p.pid||"-";
