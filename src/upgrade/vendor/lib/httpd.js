@@ -138,6 +138,7 @@ function createHttpd(deps) {
     if (!o) return { error: "orchestrator not wired yet" };
     return {
       assistant: deps.selfMeta,
+      plan: deps.cfg.plan || "upgrade",
       phase: o.phase,
       running: o.running && !o.finalState,
       finalState: o.finalState,
@@ -146,7 +147,8 @@ function createHttpd(deps) {
       startedAt: o.startedAt,
       urls: deps.urls,
       parent: o.parentInfo,
-      target: deps.cfg.upgrade.target,
+      target: deps.cfg.upgrade.target || null,
+      service: deps.cfg.service ? { name: deps.cfg.service.name, displayName: deps.cfg.service.displayName || null, manager: deps.selfMeta.manager } : null,
       dirMode: !!(deps.cfg.upgrade.releases && deps.cfg.upgrade.current),
       onAssistantExit: deps.cfg.onAssistantExit,
       lastVerify: o.lastVerify,

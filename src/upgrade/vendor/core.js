@@ -237,9 +237,12 @@ async function main(argv, opts = {}) {
   log.log("info", `plugin availability: ${JSON.stringify(availability)}`);
   let manager;
   try {
-    // manual form owns its own start/stop (byPort + spawn): no service manager needed
+    // upgrade plan: manual form owns its own start/stop (byPort + spawn): no service manager needed
+    // register-service plan: parent.start is only rollback capital - a REAL manager is
+    // required (platform chain: linux systemd -> unitup -> manual, etc.)
     const explicit = flags.manager || (cfg.service && cfg.service.manager);
-    manager = await resolveManager(plugins, availability, explicit || (cfg.parent.start ? "manual" : undefined), process.platform, log);
+    const fallback = cfg.plan === "register-service" ? undefined : (cfg.parent.start ? "manual" : undefined);
+    manager = await resolveManager(plugins, availability, explicit || fallback, process.platform, log);
   } catch (e) {
     log.log("err", e.message);
     process.exit(2);

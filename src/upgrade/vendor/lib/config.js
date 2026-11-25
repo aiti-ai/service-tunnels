@@ -11,6 +11,7 @@ const { parseDuration } = require("./util");
 
 const VERIFY_TYPES = ["jsonPath", "status", "textContains"];
 const SWAP_MODES = ["symlink", "junction", "copy", "auto"];
+const PLANS = ["upgrade", "register-service"]; // register-service: bare process -> managed service (no upgrade semantics)
 
 // strip // and /* */ comments so examples can carry inline docs (launch.json style)
 function stripJsonComments(text) {
@@ -66,14 +67,31 @@ function resolvePath(base, p) {
 function resolveConfig(cfg, base, problems) {
   const out = JSON.parse(JSON.stringify(cfg || {}));
 
-  // ---- parent vs service form (mutually exclusive, plan §3.2) ----
+  // ---- plan selection (default "upgrade" keeps every legacy config valid) ----
+  if (out.plan === undefined || out.plan === null || out.plan === "") out.plan = "upgrade";
+  if (!PLANS.includes(out.plan)) {
+    problems.push(`"plan" must be one of ${PLANS.join("|")} (got ${JSON.stringify(out.plan)})`);
+    out.plan = "upgrade"; // keep validating the rest against a known plan
+  }
+  const plan = out.plan;
+
+  // ---- parent vs service form ----
+  // upgrade plan: mutually exclusive (one form only, plan §3.2).
+  // register-service plan: BOTH coexist by design - "service" is the registration
+  // target, "parent.start" is the rollback capital (how to respawn the bare
+  // process when the switch fails mid-flight).
   const hasStart = !!(out.parent && out.parent.start);
   const hasService = !!out.service;
-  if (hasStart && hasService) {
-    problems.push(`"parent.start" and "service" are mutually exclusive (one form only)`);
-  }
-  if (!hasStart && !hasService) {
-    problems.push(`missing one of: "parent.start" (manual form) or "service" (service form)`);
+  if (plan === "register-service") {
+    if (!hasService) problems.push(`"service" is required for plan=register-service (registration target)`);
+    if (!hasStart) problems.push(`"parent.start" is required for plan=register-service (rollback capital: how the bare process was started)`);
+  } else {
+    if (hasStart && hasService) {
+      problems.push(`"parent.start" and "service" are mutually exclusive (one form only)`);
+    }
+    if (!hasStart && !hasService) {
+      problems.push(`missing one of: "parent.start" (manual form) or "service" (service form)`);
+    }
   }
 
   const port = out.parent && out.parent.port;
@@ -104,11 +122,19 @@ function resolveConfig(cfg, base, problems) {
 
   if (hasService) {
     const sv = out.service;
-    if (sv.manager && sv.stop) {
-      problems.push(`"service": use either "manager" (plugin id) or direct stop/start/restart commands, not both`);
+    if (plan === "register-service" && !sv.install) {
+      problems.push(`"service.install" is required for plan=register-service (what gets registered)`);
     }
-    if (!sv.manager && !sv.stop) {
-      problems.push(`"service" needs either "manager": "<plugin id>" or direct "stop"/"start"/"restart" command objects`);
+    if (plan !== "register-service") {
+      // upgrade plan: the service block drives stop/start directly — it needs a
+      // manager id or direct commands. register-service resolves the manager
+      // from the platform chain when omitted (install is the requirement).
+      if (sv.manager && sv.stop) {
+        problems.push(`"service": use either "manager" (plugin id) or direct stop/start/restart commands, not both`);
+      }
+      if (!sv.manager && !sv.stop) {
+        problems.push(`"service" needs either "manager": "<plugin id>" or direct "stop"/"start"/"restart" command objects`);
+      }
     }
     for (const k of ["stop", "start", "restart"]) {
       if (sv[k]) {
@@ -126,11 +152,15 @@ function resolveConfig(cfg, base, problems) {
     if (sv.env && typeof sv.env !== "object") problems.push(`"service.env" must be an object`);
   }
 
-  // ---- upgrade ----
+  // ---- upgrade section ----
+  // register-service plan: only "verify" is meaningful (no target/releases/rollback)
+  if (plan === "register-service" && !out.upgrade) {
+    problems.push(`"upgrade.verify" is required (health probe after the switch)`);
+  }
   if (!out.upgrade) problems.push(`missing "upgrade" section`);
   if (out.upgrade) {
     const up = out.upgrade;
-    if (!up.target) problems.push(`"upgrade.target" is required`);
+    if (plan !== "register-service" && !up.target) problems.push(`"upgrade.target" is required`);
     if (up.releases) {
       if (!up.current) problems.push(`"upgrade.current" (pointer dir) is required in dir-swap mode`);
       for (const [v, dir] of Object.entries(up.releases)) {

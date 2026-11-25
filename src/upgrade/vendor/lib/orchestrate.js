@@ -24,7 +24,11 @@ class AbortError extends Error {
 function createOrchestrator(deps) {
   // deps: { cfg, log, manager, plugins, availability, runDir, ptyModule, urls, exposeCleanup, assistantMeta }
   const { cfg, log } = deps;
-  const manualForm = !!cfg.parent.start;
+  const plan = cfg.plan || "upgrade";
+  // manual form = assistant owns start/stop by itself. register-service configs carry
+  // parent.start too (rollback capital) but are NOT manual form: a real manager does
+  // the registration and the service start.
+  const manualForm = plan === "upgrade" && !!cfg.parent.start;
   const svcName = cfg.service && cfg.service.name;
   const dirMode = !!(cfg.upgrade.releases && cfg.upgrade.current);
 
@@ -52,9 +56,10 @@ function createOrchestrator(deps) {
       return { name: s.name || "parent", cmd: s.cmd, args: s.args, cwd: s.cwd, env: s.env, port: cfg.parent.port, pty: s.pty };
     }
     const sv = cfg.service || {};
+    const src = sv.start || sv.install || {}; // register-service: install carries the exec spec
     return {
       name: (cfg.service && cfg.service.displayName) || svcName, port: cfg.parent.port,
-      cmd: sv.start && sv.start.cmd, args: sv.start && sv.start.args, cwd: sv.start && sv.start.cwd, env: sv.start && sv.start.env,
+      cmd: src.cmd, args: src.args, cwd: src.cwd, env: { ...(src.env || {}), ...(sv.env || {}) },
     };
   }
 
@@ -113,7 +118,18 @@ function createOrchestrator(deps) {
     const manager = deps.manager;
     const spec = serviceSpec();
     const stop = cfg.parent.stop || { type: "byPort", graceMs: 5000 };
-    if (!manualForm && cfg.service.manager === undefined && cfg.service.stop) {
+    if (plan === "register-service") {
+      // the running bare process is NOT manager-managed (it predates the
+      // registration): the only way to stop it is byPort (or an explicit cmd)
+      if (stop.type === "cmd") {
+        const r = await runCommand({ cmd: stop.cmd, args: stop.args, cwd: stop.cwd, pty: false, ptyModule: deps.ptyModule }, onConsole);
+        if (r.code !== 0) throw new Error(`parent stop command failed: exit=${r.code}`);
+      } else {
+        const r = await stopByPort(cfg.parent.port, stop.graceMs, onConsole);
+        if (!r.stopped && r.reason !== "no listener") throw new Error(`stopByPort failed: ${r.reason}`);
+        if (!r.stopped) log.log("info", "parent not running before switch (nothing to stop)");
+      }
+    } else if (!manualForm && cfg.service.manager === undefined && cfg.service.stop) {
       const r = await runCommand({ cmd: cfg.service.stop.cmd, args: cfg.service.stop.args, cwd: cfg.service.stop.cwd, pty: false, ptyModule: deps.ptyModule }, onConsole);
       if (r.code !== 0) throw new Error(`service stop command failed: exit=${r.code}`);
     } else if (!manualForm) {
@@ -195,10 +211,11 @@ function createOrchestrator(deps) {
   }
 
   const MAIN_STEP_IDX = { STOP_PARENT: 0, UPGRADE: 1, RESTART_PARENT: 2, VERIFY: 3 };
+  const REGISTER_STEP_IDX = { REGISTER: 0, STOP_PARENT: 1, START_SERVICE: 2, VERIFY: 3 };
 
   async function step(phase, fn) {
     // resume: phases recorded as already-run in the leftover lock are replayed as done
-    const mainIdx = MAIN_STEP_IDX[phase];
+    const mainIdx = (plan === "register-service" ? REGISTER_STEP_IDX : MAIN_STEP_IDX)[phase];
     if (mainIdx !== undefined && orch.resumeIdx >= 0 && mainIdx < orch.resumeIdx) {
       log.phaseSet(phase, "done", "replayed by resume", Date.now());
       return;
@@ -289,6 +306,120 @@ function createOrchestrator(deps) {
 
   // ---- main flow ----
   async function runUpgrade() {
+    if (plan === "register-service") return runRegisterService();
+    return runUpgradePlan();
+  }
+
+  // ---- register-service plan: bare process -> managed service switch ----
+  async function runRegisterService() {
+    if (orch.running) throw new ApiError(409, "orchestration already running");
+    orch.running = true;
+    orch.abortRequested = false;
+    orch.finalState = null;
+    orch.error = null;
+    const svcDisplay = (cfg.service && (cfg.service.displayName || cfg.service.name)) || cfg.service.name;
+    log.log("info", `register-service triggered (service ${cfg.service.name}, manager=${deps.manager.id}, mode=${manualForm ? "manual" : "plugin"})`);
+    try {
+      await step("REGISTER", async () => {
+        onConsole("assistant", `── registering ${svcDisplay} via ${deps.manager.id} ──`);
+        // unit identity = service.name (displayName is display-only — passing it
+        // as spec.name made systemd write "Pi Web (registered).service" in the
+        // user dir); the description carries the display name onto the unit.
+        const spec = { ...serviceSpec(), name: svcName, description: svcDisplay };
+        const r = await deps.manager.install(spec);
+        return `registered via ${deps.manager.id}: ${JSON.stringify(r)}`;
+      });
+
+      await step("STOP_PARENT", async () => {
+        // downtime window opens here: the bare process is stopped byPort
+        onConsole("assistant", `── stopping bare process (port ${cfg.parent.port}) ──`);
+        await stopParentNow();
+        return `port ${cfg.parent.port} free`;
+      });
+
+      await step("START_SERVICE", async () => {
+        onConsole("assistant", `── starting managed service ──`);
+        await startParent();
+        restartTimes = [];
+        startMonitor();
+        return `pid=${orch.parentInfo.pid}`;
+      });
+
+      await step("VERIFY", async () => {
+        const entry = await verifyLoop("verify");
+        return `#${entry.n} code=${entry.code} extracted=${JSON.stringify(entry.extracted)}`;
+      });
+
+      await step("DONE", async () => {
+        orch.phase = "DONE";
+        orch.finalState = "DONE";
+        orch.selfStopAt = Date.now() + cfg.assistant.selfStopDelayMs;
+        log.log("ok", `REGISTER DONE: ${cfg.service.name} is live via ${deps.manager.id}. self-stop at ${new Date(orch.selfStopAt).toISOString()}`);
+        const end = orch.selfStopAt;
+        while (Date.now() < end && !orch.abortRequested) {
+          if (orch.abortRequested) break;
+          await sleep(Math.min(1000, Math.max(0, end - Date.now())));
+        }
+        return "observation window elapsed";
+      });
+
+      await stopSelf({ finalState: "DONE" });
+    } catch (e) {
+      stopMonitor();
+      const reason = e instanceof AbortError ? "aborted by user" : e.message;
+      orch.error = e instanceof AbortError ? null : e.message;
+      log.log("err", `register-service failed at phase ${orch.phase}: ${reason}`);
+      const ok = await doRegisterRollback(reason);
+      orch.finalState = ok ? "ROLLBACK" : "FAILED";
+      if (ok) {
+        log.log("warn", "rolled back successfully (bare process restored) - assistant will self-stop");
+        await stopSelf({ finalState: "ROLLBACK" });
+      } else {
+        orch.phase = "FAILED";
+        log.log("err", "FINAL STATE FAILED: switch left in broken state, assistant stays up for manual intervention (max-runtime still bounds it)");
+        orch.running = false;
+      }
+    }
+  }
+
+  async function doRegisterRollback(reason) {
+    log.log("err", `ROLLBACK triggered: ${reason}`);
+    orch.phase = "ROLLBACK";
+    const t0 = Date.now();
+    log.phaseSet("ROLLBACK", "run", reason, t0);
+    writeLock({ phase: "ROLLBACK", state: "run" });
+    try {
+      // 1) unregister whatever got registered (best-effort)
+      try {
+        const spec = { ...serviceSpec(), name: svcName, description: (cfg.service && (cfg.service.displayName || cfg.service.name)) || cfg.service.name };
+        const r = await deps.manager.uninstall(cfg.service.name, spec);
+        log.log("ok", `unregistered via ${deps.manager.id}: ${JSON.stringify(r)}`);
+      } catch (ue) {
+        log.log("warn", `unregister failed (continuing): ${ue.message}`);
+      }
+      // 2) stop any half-started service holding the port (best-effort)
+      try { await stopParentNow(); } catch (se) {
+        log.log("warn", `port cleanup failed (continuing): ${se.message}`);
+      }
+      // 3) respawn the bare process exactly as it ran before (rollback capital)
+      const s = cfg.parent.start;
+      if (!s || !s.cmd) throw new Error("no parent.start rollback capital configured");
+      const { spawnParent } = require("./proc");
+      const p = spawnParent({ cmd: s.cmd, args: s.args, cwd: s.cwd, env: s.env, pty: s.pty }, onConsole, deps.ptyModule);
+      orch.parentInfo.pid = p.pid;
+      orch.parentInfo.mode = `manual·restored (${p.mode})`;
+      log.log("ok", `bare process restored: pid=${p.pid}`);
+      await verifyLoop("rollback", true); // health-only
+      log.phaseSet("ROLLBACK", "done", "unregistered + bare process healthy", t0);
+      return true;
+    } catch (e) {
+      log.phaseSet("ROLLBACK", "fail", e.message, t0);
+      log.log("err", `rollback itself failed: ${e.message}`);
+      return false;
+    }
+  }
+
+  async function runUpgradePlan() {
     if (orch.running) throw new ApiError(409, "upgrade already running");
     orch.running = true;
     orch.abortRequested = false;

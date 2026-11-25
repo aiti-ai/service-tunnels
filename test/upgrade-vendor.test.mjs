@@ -198,3 +198,173 @@ test("currentTarget resolves relative link targets against the link's dir (rollb
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// ---- register-service plan (bare process -> managed service switch) ----
+
+test("config: register-service plan allows parent.start + service together, requires verify", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ua-cfg-reg-"));
+  const file = path.join(dir, "upgrade.json");
+  fs.writeFileSync(file, JSON.stringify({
+    plan: "register-service",
+    parent: { port: 39091, start: { cmd: "node", args: ["server.js"] } },
+    service: { name: "test-svc", manager: "systemd", install: { cmd: "node", args: ["server.js"] } },
+    upgrade: { verify: { url: "http://127.0.0.1:39091/health", type: "status" } },
+  }));
+  try {
+    const { cfg } = loadConfig(file);
+    assert.equal(cfg.plan, "register-service");
+    assert.ok(cfg.parent.start, "parent.start kept (rollback capital)");
+    assert.ok(cfg.service.install, "service.install kept");
+    assert.equal(cfg.upgrade.target, undefined, "no upgrade.target required");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("config: register-service plan rejects missing service/install/verify/parent.start", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ua-cfg-regbad-"));
+  const file = path.join(dir, "upgrade.json");
+  fs.writeFileSync(file, JSON.stringify({
+    plan: "register-service",
+    parent: { port: 39092 },
+    service: { name: "test-svc", manager: "systemd" },
+    upgrade: {},
+  }));
+  try {
+    assert.throws(() => loadConfig(file), (e) => {
+      const msg = String(e.message);
+      return msg.includes('"service.install"') && msg.includes('"parent.start"') && msg.includes('"upgrade.verify"');
+    });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("config: illegal plan name is rejected; missing plan defaults to upgrade", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ua-cfg-plan-"));
+  const bad = path.join(dir, "bad.json");
+  fs.writeFileSync(bad, JSON.stringify({ plan: "bogus", parent: { port: 1, start: { cmd: "x" } }, upgrade: { target: "v2", verify: { url: "http://x/", type: "status" } } }));
+  const legacy = path.join(dir, "legacy.json");
+  fs.writeFileSync(legacy, JSON.stringify({ parent: { port: 1, start: { cmd: "x" } }, upgrade: { target: "v2", verify: { url: "http://x/", type: "status" } } }));
+  try {
+    assert.throws(() => loadConfig(bad), (e) => String(e.message).includes('"plan" must be one of'));
+    const { cfg } = loadConfig(legacy);
+    assert.equal(cfg.plan, "upgrade", "legacy config defaults to plan=upgrade");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("register-service drill: bare process -> switch -> DONE (manual manager, no-op register)", { timeout: 60_000 }, async () => {
+  // mock "service process": answers 200 {version:"1.0.0"} on MOCK_PORT
+  const MOCK_SRC = 'const http=require("http");const port=parseInt(process.env.MOCK_PORT,10);' +
+    'http.createServer((req,res)=>{res.writeHead(200,{"content-type":"application/json"});' +
+    'res.end(JSON.stringify({version:"1.0.0"}));}).listen(port,"127.0.0.1");';
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ua-reg-"));
+  const pickPort = await new Promise((resolve) => {
+    const s = require("node:http").createServer();
+    s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => resolve(p)); });
+  });
+  const cfgFile = path.join(dir, "upgrade.json");
+  fs.writeFileSync(cfgFile, JSON.stringify({
+    plan: "register-service",
+    parent: { port: pickPort, start: { cmd: process.execPath, args: ["-e", MOCK_SRC], env: { MOCK_PORT: String(pickPort) } } },
+    service: { name: "mock-svc", install: { cmd: process.execPath, args: ["-e", MOCK_SRC], env: { MOCK_PORT: String(pickPort) } } },
+    upgrade: { verify: { url: `http://127.0.0.1:${pickPort}/health`, type: "jsonPath", jsonPath: "$.version", expect: "1.0.0", timeout: "10s", interval: "300ms" } },
+    assistant: { selfStopDelay: "1s" },
+  }));
+
+  const { spawn } = require("node:child_process");
+  const { createPlugins } = require(path.join(vendor, "lib", "plugins", "index.js"));
+  const { createLog } = require(path.join(vendor, "lib", "log.js"));
+  const { createOrchestrator } = require(path.join(vendor, "lib", "orchestrate.js"));
+
+  // the "bare process" occupies the port before the switch (no manager owns it)
+  const bare = spawn(process.execPath, ["-e", MOCK_SRC], { stdio: "ignore", env: { ...process.env, MOCK_PORT: String(pickPort) } });
+  await new Promise((r) => setTimeout(r, 400));
+
+  try {
+    const runDir = path.join(dir, "run");
+    fs.mkdirSync(runDir, { recursive: true });
+    const cfg = loadConfig(cfgFile).cfg;
+    const log = createLog(runDir);
+    const plugins = createPlugins({ log: { log() {} }, assistantRoot: vendor, onConsole: () => {}, ptyModule: null });
+    const manager = plugins.byId.manual; // platform-chain tail: register is a no-op skip
+    const orch = createOrchestrator({
+      cfg, log, manager, plugins, availability: {}, runDir, ptyModule: null,
+      urls: [], exposeCleanup: null, assistantMeta: {},
+    });
+    await orch.runUpgrade();
+    assert.equal(orch.orch.finalState, "DONE", `finalState=${orch.orch.finalState} err=${orch.orch.error}`);
+    assert.equal(orch.orch.lastVerify.code, 200);
+    // the register phase must have run (plan dispatch worked)
+    const phases = log.rings.phases.map((p) => p.phase);
+    assert.ok(phases.includes("REGISTER"), `phases=${phases.join(",")}`);
+    assert.ok(phases.includes("START_SERVICE"), `phases=${phases.join(",")}`);
+    assert.ok(!phases.includes("UPGRADE"), "upgrade phase must not run in register-service plan");
+  } finally {
+    try { bare.kill("SIGKILL"); } catch { /* already gone */ }
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("register-service rollback: verify failure -> unregister + bare process restored", { timeout: 60_000 }, async () => {
+  const MOCK_SRC = 'const http=require("http");const port=parseInt(process.env.MOCK_PORT,10);' +
+    'http.createServer((req,res)=>{res.writeHead(200,{"content-type":"application/json"});' +
+    'res.end(JSON.stringify({version:"1.0.0"}));}).listen(port,"127.0.0.1");';
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ua-regrb-"));
+  const pickPort = await new Promise((resolve) => {
+    const s = require("node:http").createServer();
+    s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => resolve(p)); });
+  });
+  // verify points at a DEAD port -> VERIFY times out -> rollback must restore the bare process
+  const deadPort = pickPort === 1 ? 2 : 1;
+  const cfgFile = path.join(dir, "upgrade.json");
+  fs.writeFileSync(cfgFile, JSON.stringify({
+    plan: "register-service",
+    parent: { port: pickPort, start: { cmd: process.execPath, args: ["-e", MOCK_SRC], env: { MOCK_PORT: String(pickPort) } } },
+    service: { name: "mock-svc", install: { cmd: process.execPath, args: ["-e", MOCK_SRC], env: { MOCK_PORT: String(pickPort) } } },
+    upgrade: { verify: { url: `http://127.0.0.1:${deadPort}/health`, type: "status", timeout: "3s", interval: "300ms" } },
+    assistant: { selfStopDelay: "1s" },
+  }));
+
+  const { spawn } = require("node:child_process");
+  const { createPlugins } = require(path.join(vendor, "lib", "plugins", "index.js"));
+  const { createLog } = require(path.join(vendor, "lib", "log.js"));
+  const { createOrchestrator } = require(path.join(vendor, "lib", "orchestrate.js"));
+
+  const bare = spawn(process.execPath, ["-e", MOCK_SRC], { stdio: "ignore", env: { ...process.env, MOCK_PORT: String(pickPort) } });
+  await new Promise((r) => setTimeout(r, 400));
+
+  try {
+    const runDir = path.join(dir, "run");
+    fs.mkdirSync(runDir, { recursive: true });
+    const cfg = loadConfig(cfgFile).cfg;
+    const log = createLog(runDir);
+    const plugins = createPlugins({ log: { log() {} }, assistantRoot: vendor, onConsole: () => {}, ptyModule: null });
+    const manager = plugins.byId.manual;
+    const orch = createOrchestrator({
+      cfg, log, manager, plugins, availability: {}, runDir, ptyModule: null,
+      urls: [], exposeCleanup: null, assistantMeta: {},
+    });
+    await orch.runUpgrade();
+    assert.equal(orch.orch.finalState, "ROLLBACK", `finalState=${orch.orch.finalState} err=${orch.orch.error}`);
+    // rollback restored the bare process: the original port answers again
+    const restored = await fetch(`http://127.0.0.1:${pickPort}/health`, { signal: AbortSignal.timeout(3000) });
+    assert.ok(restored.ok, `restored parent must answer (status=${restored.status})`);
+    const phases = log.rings.phases.map((p) => p.phase);
+    assert.ok(phases.includes("ROLLBACK"), `phases=${phases.join(",")}`);
+  } finally {
+    try { bare.kill("SIGKILL"); } catch { /* already gone */ }
+    // also kill the restored child (rollback spawned its own copy on the same port)
+    await new Promise((r) => setTimeout(r, 300));
+    try {
+      const { findPidByPort } = require(path.join(vendor, "lib", "util.js"));
+      const pid = await findPidByPort(pickPort);
+      if (pid) process.kill(pid, "SIGKILL");
+    } catch { /* best-effort cleanup */ }
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
