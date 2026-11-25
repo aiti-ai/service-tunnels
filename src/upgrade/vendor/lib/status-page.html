@@ -87,6 +87,7 @@ button:disabled{opacity:.35;cursor:not-allowed}
 .pbar .kv{color:var(--muted)} .pbar .kv b{color:var(--fg);font-weight:500;font-family:var(--mono)}
 .health{width:7px;height:7px;border-radius:2px;background:var(--ok);animation:breath 2s cubic-bezier(.22,1,.36,1) infinite}
 .health.stop{background:var(--err);animation:none}
+.health.unknown{background:var(--dim);animation:none}
 .actions{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
 .logs{margin-top:12px;max-height:180px;overflow-y:auto;font-family:var(--mono);font-size:12px}
 .logs .row{display:flex;gap:12px;padding:3px 16px;border-bottom:1px solid var(--line)}
@@ -524,7 +525,7 @@ function renderStatus(){
   $("pport").textContent = ":"+(p.port||"-");
   $("pmode").textContent = p.mode||"-";
   $("pmon").textContent = p.monitor||"off";
-  $("health").className = "health"+(p.healthy?"":" stop");
+  updateHealthDot(p);
   $("btnUp").disabled = status.running;
   $("btnRb").disabled = status.running;
   $("btnRe").disabled = status.running;
@@ -579,6 +580,7 @@ function renderStatus(){
   $("btnRe").title = isTerminal ? t("relaunch") : "";
   badge();
   applyI18n(); // SVC_NAME landed (status.parent.name) → re-interpolate {name}; plan switches labels
+  if (!status.running) probeParentPort(); else updateHealthDot();
 }
 let cdTimer=null;
 function tickCd(){
@@ -590,6 +592,29 @@ function tickCd(){
     if (left<=0) clearInterval(cdTimer);
   },500);
 }
+// ---- parent health dot: real reachability, not the orchestrator's stale flag ----
+let parentProbeUp = null; // true/false/null(probing)
+async function probeParentPort(){
+  const port = status && status.parent && status.parent.port;
+  if (!port) { parentProbeUp = null; return; }
+  try {
+    await fetch("http://127.0.0.1:"+port+"/", { mode: "no-cors", cache: "no-store", signal: AbortSignal.timeout(2500) });
+    parentProbeUp = true;
+  } catch { parentProbeUp = false; }
+  updateHealthDot();
+}
+function updateHealthDot(){
+  const el = document.getElementById("health"); if (!el) return;
+  const p = (status && status.parent) || {};
+  let cls = "health";
+  if (p.healthy) { /* orchestrator-verified: green (already default) */ }
+  else if (status && status.running) { cls += " stop"; } // actively being stopped
+  else if (parentProbeUp === true) { /* probing says the parent answers: green */ }
+  else if (parentProbeUp === false) { cls += " stop"; }
+  else { cls += " unknown"; }
+  el.className = cls;
+}
+
 // ---- SSE ----
 function connect(){
   const es = new EventSource("/events?tk="+encodeURIComponent(TK));
