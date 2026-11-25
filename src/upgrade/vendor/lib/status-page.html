@@ -47,6 +47,8 @@ button.primary:hover{opacity:.9}
 button.danger{color:var(--err);border-color:rgba(220,38,38,.4)}
 button.danger:hover{border-color:var(--err);background:rgba(220,38,38,.06)}
 button:disabled{opacity:.35;cursor:not-allowed}
+.actions{display:flex;gap:8px;align-items:center;margin-top:12px;flex-wrap:wrap}
+.actions .primary{font-weight:600}
 .grid{display:grid;grid-template-columns:300px 1fr;gap:12px;margin-top:12px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
 .card h2{font-size:12px;font-weight:500;color:var(--dim);padding:10px 16px;border-bottom:1px solid var(--line)}
@@ -72,7 +74,12 @@ button:disabled{opacity:.35;cursor:not-allowed}
 .st-sub{font-size:11px;color:var(--muted);font-family:var(--mono)}
 .steps li.run .st-sub{color:var(--accent)}
 .steps li.fail .st-sub{color:var(--err)}
-.console{background:var(--console-bg);font-family:var(--mono);font-size:12px;line-height:1.6;padding:12px 16px;min-height:180px;height:42vh;overflow-y:auto;white-space:pre-wrap;word-break:break-all}
+.console{background:#0a0a0a;color:#d4d4d4;font-family:var(--mono);font-size:12px;line-height:1.6;padding:12px 16px;min-height:180px;height:42vh;overflow-y:auto;white-space:pre-wrap;word-break:break-all}
+.console .dim{color:#8a8a8a}
+.console .fg30{color:#6b7280}.console .fg31{color:#f87171}.console .fg32{color:#4ade80}.console .fg33{color:#fbbf24}.console .fg34{color:#60a5fa}.console .fg35{color:#c084fc}.console .fg36{color:#22d3ee}.console .fg37{color:#e5e5e5}
+.console .fg90{color:#9ca3af}.console .fg91{color:#fca5a5}.console .fg92{color:#86efac}.console .fg93{color:#fde047}.console .fg94{color:#93c5fd}.console .fg95{color:#d8b4fe}.console .fg96{color:#67e8f9}.console .fg97{color:#f5f5f5}
+.console .b{font-weight:700}
+.console .cline{margin-bottom:2px}
 .console-empty{color:var(--muted);font-family:var(--sans,var(--mono));white-space:normal;line-height:1.7;padding:18px 6px}
 .console-in{padding:8px 12px;border-top:1px solid var(--line);font-size:11px;color:var(--muted)}
 .follow{font-size:11px;color:var(--muted);cursor:pointer;user-select:none;font-family:var(--mono)}
@@ -94,7 +101,8 @@ button:disabled{opacity:.35;cursor:not-allowed}
 .banner .cd{font-family:var(--mono);font-size:16px}
 .dead{display:none;margin-top:12px;padding:24px;text-align:center;border:1px dashed var(--line2);border-radius:10px;color:var(--dim)}
 .dead.show{display:block}
-.toastbox{position:fixed;top:16px;right:16px;z-index:99;display:flex;flex-direction:column;gap:8px;max-width:420px}
+.toastbox{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);z-index:99;display:flex;flex-direction:column;align-items:center;gap:8px;max-width:460px}
+.toast{padding:12px 18px;border-radius:10px;font-size:13px;font-weight:500;background:var(--raise);border:1px solid var(--line2);box-shadow:0 10px 34px rgba(0,0,0,.28);text-align:center}
 .toast{padding:10px 14px;border-radius:8px;font-size:13px;font-weight:500;background:var(--raise);border:1px solid var(--line2)}
 .toast.ok{border-left:3px solid var(--ok);color:var(--ok)}
 .toast.err{border-left:3px solid var(--err);color:var(--err)}
@@ -122,6 +130,12 @@ button:disabled{opacity:.35;cursor:not-allowed}
 </header>
 
 <div class="urls" id="urls"></div>
+
+<div class="actions" id="actions">
+  <button class="primary" id="btnUp"><span data-i18n="triggerUpgrade">Trigger upgrade</span></button>
+  <button id="btnRb"><span data-i18n="rollback">Rollback</span></button>
+  <button id="btnRe"><span data-i18n="restartParent">Restart parent</span></button>
+</div>
 
 <div class="grid">
   <div class="card">
@@ -152,11 +166,6 @@ button:disabled{opacity:.35;cursor:not-allowed}
   <span class="kv" data-i18n="monitor">monitor</span> <b id="pmon">off</b>
 </div>
 
-<div class="actions">
-  <button class="primary" id="btnUp"><span data-i18n="triggerUpgrade">Trigger upgrade</span></button>
-  <button id="btnRb"><span data-i18n="rollback">Rollback</span></button>
-  <button id="btnRe"><span data-i18n="restartParent">Restart parent</span></button>
-</div>
 
 <div class="dead" id="dead">
   <span data-i18n="deadTitle">Assistant has stopped (SSE closed)</span><br><br>
@@ -481,7 +490,7 @@ function log(lv,msg,extra){
 function con(src,text){
   const c = $("console");
   const empty = document.getElementById("consoleEmpty"); if (empty) empty.remove();
-  const prefix = src && src!=="parent" ? `<span style="color:var(--dim)">[${esc(src)}] </span>` : "";
+  const prefix = src && src!=="parent" ? `<span style="color:#8a8a8a">[${esc(src)}] </span>` : "";
   c.insertAdjacentHTML("beforeend", `<div>${prefix}${ansi(text)}</div>`);
   while (c.childElementCount > 500) c.removeChild(c.firstChild);
   if (follow) c.scrollTop = c.scrollHeight;
@@ -658,7 +667,7 @@ async function actBtn(btn, path, opts){
   }
   btn.dataset.armed = "";
   btn.style.outline = "";
-  const orig = btn.innerHTML;
+  const orig = btn.dataset.origHtml || btn.innerHTML; // armed state overwrote innerHTML — restore from the saved copy
   btn.disabled = true;
   btn.innerHTML = "&#9203; " + t("pending");
   try {
