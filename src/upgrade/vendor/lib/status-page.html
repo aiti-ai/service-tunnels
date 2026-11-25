@@ -217,7 +217,8 @@ const I18N_EN = {
   "relaunch": "&#9654; Relaunch",
   "doneStopped": "Service stopped — port released, unit down. Close this page or relaunch below.",
   "doneUnregistered": "Service unregistered — unit removed. Relaunch manually below or close.",
-  "rollback": "Rollback",
+  "doneRestarted": "Service restarted — healthy again. This page stays up for observation.",
+  "rollback": "Roll back to the old version",
   "restartParent": "Restart {name}",
   "eventsTitle": "ASSISTANT EVENTS (events.jsonl)",
   "deadTitle": "Assistant has stopped (SSE closed)",
@@ -225,6 +226,14 @@ const I18N_EN = {
   "newVersion": "new version",
   "ofParent": "of the parent",
   "confirmUpgrade": "Trigger the upgrade? Services will be stopped and the target rebuilt (recover: rollback button / standalone status page).",
+  "confirmRegister": "Register and switch to the managed service? The bare process stops and the service takes over (assistant verifies; rollback is automatic on failure).",
+  "confirmStop": "Stop {name}? pi-web goes down — this page (the assistant) stays up and shows the result.",
+  "confirmUnregister": "Unregister {name}? The unit is removed and pi-web goes down — relaunch manually below.",
+  "confirmInline": "click again to confirm",
+  "h1Register": "Register &amp; switch",
+  "h1Stop": "Stop service",
+  "h1Unreg": "Unregister service",
+  "h1Restart": "Restart service",
   "confirmRollback": "Roll back now?",
   "SUB.PREPARE": "config read - self-host copied to run-<ts>",
   "SUB.SWAP_ASS": "random port - expose",
@@ -287,8 +296,9 @@ const I18N = {
     "relaunch": "▶ 重新拉起",
     "doneStopped": "服务已停止——端口已释放，单元已停。关闭本页或在下方重新拉起。",
     "doneUnregistered": "服务已注销——单元已删除。可在下方手动重新拉起，或关闭本页。",
+    "doneRestarted": "服务已重启——恢复健康。本页保持在线供观察。",
     "parentLabel": "服务",
-    "rollback": "回滚",
+    "rollback": "回滚到旧版本",
     "restartParent": "重启 {name}",
     "eventsTitle": "助手事件（events.jsonl）",
     "deadTitle": "助手已停止（SSE 断开）",
@@ -296,6 +306,14 @@ const I18N = {
     "newVersion": "新版本",
     "ofParent": "",
     "confirmUpgrade": "确认开始升级？服务将停止并重建目标（恢复手段：回滚按钮 / 独立状态页）。",
+    "confirmRegister": "确认注册并切换为服务托管？裸进程将停止，由服务接管（助手实时验证；失败自动回滚）。",
+    "confirmStop": "确认停止 {name}？pi-web 将下线——本页（助手）保持在线并显示结果。",
+    "confirmUnregister": "确认注销 {name}？服务单元将被删除，pi-web 将下线——稍后可在下方重新拉起。",
+    "confirmInline": "再次点击确认执行",
+    "h1Register": "注册并切换",
+    "h1Stop": "停止服务",
+    "h1Unreg": "注销服务",
+    "h1Restart": "重启服务",
     "confirmRollback": "立即回滚？",
     "SUB.PREPARE": "配置读取 · 自宿主拷贝到 run-<ts>",
     "SUB.SWAP_ASS": "随机端口 · 地址暴露",
@@ -361,6 +379,10 @@ function applyI18n(){
       if (key === "progressTitle") key = "progressTitleRestart";
       if (key === "triggerUpgrade") key = "triggerRestart";
     }
+    if (key === "h1") {
+      el.innerHTML = t(plan === "register-service" ? "h1Register" : plan === "stop-service" ? "h1Stop" : plan === "unregister-service" ? "h1Unreg" : plan === "restart-service" ? "h1Restart" : "h1").split("{name}").join(SVC_NAME);
+      return;
+    }
     el.innerHTML = t(key).split("{name}").join(SVC_NAME);
   });
   document.documentElement.lang = LANG;
@@ -376,6 +398,10 @@ const STEPS_RESTART = ["PREPARE","SWAP_ASS","SHOW_ACCESS","RESTART_PARENT","VERI
 let STEPS = STEPS_UPGRADE;
 function applyPlan(plan){
   const target = plan === "register-service" ? STEPS_REGISTER : plan === "stop-service" ? STEPS_STOP : plan === "unregister-service" ? STEPS_UNREG : plan === "restart-service" ? STEPS_RESTART : STEPS_UPGRADE;
+  // DONE subtitle per plan (terminal pages keep the assistant up — no countdown)
+  SUB_EN.DONE = plan === "upgrade" ? "closing page + self-stop countdown"
+    : plan === "register-service" ? "switch verified - switch assistant closes"
+    : "observation page stays up (relaunch / close manually)";
   if (STEPS !== target) {
     STEPS = target;
     for (const k of Object.keys(state)) delete state[k];
@@ -523,6 +549,17 @@ function renderStatus(){
   } else {
     $("rtBox").style.display = "none";
   }
+  // plan-aware action row: rollback only where a rollback exists; the parent
+  // restart button becomes "Relaunch" on the terminal plans and hides on the
+  // restart plan (it duplicates the trigger there)
+  const __plan = status.plan || "upgrade";
+  $("btnRb").style.display = __plan === "upgrade" ? "" : "none";
+  const isTerminal = __plan === "stop-service" || __plan === "unregister-service";
+  $("btnRe").style.display = __plan === "restart-service" ? "none" : "";
+  $("btnRe").innerHTML = isTerminal
+    ? "&#9654; " + t("relaunch")
+    : (LANG === "zh-CN" ? "⟳ 重启 " + SVC_NAME : "⟳ Restart " + SVC_NAME);
+  $("btnRe").title = isTerminal ? t("relaunch") : "";
   badge();
   applyI18n(); // SVC_NAME landed (status.parent.name) → re-interpolate {name}; plan switches labels
 }
@@ -595,7 +632,24 @@ function toast(msg, kind, stay){
 // api call → toast; the button restores itself and the status poll re-gates.
 async function actBtn(btn, path, opts){
   const o = opts || {};
-  if (o.confirmMsg && !confirm(o.confirmMsg)) return;
+  // inline two-step confirm (no native dialogs): first click arms the button
+  // ("click again to confirm", 3.5s revert), second click executes.
+  if (o.confirmMsg && btn.dataset.armed !== "1") {
+    btn.dataset.armed = "1";
+    btn.dataset.origHtml = btn.innerHTML;
+    btn.innerHTML = "&#9888; " + t("confirmInline");
+    btn.style.outline = "2px solid var(--warn,#d97706)";
+    setTimeout(() => {
+      if (btn.dataset.armed === "1") {
+        btn.dataset.armed = "";
+        btn.innerHTML = btn.dataset.origHtml || btn.innerHTML;
+        btn.style.outline = "";
+      }
+    }, 3500);
+    return;
+  }
+  btn.dataset.armed = "";
+  btn.style.outline = "";
   const orig = btn.innerHTML;
   btn.disabled = true;
   btn.innerHTML = "&#9203; " + t("pending");
@@ -613,9 +667,17 @@ async function actBtn(btn, path, opts){
 
 // ---- actions ----
 $("btnUp").onclick = ()=>{
-  // Production gate double-confirm (plan section 10.3): an upgrade stops services
-  // and rebuilds the target tree - never one accidental click.
-  actBtn($("btnUp"), "/upgrade", { confirmMsg: t("confirmUpgrade"), doneToast: t("upgradeStarted") });
+  // Production gate double-confirm (plan section 10.3): these actions stop the
+  // parent - never one accidental click. Inline arm-then-confirm, no native dialog.
+  const plan = (status && status.plan) || "upgrade";
+  const msgs = {
+    "upgrade": t("confirmUpgrade"),
+    "register-service": t("confirmRegister"),
+    "restart-service": t("confirmRestart", svcLabel()),
+    "stop-service": t("confirmStop", svcLabel()),
+    "unregister-service": t("confirmUnregister", svcLabel()),
+  };
+  actBtn($("btnUp"), "/upgrade", { confirmMsg: msgs[plan] || t("confirmUpgrade"), doneToast: t("upgradeStarted") });
 };
 $("btnRb").onclick = ()=>{
   actBtn($("btnRb"), "/rollback", { confirmMsg: t("confirmRollback"), doneToast: t("rollbackStarted") });
