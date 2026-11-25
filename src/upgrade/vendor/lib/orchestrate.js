@@ -56,7 +56,9 @@ function createOrchestrator(deps) {
       return { name: s.name || "parent", cmd: s.cmd, args: s.args, cwd: s.cwd, env: s.env, port: cfg.parent.port, pty: s.pty };
     }
     const sv = cfg.service || {};
-    const src = sv.start || sv.install || {}; // register-service: install carries the exec spec
+    const src = sv.start || sv.install
+      || (plan !== "upgrade" && !sv.start && !sv.install && cfg.parent.start ? cfg.parent.start : {}) // stop/unregister terminal plans: bare form has no service exec spec — relaunch capital doubles as it
+      || {}; // register-service: install carries the exec spec
     return {
       name: (cfg.service && cfg.service.displayName) || svcName, port: cfg.parent.port,
       cmd: src.cmd, args: src.args, cwd: src.cwd, env: { ...(src.env || {}), ...(sv.env || {}) },
@@ -118,9 +120,10 @@ function createOrchestrator(deps) {
     const manager = deps.manager;
     const spec = serviceSpec();
     const stop = cfg.parent.stop || { type: "byPort", graceMs: 5000 };
-    if (plan === "register-service") {
+    if (plan === "register-service" || (plan === "stop-service" && !cfg.service)) {
       // the running bare process is NOT manager-managed (it predates the
-      // registration): the only way to stop it is byPort (or an explicit cmd)
+      // registration / has no service block): the only way to stop it is
+      // byPort (or an explicit cmd)
       if (stop.type === "cmd") {
         const r = await runCommand({ cmd: stop.cmd, args: stop.args, cwd: stop.cwd, pty: false, ptyModule: deps.ptyModule }, onConsole);
         if (r.code !== 0) throw new Error(`parent stop command failed: exit=${r.code}`);
@@ -307,7 +310,115 @@ function createOrchestrator(deps) {
   // ---- main flow ----
   async function runUpgrade() {
     if (plan === "register-service") return runRegisterService();
+    if (plan === "stop-service") return runStopService();
+    if (plan === "unregister-service") return runUnregisterService();
     return runUpgradePlan();
+  }
+
+  // ---- terminal plans (stop / unregister): the assistant SURVIVES the parent —
+  // DONE is an observation page (no self-stop countdown); the user closes the
+  // assistant via ✕ (POST /shutdown) and may Relaunch from the final page. ----
+
+  async function verifyStopped() {
+    const deadline = Date.now() + 15000;
+    for (;;) {
+      const pid = await findPidByPort(cfg.parent.port);
+      if (!pid) {
+        if (deps.manager && deps.manager.id !== "manual" && cfg.service) {
+          try {
+            const s2 = await deps.manager.status(svcName, serviceSpec());
+            if (s2 === "running") { await sleep(500); continue; } // unit restarting — keep waiting
+          } catch { /* status probe failure is not a stop failure */ }
+        }
+        log.log("ok", `port ${cfg.parent.port} free — parent confirmed stopped`);
+        return true;
+      }
+      if (Date.now() >= deadline) throw new Error(`parent still listening on ${cfg.parent.port} after 15s (pid ${pid})`);
+      await sleep(500);
+    }
+  }
+
+  /** Relaunch helper for the terminal plans: spawn from parent.start (manual
+   *  semantics) or start the registered service. Reuses POST /restart. */
+  async function relaunchAfterTerminal() {
+    await startParent();
+    restartTimes = [];
+    startMonitor();
+    log.log("ok", `relaunched: pid=${orch.parentInfo.pid} mode=${orch.parentInfo.mode}`);
+    return orch.parentInfo.pid;
+  }
+
+  async function runStopService() {
+    if (orch.running) throw new ApiError(409, "orchestration already running");
+    orch.running = true; orch.abortRequested = false; orch.finalState = null; orch.error = null;
+    log.log("info", `stop-service triggered (port ${cfg.parent.port}, stop via ${cfg.service ? deps.manager.id : "byPort"})`);
+    try {
+      await step("STOP_PARENT", async () => {
+        onConsole("assistant", `── stopping ${cfg.service ? cfg.service.name : "bare process"} ──`);
+        await stopParentNow();
+        return `port ${cfg.parent.port} free`;
+      });
+      await step("VERIFY_STOPPED", async () => {
+        const ok = await verifyStopped();
+        return ok ? "confirmed stopped" : "unconfirmed";
+      });
+      await step("DONE", async () => {
+        orch.phase = "DONE";
+        orch.finalState = "DONE";
+        orch.selfStopAt = null; // terminal plans stay up for observation
+        log.log("ok", "STOP DONE: parent is down. assistant stays up for observation (close with ✕)");
+        return "stopped";
+      });
+      orch.running = false;
+    } catch (e) {
+      stopMonitor();
+      orch.error = e instanceof AbortError ? null : e.message;
+      log.log("err", `stop-service failed at phase ${orch.phase}: ${orch.error}`);
+      // nothing to roll back — a failed stop leaves the parent as it was
+      orch.finalState = "FAILED";
+      orch.phase = "FAILED";
+      orch.running = false;
+    }
+  }
+
+  async function runUnregisterService() {
+    if (orch.running) throw new ApiError(409, "orchestration already running");
+    orch.running = true; orch.abortRequested = false; orch.finalState = null; orch.error = null;
+    log.log("info", `unregister-service triggered (service ${svcName}, manager=${deps.manager.id})`);
+    try {
+      await step("UNREGISTER", async () => {
+        onConsole("assistant", `── unregistering ${svcName} via ${deps.manager.id} ──`);
+        const spec = { ...serviceSpec(), name: svcName, description: (cfg.service && (cfg.service.displayName || cfg.service.name)) || svcName };
+        const r = await deps.manager.uninstall(cfg.service.name, spec);
+        return `unregistered via ${deps.manager.id}: ${JSON.stringify(r)}`;
+      });
+      await step("STOP_PARENT", async () => {
+        // belt & braces: disable --now should have stopped it; catch stragglers byPort
+        await stopParentNow();
+        return `port ${cfg.parent.port} free`;
+      });
+      await step("VERIFY_STOPPED", async () => {
+        const ok = await verifyStopped();
+        return ok ? "confirmed stopped + unregistered" : "unconfirmed";
+      });
+      await step("DONE", async () => {
+        orch.phase = "DONE";
+        orch.finalState = "DONE";
+        orch.selfStopAt = null;
+        const s3 = cfg.parent.start;
+        log.log("ok", `UNREGISTER DONE: ${svcName} removed. manual relaunch: ${s3 ? `${s3.cmd} ${(s3.args || []).join(" ")} (cwd=${s3.cwd || "."})` : "n/a"}`);
+        return "unregistered";
+      });
+      orch.running = false;
+    } catch (e) {
+      stopMonitor();
+      orch.error = e instanceof AbortError ? null : e.message;
+      log.log("err", `unregister-service failed at phase ${orch.phase}: ${orch.error}`);
+      // rollback: the unit may be half-removed; re-register would be wrong — just report FAILED
+      orch.finalState = "FAILED";
+      orch.phase = "FAILED";
+      orch.running = false;
+    }
   }
 
   // ---- register-service plan: bare process -> managed service switch ----

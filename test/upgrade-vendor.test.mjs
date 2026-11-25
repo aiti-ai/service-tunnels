@@ -368,3 +368,111 @@ test("register-service rollback: verify failure -> unregister + bare process res
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// ---- terminal plans: stop-service / unregister-service ----
+
+test("config: stop-service (bare, no service block) validates without upgrade semantics", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ua-cfg-stop-"));
+  const file = path.join(dir, "upgrade.json");
+  fs.writeFileSync(file, JSON.stringify({ plan: "stop-service", parent: { port: 39095, start: { cmd: "node" } } }));
+  try {
+    const { cfg } = loadConfig(file);
+    assert.equal(cfg.plan, "stop-service");
+    assert.deepEqual(cfg.upgrade, {}, "terminal plans carry no upgrade semantics");
+    assert.ok(cfg.parent.start, "relaunch capital kept");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("config: unregister-service requires service.name + parent.start", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ua-cfg-unreg-"));
+  const file = path.join(dir, "upgrade.json");
+  fs.writeFileSync(file, JSON.stringify({ plan: "unregister-service", parent: { port: 1, start: { cmd: "node" } }, service: { manager: "systemd" } }));
+  try {
+    assert.throws(() => loadConfig(file), (e) => String(e.message).includes('"service.name" is required'));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("stop-service drill: bare process stopped, VERIFY_STOPPED passes, assistant stays up (no self-stop)", { timeout: 60_000 }, async () => {
+  const MOCK_SRC = 'const http=require("http");const port=parseInt(process.env.MOCK_PORT,10);' +
+    'http.createServer((req,res)=>{res.writeHead(200);res.end("ok");}).listen(port,"127.0.0.1");';
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ua-stop-"));
+  const pickPort = await new Promise((resolve) => {
+    const s = require("node:http").createServer();
+    s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => resolve(p)); });
+  });
+  const cfgFile = path.join(dir, "upgrade.json");
+  fs.writeFileSync(cfgFile, JSON.stringify({
+    plan: "stop-service",
+    parent: { port: pickPort, start: { cmd: process.execPath, args: ["-e", MOCK_SRC], env: { MOCK_PORT: String(pickPort) } } },
+    assistant: { selfStopDelay: "1s" },
+  }));
+  const { spawn } = require("node:child_process");
+  const { createPlugins } = require(path.join(vendor, "lib", "plugins", "index.js"));
+  const { createLog } = require(path.join(vendor, "lib", "log.js"));
+  const { createOrchestrator } = require(path.join(vendor, "lib", "orchestrate.js"));
+  const bare = spawn(process.execPath, ["-e", MOCK_SRC], { stdio: "ignore", env: { ...process.env, MOCK_PORT: String(pickPort) } });
+  await new Promise((r) => setTimeout(r, 400));
+  try {
+    const runDir = path.join(dir, "run");
+    fs.mkdirSync(runDir, { recursive: true });
+    const cfg = loadConfig(cfgFile).cfg;
+    const log = createLog(runDir);
+    const plugins = createPlugins({ log: { log() {} }, assistantRoot: vendor, onConsole: () => {}, ptyModule: null });
+    const orch = createOrchestrator({ cfg, log, manager: plugins.byId.manual, plugins, availability: {}, runDir, ptyModule: null, urls: [], exposeCleanup: null, assistantMeta: {} });
+    await orch.runUpgrade();
+    assert.equal(orch.orch.finalState, "DONE", `finalState=${orch.orch.finalState} err=${orch.orch.error}`);
+    // the bare process is really gone
+    await new Promise((r) => setTimeout(r, 300));
+    const { findPidByPort } = require(path.join(vendor, "lib", "util.js"));
+    assert.equal(await findPidByPort(pickPort), null, "port must be free after stop");
+    const phases = log.rings.phases.map((p) => p.phase);
+    assert.ok(phases.includes("VERIFY_STOPPED"), `phases=${phases.join(",")}`);
+    assert.ok(!phases.includes("UPGRADE"), "no upgrade phase in stop plan");
+  } finally {
+    try { bare.kill("SIGKILL"); } catch {}
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("unregister-service drill: manual manager (no-op uninstall) — parent stopped, DONE", { timeout: 60_000 }, async () => {
+  const MOCK_SRC = 'const http=require("http");const port=parseInt(process.env.MOCK_PORT,10);' +
+    'http.createServer((req,res)=>{res.writeHead(200);res.end("ok");}).listen(port,"127.0.0.1");';
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ua-unreg-"));
+  const pickPort = await new Promise((resolve) => {
+    const s = require("node:http").createServer();
+    s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => resolve(p)); });
+  });
+  const cfgFile = path.join(dir, "upgrade.json");
+  fs.writeFileSync(cfgFile, JSON.stringify({
+    plan: "unregister-service",
+    parent: { port: pickPort, start: { cmd: process.execPath, args: ["-e", MOCK_SRC], env: { MOCK_PORT: String(pickPort) } } },
+    service: { name: "mock-svc", install: { cmd: process.execPath, args: ["-e", MOCK_SRC], env: { MOCK_PORT: String(pickPort) } } },
+    assistant: { selfStopDelay: "1s" },
+  }));
+  const { spawn } = require("node:child_process");
+  const { createPlugins } = require(path.join(vendor, "lib", "plugins", "index.js"));
+  const { createLog } = require(path.join(vendor, "lib", "log.js"));
+  const { createOrchestrator } = require(path.join(vendor, "lib", "orchestrate.js"));
+  const bare = spawn(process.execPath, ["-e", MOCK_SRC], { stdio: "ignore", env: { ...process.env, MOCK_PORT: String(pickPort) } });
+  await new Promise((r) => setTimeout(r, 400));
+  try {
+    const runDir = path.join(dir, "run");
+    fs.mkdirSync(runDir, { recursive: true });
+    const cfg = loadConfig(cfgFile).cfg;
+    const log = createLog(runDir);
+    const plugins = createPlugins({ log: { log() {} }, assistantRoot: vendor, onConsole: () => {}, ptyModule: null });
+    const orch = createOrchestrator({ cfg, log, manager: plugins.byId.manual, plugins, availability: {}, runDir, ptyModule: null, urls: [], exposeCleanup: null, assistantMeta: {} });
+    await orch.runUpgrade();
+    assert.equal(orch.orch.finalState, "DONE", `finalState=${orch.orch.finalState} err=${orch.orch.error}`);
+    const phases = log.rings.phases.map((p) => p.phase);
+    assert.ok(phases.includes("UNREGISTER"), `phases=${phases.join(",")}`);
+    assert.ok(phases.includes("VERIFY_STOPPED"));
+  } finally {
+    try { bare.kill("SIGKILL"); } catch {}
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

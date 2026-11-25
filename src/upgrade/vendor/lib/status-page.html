@@ -197,7 +197,14 @@ const I18N_EN = {
   "monitor": "monitor",
   "triggerUpgrade": "&#9654; Trigger upgrade",
   "triggerRegister": "&#9654; Register &amp; switch to service",
+  "triggerStop": "&#9654; Stop service",
+  "triggerUnregister": "&#9654; Unregister service",
   "progressTitleRegister": "PROGRESS &middot; SERVICE SWITCH",
+  "progressTitleStop": "PROGRESS &middot; STOP",
+  "progressTitleUnreg": "PROGRESS &middot; UNREGISTER",
+  "relaunch": "&#9654; Relaunch",
+  "doneStopped": "Service stopped — port released, unit down. Close this page or relaunch below.",
+  "doneUnregistered": "Service unregistered — unit removed. Relaunch manually below or close.",
   "rollback": "Rollback",
   "restartParent": "Restart {name}",
   "eventsTitle": "ASSISTANT EVENTS (events.jsonl)",
@@ -212,6 +219,8 @@ const I18N_EN = {
   "SUB.SHOW_ACCESS": "access URLs shown",
   "SUB.STOP_PARENT": "stop {name} (service plugin / byPort)",
   "SUB.REGISTER": "register {name} via the platform service manager",
+  "SUB.UNREGISTER": "disable --now + remove the unit",
+  "SUB.VERIFY_STOPPED": "port free + unit inactive (confirmed stop)",
   "SUB.START_SERVICE": "start the registered service (manager-native)",
   "SUB.UPGRADE": "preCommands - SWAP - env rewrite (downtime)",
   "SUB.RESTART_PARENT": "start {name} (argv+env restored)",
@@ -251,7 +260,14 @@ const I18N = {
     "monitor": "监控",
     "triggerUpgrade": "触发升级",
     "triggerRegister": "▶ 注册并切换为服务",
+    "triggerStop": "⏹ 停止服务",
+    "triggerUnregister": "⤫ 注销服务",
     "progressTitleRegister": "切换进度 · 服务接管",
+    "progressTitleStop": "停止进度 · 停止服务",
+    "progressTitleUnreg": "注销进度 · 注销服务",
+    "relaunch": "▶ 重新拉起",
+    "doneStopped": "服务已停止——端口已释放，单元已停。关闭本页或在下方重新拉起。",
+    "doneUnregistered": "服务已注销——单元已删除。可在下方手动重新拉起，或关闭本页。",
     "parentLabel": "服务",
     "rollback": "回滚",
     "restartParent": "重启 {name}",
@@ -267,6 +283,8 @@ const I18N = {
     "SUB.SHOW_ACCESS": "访问地址已展示",
     "SUB.STOP_PARENT": "停止 {name}（服务插件 / 端口）",
     "SUB.REGISTER": "通过平台服务管理器注册 {name}",
+    "SUB.UNREGISTER": "disable --now + 删除单元",
+    "SUB.VERIFY_STOPPED": "端口释放 + 单元已停（确认停止）",
     "SUB.START_SERVICE": "启动已注册的服务（管理器原生）",
     "SUB.UPGRADE": "preCommands · SWAP · env 改写（停机窗口）",
     "SUB.RESTART_PARENT": "启动 {name}（argv+env 还原）",
@@ -287,6 +305,8 @@ const I18N = {
     "STEP.STOP_PARENT": "停止服务",
     "STEP.REGISTER": "注册服务",
     "STEP.START_SERVICE": "启动服务",
+    "STEP.UNREGISTER": "注销服务",
+    "STEP.VERIFY_STOPPED": "确认已停止",
     "STEP.UPGRADE": "执行升级",
     "STEP.RESTART_PARENT": "重启服务",
     "STEP.VERIFY": "校验",
@@ -312,6 +332,12 @@ function applyI18n(){
     if (plan === "register-service") {
       if (key === "progressTitle") key = "progressTitleRegister";
       if (key === "triggerUpgrade") key = "triggerRegister";
+    } else if (plan === "stop-service") {
+      if (key === "progressTitle") key = "progressTitleStop";
+      if (key === "triggerUpgrade") key = "triggerStop";
+    } else if (plan === "unregister-service") {
+      if (key === "progressTitle") key = "progressTitleUnreg";
+      if (key === "triggerUpgrade") key = "triggerUnregister";
     }
     el.innerHTML = t(key).split("{name}").join(SVC_NAME);
   });
@@ -322,10 +348,13 @@ function applyI18n(){
 
 const STEPS_UPGRADE = ["PREPARE","SWAP_ASS","SHOW_ACCESS","STOP_PARENT","UPGRADE","RESTART_PARENT","VERIFY","DONE","STOP_ASS"];
 const STEPS_REGISTER = ["PREPARE","SWAP_ASS","SHOW_ACCESS","REGISTER","STOP_PARENT","START_SERVICE","VERIFY","DONE","STOP_ASS"];
+const STEPS_STOP = ["PREPARE","SWAP_ASS","SHOW_ACCESS","STOP_PARENT","VERIFY_STOPPED","DONE","STOP_ASS"];
+const STEPS_UNREG = ["PREPARE","SWAP_ASS","SHOW_ACCESS","UNREGISTER","STOP_PARENT","VERIFY_STOPPED","DONE","STOP_ASS"];
 let STEPS = STEPS_UPGRADE;
 function applyPlan(plan){
-  if (plan === "register-service" && STEPS !== STEPS_REGISTER) {
-    STEPS = STEPS_REGISTER;
+  const target = plan === "register-service" ? STEPS_REGISTER : plan === "stop-service" ? STEPS_STOP : plan === "unregister-service" ? STEPS_UNREG : STEPS_UPGRADE;
+  if (STEPS !== target) {
+    STEPS = target;
     for (const k of Object.keys(state)) delete state[k];
     STEPS.forEach(s => state[s] = "idle");
   }

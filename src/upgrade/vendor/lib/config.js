@@ -11,7 +11,11 @@ const { parseDuration } = require("./util");
 
 const VERIFY_TYPES = ["jsonPath", "status", "textContains"];
 const SWAP_MODES = ["symlink", "junction", "copy", "auto"];
-const PLANS = ["upgrade", "register-service"]; // register-service: bare process -> managed service (no upgrade semantics)
+const PLANS = ["upgrade", "register-service", "stop-service", "unregister-service"];
+// stop-service: deliberate shutdown via the assistant (service manager stop or
+// byPort for a bare process) — the assistant survives to show the output.
+// unregister-service: exit hosting (disable + remove the unit); parent.start is
+// the relaunch capital shown on the final page.
 
 // strip // and /* */ comments so examples can carry inline docs (launch.json style)
 function stripJsonComments(text) {
@@ -85,6 +89,11 @@ function resolveConfig(cfg, base, problems) {
   if (plan === "register-service") {
     if (!hasService) problems.push(`"service" is required for plan=register-service (registration target)`);
     if (!hasStart) problems.push(`"parent.start" is required for plan=register-service (rollback capital: how the bare process was started)`);
+  } else if (plan === "stop-service") {
+    // service block optional (manager stop) — a bare process stops byPort with none
+  } else if (plan === "unregister-service") {
+    if (!hasService) problems.push(`"service" is required for plan=unregister-service (what gets unregistered)`);
+    if (!hasStart) problems.push(`"parent.start" is required for plan=unregister-service (relaunch capital)`);
   } else {
     if (hasStart && hasService) {
       problems.push(`"parent.start" and "service" are mutually exclusive (one form only)`);
@@ -125,6 +134,9 @@ function resolveConfig(cfg, base, problems) {
     if (plan === "register-service" && !sv.install) {
       problems.push(`"service.install" is required for plan=register-service (what gets registered)`);
     }
+    if (plan === "unregister-service" && !sv.name) {
+      problems.push(`"service.name" is required for plan=unregister-service`);
+    }
     if (plan !== "register-service") {
       // upgrade plan: the service block drives stop/start directly — it needs a
       // manager id or direct commands. register-service resolves the manager
@@ -153,14 +165,18 @@ function resolveConfig(cfg, base, problems) {
   }
 
   // ---- upgrade section ----
-  // register-service plan: only "verify" is meaningful (no target/releases/rollback)
+  // register-service plan: only "verify" is meaningful (no target/releases/rollback);
+  // stop-service / unregister-service: no upgrade section at all (terminal operations)
   if (plan === "register-service" && !out.upgrade) {
     problems.push(`"upgrade.verify" is required (health probe after the switch)`);
+  }
+  if ((plan === "stop-service" || plan === "unregister-service") && !out.upgrade) {
+    out.upgrade = {}; // terminal plans carry no upgrade semantics
   }
   if (!out.upgrade) problems.push(`missing "upgrade" section`);
   if (out.upgrade) {
     const up = out.upgrade;
-    if (plan !== "register-service" && !up.target) problems.push(`"upgrade.target" is required`);
+    if (!["register-service", "stop-service", "unregister-service"].includes(plan) && !up.target) problems.push(`"upgrade.target" is required`);
     if (up.releases) {
       if (!up.current) problems.push(`"upgrade.current" (pointer dir) is required in dir-swap mode`);
       for (const [v, dir] of Object.entries(up.releases)) {
@@ -190,7 +206,7 @@ function resolveConfig(cfg, base, problems) {
         });
       }
     }
-    if (!up.verify) problems.push(`"upgrade.verify" is required (health probe after restart)`);
+    if (!["stop-service", "unregister-service"].includes(plan) && !up.verify) problems.push(`"upgrade.verify" is required (health probe after restart)`);
     if (up.verify) {
       const v = up.verify;
       if (!v.url) problems.push(`"upgrade.verify.url" is required`);
