@@ -105,12 +105,11 @@ function createHttpd(deps) {
         json(res, 200, { restarted: true });
         return;
       }
-      if (req.method === "POST" && route === "/parent/input") {
-        const body = JSON.parse((await readBody(req)) || "{}");
-        const ok = deps.orchestrator.writeStdin(String(body.data || ""));
-        json(res, ok ? 200 : 400, { delivered: ok });
-        return;
-      }
+      // SECURITY: no free-form input endpoint. The assistant page is exposed on a
+      // token-only URL (potentially reachable by semi-anonymous clients), so the
+      // API surface is a fixed, parameter-less action set only. Arbitrary stdin
+      // injection into the parent process (the old /parent/input) is removed by
+      // design — orchestration commands must be non-interactive by config.
       if (req.method === "POST" && route === "/shutdown") {
         const r = await deps.orchestrator.shutdown();
         json(res, 200, r);

@@ -3,139 +3,165 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Upgrade Assistant</title>
+<title data-i18n="title">Upgrade assistant</title>
 <style>
 :root{
-  --bg:#0d1117; --panel:#161b22; --panel2:#1c2330; --line:#30363d;
-  --fg:#e6edf3; --dim:#8b949e; --accent:#58a6ff; --ok:#3fb950; --warn:#d29922;
-  --err:#f85149; --run:#d2a8ff; --mono:'SF Mono',Consolas,'Courier New',monospace;
+  color-scheme: light;
+  --bg:#fafafa; --panel:#ffffff; --raise:#f4f4f5;
+  --line:rgba(23,23,23,.08); --line2:rgba(23,23,23,.16);
+  --fg:#171717; --dim:#525252; --muted:#737373;
+  --accent:#b45309; --accent-bg:rgba(180,83,9,.07);
+  --ok:#16a34a; --err:#dc2626;
+  --btn-primary-bg:#171717; --btn-primary-fg:#ffffff;
+  --console-bg:#0a0a0a;
+  --mono:ui-monospace,'JetBrains Mono','SF Mono',Consolas,monospace;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    color-scheme: dark;
+    --bg:#141415; --panel:#19191b; --raise:#232325;
+    --line:rgba(237,237,237,.08); --line2:rgba(237,237,237,.16);
+    --fg:#ededed; --dim:#a1a1a6; --muted:#85858b;
+    --accent:#e2a33e; --accent-bg:rgba(226,163,62,.08);
+    --ok:#4cc38a; --err:#e5484d;
+    --btn-primary-bg:#ededed; --btn-primary-fg:#141415;
+    --console-bg:#0a0a0a;
+  }
 }
 *{box-sizing:border-box;margin:0;padding:0}
-body{background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,'Segoe UI',Roboto,'PingFang SC','Microsoft YaHei',sans-serif;padding:12px}
+body{background:var(--bg);color:var(--fg);font:14px/1.6 -apple-system,'Segoe UI',Roboto,'PingFang SC','Microsoft YaHei',sans-serif;padding:24px;transition:background-color 180ms cubic-bezier(.22,1,.36,1),color 180ms cubic-bezier(.22,1,.36,1)}
 .mono{font-family:var(--mono)}
-header{display:flex;align-items:center;gap:10px;padding:10px 14px;background:var(--panel);border:1px solid var(--line);border-radius:8px;flex-wrap:wrap}
-header h1{font-size:16px;font-weight:600}
-.badge{padding:2px 10px;border-radius:12px;font-size:12px;font-weight:600;border:1px solid}
-.badge.IDLE,.badge.ARMED{color:var(--dim);border-color:var(--dim)}
-.badge.RUN{color:var(--accent);border-color:var(--accent);background:rgba(88,166,255,.08)}
-.badge.OK{color:var(--ok);border-color:var(--ok);background:rgba(63,185,80,.08)}
-.badge.ERR{color:var(--err);border-color:var(--err);background:rgba(248,81,73,.08)}
-.badge.ROLLBACK{color:var(--warn);border-color:var(--warn)}
+h1{font-size:15px;font-weight:500}
+header{display:flex;align-items:center;gap:12px;padding:12px 16px;background:var(--panel);border:1px solid var(--line);border-radius:10px;flex-wrap:wrap}
+.badge{font-family:var(--mono);font-size:11px;padding:2px 8px;border-radius:4px;border:1px solid var(--line2);color:var(--dim)}
+.badge.ARMED,.badge.RUN{color:var(--accent);border-color:var(--accent);background:var(--accent-bg)}
+.badge.OK{color:var(--ok);border-color:var(--ok);background:transparent}
+.badge.ERR{color:var(--err);border-color:var(--err);background:transparent}
+.badge.ROLLBACK{color:var(--accent);border-color:var(--accent)}
 .spacer{flex:1}
-.uptime{color:var(--dim);font-size:12px}
-button{cursor:pointer;border:1px solid var(--line);background:var(--panel2);color:var(--fg);padding:6px 14px;border-radius:6px;font-size:13px}
-button:hover{border-color:var(--accent)}
-button.primary{background:#1f6feb;border-color:#1f6feb}
-button.danger{color:var(--err);border-color:var(--err)}
-button:disabled{opacity:.4;cursor:not-allowed}
-.grid{display:grid;grid-template-columns:280px 1fr;gap:12px;margin-top:12px}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;overflow:hidden}
-.card h2{font-size:12px;font-weight:600;color:var(--dim);padding:8px 12px;border-bottom:1px solid var(--line);letter-spacing:.08em}
-.card .body{padding:10px 12px}
-.urls{display:flex;flex-direction:column;gap:6px;margin-top:12px}
-.url{display:flex;align-items:center;gap:8px;padding:6px 10px;background:var(--panel2);border:1px solid var(--line);border-radius:6px;font-size:12px}
-.url .dot{width:8px;height:8px;border-radius:50%;background:var(--ok);flex-shrink:0}
-.url a{color:var(--accent);text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
-.copy{padding:2px 8px;font-size:11px}
+.uptime{color:var(--muted);font-size:12px;font-family:var(--mono)}
+button{cursor:pointer;border:1px solid var(--line2);background:var(--panel);color:var(--fg);padding:6px 14px;border-radius:8px;font-size:13px;font-family:inherit;transition:border-color .15s cubic-bezier(.22,1,.36,1),background-color .15s cubic-bezier(.22,1,.36,1)}
+button:hover{border-color:var(--dim)}
+button.primary{background:var(--btn-primary-bg);color:var(--btn-primary-fg);border-color:var(--btn-primary-bg);font-weight:500}
+button.primary:hover{opacity:.9}
+button.danger{color:var(--err);border-color:rgba(220,38,38,.4)}
+button.danger:hover{border-color:var(--err);background:rgba(220,38,38,.06)}
+button:disabled{opacity:.35;cursor:not-allowed}
+.grid{display:grid;grid-template-columns:300px 1fr;gap:12px;margin-top:12px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.card h2{font-size:12px;font-weight:500;color:var(--dim);padding:10px 16px;border-bottom:1px solid var(--line)}
+.card .body{padding:12px 16px}
+.urls{display:flex;flex-direction:column;gap:8px;margin-top:12px}
+.url{display:flex;align-items:center;gap:10px;padding:8px 12px;background:var(--panel);border:1px solid var(--line);border-radius:8px;font-size:12px}
+.url .dot{width:6px;height:6px;border-radius:2px;background:var(--ok);flex-shrink:0}
+.url a{color:var(--fg);text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;font-family:var(--mono)}
+.copy{padding:2px 8px;font-size:11px;color:var(--muted)}
+.copy:hover{color:var(--fg)}
 .steps{list-style:none}
-.steps li{display:flex;align-items:flex-start;gap:10px;padding:7px 0;position:relative}
-.steps li::before{content:'';position:absolute;left:11px;top:26px;bottom:-6px;width:2px;background:var(--line)}
+.steps li{display:flex;align-items:flex-start;gap:12px;padding:8px 0;position:relative}
+.steps li::before{content:'';position:absolute;left:10px;top:24px;bottom:-4px;width:1px;background:var(--line)}
 .steps li:last-child::before{display:none}
-.st-ic{width:22px;height:22px;border-radius:50%;border:2px solid var(--line);flex-shrink:0;display:flex;align-items:center;justify-content:center;font-size:11px;z-index:1;background:var(--panel)}
-.steps li.done .st-ic{border-color:var(--ok);color:var(--ok)}
-.steps li.run .st-ic{border-color:var(--run);color:var(--run);animation:pulse 1.2s infinite}
-.steps li.fail .st-ic{border-color:var(--err);color:var(--err)}
-.steps li.skip .st-ic{border-color:var(--dim);color:var(--dim)}
-@keyframes pulse{50%{box-shadow:0 0 0 5px rgba(210,168,255,.15)}}
-.st-name{font-size:13px;font-weight:600}
-.steps li:not(.done):not(.run):not(.fail) .st-name{color:var(--dim)}
-.st-sub{font-size:11px;color:var(--dim);font-family:var(--mono)}
-.steps li.run .st-sub{color:var(--run)}
+.st-ic{width:7px;height:7px;border-radius:2px;border:1px solid var(--line2);flex-shrink:0;margin-top:6px;z-index:1;background:var(--panel)}
+.steps li.done .st-ic{border-color:var(--ok);background:var(--ok)}
+.steps li.run .st-ic{border-color:var(--accent);background:var(--accent);animation:breath 1.6s cubic-bezier(.22,1,.36,1) infinite}
+.steps li.fail .st-ic{border-color:var(--err);background:var(--err)}
+.steps li.skip .st-ic{border-color:var(--muted);background:var(--muted)}
+@keyframes breath{50%{box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 14%,transparent)}}
+.st-name{font-size:13px;font-weight:500;font-family:var(--mono)}
+.steps li:not(.done):not(.run):not(.fail):not(.skip) .st-name{color:var(--dim)}
+.st-sub{font-size:11px;color:var(--muted);font-family:var(--mono)}
+.steps li.run .st-sub{color:var(--accent)}
 .steps li.fail .st-sub{color:var(--err)}
-.console{background:#010409;font-family:var(--mono);font-size:12px;line-height:1.55;padding:10px 12px;height:300px;overflow-y:auto;white-space:pre-wrap;word-break:break-all}
-.console-in{display:flex;gap:8px;padding:8px 10px;border-top:1px solid var(--line);align-items:center}
-.console-in input{flex:1;background:#010409;border:1px solid var(--line);color:var(--fg);border-radius:6px;padding:6px 10px;font-family:var(--mono);font-size:12px}
-.console-in input:focus{outline:none;border-color:var(--accent)}
-.follow{font-size:11px;color:var(--dim);cursor:pointer;user-select:none}
-.pbar{display:flex;gap:14px;align-items:center;flex-wrap:wrap;padding:10px 14px;background:var(--panel);border:1px solid var(--line);border-radius:8px;margin-top:12px;font-size:13px}
-.pbar .kv{color:var(--dim)} .pbar .kv b{color:var(--fg);font-weight:600;font-family:var(--mono)}
-.health{width:9px;height:9px;border-radius:50%;background:var(--ok);animation:pulse 2s infinite}
+.console{background:var(--console-bg);font-family:var(--mono);font-size:12px;line-height:1.6;padding:12px 16px;height:300px;overflow-y:auto;white-space:pre-wrap;word-break:break-all}
+.console-in{padding:8px 12px;border-top:1px solid var(--line);font-size:11px;color:var(--muted)}
+.follow{font-size:11px;color:var(--muted);cursor:pointer;user-select:none;font-family:var(--mono)}
+.pbar{display:flex;gap:16px;align-items:center;flex-wrap:wrap;padding:10px 16px;background:var(--panel);border:1px solid var(--line);border-radius:10px;margin-top:12px;font-size:13px}
+.pbar .kv{color:var(--muted)} .pbar .kv b{color:var(--fg);font-weight:500;font-family:var(--mono)}
+.health{width:7px;height:7px;border-radius:2px;background:var(--ok);animation:breath 2s cubic-bezier(.22,1,.36,1) infinite}
 .health.stop{background:var(--err);animation:none}
 .actions{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
 .logs{margin-top:12px;max-height:180px;overflow-y:auto;font-family:var(--mono);font-size:12px}
-.logs .row{display:flex;gap:10px;padding:3px 12px;border-bottom:1px solid rgba(48,54,61,.5)}
-.logs .t{color:var(--dim);flex-shrink:0}
-.logs .lv-err{color:var(--err)} .logs .lv-warn{color:var(--warn)} .logs .lv-ok{color:var(--ok)}
-.vbar{margin-top:12px;padding:8px 12px;font-family:var(--mono);font-size:11px;color:var(--dim)}
-.banner{display:none;margin-top:12px;padding:12px 16px;border-radius:8px;font-size:14px;font-weight:600;align-items:center;gap:12px}
+.logs .row{display:flex;gap:12px;padding:3px 16px;border-bottom:1px solid var(--line)}
+.logs .t{color:var(--muted);flex-shrink:0}
+.logs .lv-err{color:var(--err)} .logs .lv-warn{color:var(--accent)} .logs .lv-ok{color:var(--ok)}
+.vbar{margin-top:12px;padding:8px 16px;font-family:var(--mono);font-size:11px;color:var(--muted)}
+.banner{display:none;margin-top:12px;padding:12px 16px;font-size:14px;font-weight:500;align-items:center;gap:12px;border-radius:8px}
 .banner.show{display:flex}
-.banner.ok{background:rgba(63,185,80,.12);border:1px solid var(--ok);color:var(--ok)}
-.banner.err{background:rgba(248,81,73,.12);border:1px solid var(--err);color:var(--err)}
-.banner.rb{background:rgba(210,153,34,.12);border:1px solid var(--warn);color:var(--warn)}
-.banner .cd{font-family:var(--mono);font-size:18px}
-.dead{display:none;margin-top:12px;padding:20px;text-align:center;border:1px dashed var(--line);border-radius:8px;color:var(--dim)}
+.banner.ok{background:rgba(22,163,138,.08);border:1px solid var(--ok);border-left:3px solid var(--ok);color:var(--ok)}
+.banner.err{background:rgba(220,38,38,.08);border:1px solid var(--err);border-left:3px solid var(--err);color:var(--err)}
+.banner.rb{background:var(--accent-bg);border:1px solid var(--accent);border-left:3px solid var(--accent);color:var(--accent)}
+.banner .cd{font-family:var(--mono);font-size:16px}
+.dead{display:none;margin-top:12px;padding:24px;text-align:center;border:1px dashed var(--line2);border-radius:10px;color:var(--dim)}
 .dead.show{display:block}
+.toastbox{position:fixed;top:16px;right:16px;z-index:99;display:flex;flex-direction:column;gap:8px;max-width:420px}
+.toast{padding:10px 14px;border-radius:8px;font-size:13px;font-weight:500;background:var(--raise);border:1px solid var(--line2)}
+.toast.ok{border-left:3px solid var(--ok);color:var(--ok)}
+.toast.err{border-left:3px solid var(--err);color:var(--err)}
+.toast.info{border-left:3px solid var(--accent);color:var(--accent)}
+@keyframes tin{from{transform:translateY(-6px);opacity:0}to{transform:none;opacity:1}}
 @media(max-width:720px){.grid{grid-template-columns:1fr}.console{height:220px}}
 </style>
 </head>
 <body>
 
+<div class="toastbox" id="toastbox"></div>
+
 <header>
-  <h1>&#128295; Upgrade Assistant</h1>
+  <h1 data-i18n="h1">Upgrade assistant</h1>
   <span class="badge ARMED" id="phaseBadge">ARMED</span>
   <span class="uptime mono" id="uptime">up 00:00</span>
   <span class="spacer"></span>
-  <span class="mono" style="font-size:11px;color:var(--dim)" id="meta">&#9989; token</span>
-  <button class="danger" id="btnStop">&#9211; Stop assistant</button>
+  <span class="mono" style="font-size:11px;color:var(--muted)" id="meta" data-i18n="tokenOk">token ok</span>
+  <button class="danger" id="btnStop"><span data-i18n="stopAssistant">Stop assistant</span></button>
+  <button id="btnLang" title="Language / 语言" style="display:inline-flex;align-items:center;justify-content:center;padding:6px 8px" aria-label="Language / 语言"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/></svg></button>
 </header>
 
 <div class="urls" id="urls"></div>
 
 <div class="grid">
   <div class="card">
-    <h2>PROGRESS &middot; NINE STEPS</h2>
+    <h2 data-i18n="progressTitle">Progress — 9 steps</h2>
     <div class="body"><ul class="steps" id="steps"></ul></div>
-    <div class="vbar" id="vbar">verify: idle</div>
+    <div class="vbar" id="vbar" data-i18n="verifyIdle">verify: idle</div>
   </div>
   <div class="card">
-    <h2>PARENT CONSOLE <span id="bufInfo" style="float:right;font-weight:400">ring 500</span> <span class="follow" id="follow">&#9679; follow</span></h2>
+    <h2><span data-i18n="consoleTitle">parent console</span> <span id="bufInfo" style="float:right;font-weight:400" data-i18n="ring500">ring 500</span> <span class="follow" id="follow">&#9679; <span data-i18n="follow">follow</span></span></h2>
     <div class="console" id="console"></div>
     <div class="console-in">
-      <input id="stdin" placeholder="send to parent stdin (pty interactive prompts)&hellip;">
-      <button id="btnSend">Send</button>
+      <!-- display-only console: no stdin input (security boundary, see httpd.js) -->
     </div>
   </div>
 </div>
 
-<div class="banner ok" id="bannerOk">&#9989; Upgrade done <b id="okVer"></b> &mdash; refresh the target page to see the new version <span class="spacer"></span><span class="cd" id="cd">--</span>s to self-stop</div>
-<div class="banner rb" id="bannerRb">&#9888; Upgrade failed &mdash; rolled back automatically, parent restored</div>
-<div class="banner err" id="bannerErr">&#10060; FINAL STATE FAILED &mdash; rollback did not succeed, manual intervention required</div>
+<div class="banner ok" id="bannerOk"><span data-i18n="doneBanner">Upgrade done</span> <b id="okVer"></b> &mdash; <span data-i18n="doneRefresh">refresh the target page to see the new version</span> <span class="spacer"></span><span class="cd" id="cd">--</span></div>
+<div class="banner rb" id="bannerRb" data-i18n="rbBanner">Upgrade failed &mdash; rolled back automatically, parent restored</div>
+<div class="banner err" id="bannerErr" data-i18n="failBanner">FINAL STATE FAILED &mdash; rollback did not succeed, manual intervention required</div>
 
 <div class="pbar">
   <span class="health stop" id="health"></span>
-  <span class="kv">parent <b id="pname">-</b></span>
-  <span class="kv">version <b id="pver">-</b></span>
+  <span class="kv" data-i18n="parentLabel">service</span> <b id="pname">-</b>
+  <span class="kv" data-i18n="version">version</span> <b id="pver">-</b>
   <span class="kv">pid <b id="ppid">-</b></span>
-  <span class="kv">port <b id="pport">-</b></span>
-  <span class="kv">form <b id="pmode">-</b></span>
-  <span class="kv">monitor <b id="pmon">off</b></span>
+  <span class="kv" data-i18n="port">port</span> <b id="pport">-</b>
+  <span class="kv" data-i18n="form">form</span> <b id="pmode">-</b>
+  <span class="kv" data-i18n="monitor">monitor</span> <b id="pmon">off</b>
 </div>
 
 <div class="actions">
-  <button class="primary" id="btnUp">&#9654; Trigger upgrade</button>
-  <button id="btnRb">&#8617; Rollback</button>
-  <button id="btnRe">&#10227; Restart parent</button>
+  <button class="primary" id="btnUp"><span data-i18n="triggerUpgrade">Trigger upgrade</span></button>
+  <button id="btnRb"><span data-i18n="rollback">Rollback</span></button>
+  <button id="btnRe"><span data-i18n="restartParent">Restart parent</span></button>
 </div>
 
 <div class="card logs-card">
-  <h2>ASSISTANT EVENTS (events.jsonl)</h2>
+  <h2 data-i18n="eventsTitle">Assistant events (events.jsonl)</h2>
   <div class="logs" id="logs"></div>
 </div>
 
 <div class="dead" id="dead">
-  &#128268; Assistant has stopped (SSE closed)<br><br>
+  <span data-i18n="deadTitle">Assistant has stopped (SSE closed)</span><br><br>
   <span class="mono" style="font-size:12px" id="reportPath"></span><br><br>
-  Refresh your browser to reach the <b>new version</b> of the parent
+  <span data-i18n="deadRefresh">Refresh your browser to reach the</span> <b data-i18n="newVersion">new version</b>
 </div>
 
 <script>
@@ -145,18 +171,158 @@ const qs = new URLSearchParams(location.search);
 let TK = qs.get("tk") || sessionStorage.getItem("ua_tk") || "";
 if (qs.get("tk")) { sessionStorage.setItem("ua_tk", TK); history.replaceState(null, "", location.pathname); }
 
+// ---- i18n (zero-dependency, self-contained) ----
+// LANG resolution: ?lang= (the launcher's /launch appends the host UI locale)
+// → localStorage → navigator.language → en.
+const I18N_EN = {
+  "title": "Upgrade Assistant",
+  "h1": "Upgrade Assistant",
+  "stopAssistant": "Stop assistant",
+  "abortRollback": "Abort the running upgrade, roll back and stop the assistant?",
+  "stopNow": "Stop the assistant now?",
+  "abortBtn": "Abort & rollback",
+  "progressTitle": "PROGRESS &middot; NINE STEPS",
+  "verifyIdle": "verify: idle",
+  "ring500": "ring 500",
+  "consoleTitle": "parent console",
+  "follow": "follow",
+  "doneBanner": "Upgrade done",
+  "doneRefresh": "refresh the target page to see the new version",
+  "rbBanner": "Upgrade failed &mdash; rolled back automatically, parent restored",
+  "failBanner": "FINAL STATE FAILED &mdash; rollback did not succeed, manual intervention required",
+  "parentLabel": "service",
+  "version": "version",
+  "port": "port",
+  "form": "form",
+  "monitor": "monitor",
+  "triggerUpgrade": "&#9654; Trigger upgrade",
+  "rollback": "Rollback",
+  "restartParent": "Restart {name}",
+  "eventsTitle": "ASSISTANT EVENTS (events.jsonl)",
+  "deadTitle": "Assistant has stopped (SSE closed)",
+  "deadRefresh": "Refresh your browser to reach the",
+  "newVersion": "new version",
+  "ofParent": "of the parent",
+  "confirmUpgrade": "Trigger the upgrade? Services will be stopped and the target rebuilt (recover: rollback button / standalone status page).",
+  "confirmRollback": "Roll back now?",
+  "SUB.PREPARE": "config read - self-host copied to run-<ts>",
+  "SUB.SWAP_ASS": "random port - expose",
+  "SUB.SHOW_ACCESS": "access URLs shown",
+  "SUB.STOP_PARENT": "stop {name} (service plugin / byPort)",
+  "SUB.UPGRADE": "preCommands - SWAP - env rewrite (downtime)",
+  "SUB.RESTART_PARENT": "start {name} (argv+env restored)",
+  "SUB.VERIFY": "poll health + expect match",
+  "SUB.DONE": "closing page + self-stop countdown",
+  "SUB.STOP_ASS": "report persisted - exit",
+  "reportsPrefix": "reports: ",
+  "confirmRestart": "Restart {name}? (brief service interruption)",
+  "upgradeStarted": "Upgrade started — progress in the nine-step panel",
+  "rollbackStarted": "Rollback started — the service will be restored when it finishes",
+  "restartStarted": "Restart started — the service comes back automatically (see the events table)",
+  "shutdownStarted": "Assistant stopping…",
+  "actionFailed": "Action failed",
+  "pending": "working…",
+  "copy": "copy",
+};
+const I18N = {
+  "zh-CN": {
+    "title": "升级助手",
+    "h1": "升级助手",
+    "stopAssistant": "停止助手",
+    "abortRollback": "中止升级并回滚，然后停止助手？",
+    "stopNow": "立即停止助手？",
+    "abortBtn": "中止并回滚",
+    "progressTitle": "升级进度 · 九步编排",
+    "verifyIdle": "校验：空闲",
+    "ring500": "环形 500 行",
+    "consoleTitle": "{name} 控制台",
+    "follow": "跟随",
+    "doneBanner": "升级完成",
+    "doneRefresh": "请刷新目标页面查看新版本",
+    "rbBanner": "升级失败——已自动回滚，parent 已恢复",
+    "failBanner": "终态失败——回滚未成功，需要人工处理",
+    "version": "版本",
+    "port": "端口",
+    "form": "形态",
+    "monitor": "监控",
+    "triggerUpgrade": "触发升级",
+    "parentLabel": "服务",
+    "rollback": "回滚",
+    "restartParent": "重启 {name}",
+    "eventsTitle": "助手事件（events.jsonl）",
+    "deadTitle": "助手已停止（SSE 断开）",
+    "deadRefresh": "请刷新浏览器访问 parent 的",
+    "newVersion": "新版本",
+    "ofParent": "",
+    "confirmUpgrade": "确认开始升级？服务将停止并重建目标（恢复手段：回滚按钮 / 独立状态页）。",
+    "confirmRollback": "立即回滚？",
+    "SUB.PREPARE": "配置读取 · 自宿主拷贝到 run-<ts>",
+    "SUB.SWAP_ASS": "随机端口 · 地址暴露",
+    "SUB.SHOW_ACCESS": "访问地址已展示",
+    "SUB.STOP_PARENT": "停止 {name}（服务插件 / 端口）",
+    "SUB.UPGRADE": "preCommands · SWAP · env 改写（停机窗口）",
+    "SUB.RESTART_PARENT": "启动 {name}（argv+env 还原）",
+    "SUB.VERIFY": "健康轮询 + 期望比对",
+    "SUB.DONE": "收尾页 + 自停倒计时",
+    "SUB.STOP_ASS": "报告持久化 · 退出",
+    "reportsPrefix": "报告：",
+    "confirmRestart": "重启 {name}？（服务将短暂中断）",
+    "upgradeStarted": "升级已开始 —— 进度见左侧九步编排",
+    "rollbackStarted": "回滚已启动 —— 完成后服务将自动恢复",
+    "restartStarted": "重启已启动 —— 完成后服务自动恢复（进度见事件表）",
+    "shutdownStarted": "助手停止中…",
+    "actionFailed": "操作失败",
+    "pending": "执行中…",
+    "STEP.PREPARE": "准备",
+    "STEP.SWAP_ASS": "助手副本就位",
+    "STEP.SHOW_ACCESS": "展示访问地址",
+    "STEP.STOP_PARENT": "停止服务",
+    "STEP.UPGRADE": "执行升级",
+    "STEP.RESTART_PARENT": "重启服务",
+    "STEP.VERIFY": "校验",
+    "STEP.DONE": "完成",
+    "STEP.STOP_ASS": "助手收尾",
+    "copy": "复制",
+  },
+};
+let SVC_NAME = "parent"; // caller-specified display name (status.parent.name), updated on /status
+function t(k, params){ const tb = I18N[LANG] || (LANG === "en" ? I18N_EN : null) || I18N["zh-CN"];
+  let s = tb && tb[k] != null ? tb[k] : (I18N_EN[k] != null ? I18N_EN[k] : k);
+  if (params) for (const p of Object.keys(params)) s = s.split("{" + p + "}").join(params[p]);
+  return s; }
+function svcLabel(){ return { name: SVC_NAME }; }
+let LANG = qs.get("lang") || sessionStorage.getItem("ua_lang") || "";
+if (!LANG) LANG = (navigator.language || "").startsWith("zh") ? "zh-CN" : "en";
+if (qs.get("lang")) { sessionStorage.setItem("ua_lang", LANG); }
+function applyI18n(){
+  document.querySelectorAll("[data-i18n]").forEach(el => { el.innerHTML = t(el.getAttribute("data-i18n")).split("{name}").join(SVC_NAME); });
+  document.documentElement.lang = LANG;
+  $("btnLang").title = "Language / 语言";
+}
+// (lang-switch wiring runs at boot, after the $ helper is defined)
+
 const STEPS = ["PREPARE","SWAP_ASS","SHOW_ACCESS","STOP_PARENT","UPGRADE","RESTART_PARENT","VERIFY","DONE","STOP_ASS"];
-const SUB = {
+const SUB_EN = {
   PREPARE:"config read - self-host copied to run-<ts>",
   SWAP_ASS:"random port - tunnels expose",
   SHOW_ACCESS:"access URLs shown",
-  STOP_PARENT:"stop parent (service plugin / byPort)",
+  STOP_PARENT:"stop {name} (service plugin / byPort)",
   UPGRADE:"preCommands - SWAP - env rewrite (downtime)",
-  RESTART_PARENT:"start parent (argv+env restored)",
+  RESTART_PARENT:"start {name} (argv+env restored)",
   VERIFY:"poll health + expect match",
   DONE:"closing page + self-stop countdown",
   STOP_ASS:"report persisted - exit",
 };
+// localized subtitles: zh table carries "SUB.<phase>" entries; en falls back to
+// the raw English text above
+const SUB = new Proxy(SUB_EN, {
+  get: (o, k) => {
+    const key = "SUB." + String(k);
+    const v = t(key);
+    if (v !== key) return v;
+    return o[k] || "";
+  },
+});
 const state = {}; STEPS.forEach(s => state[s] = "idle");
 let follow = true, sseFail = 0, status = null;
 
@@ -181,9 +347,8 @@ function ansi(text){
 function renderSteps(){
   $("steps").innerHTML = STEPS.map((s,i)=>{
     const st = state[s];
-    const ic = st==="done"?"&#10003;":st==="run"?"&#9673;":st==="fail"?"&#10007;":st==="skip"?"&ndash;":"&#9675;";
     const cls = st==="done"?"done":st==="run"?"run":st==="fail"?"fail":st==="skip"?"skip":"";
-    return `<li class="${cls}"><span class="st-ic">${ic}</span><div><div class="st-name">${i+1}. ${s}</div><div class="st-sub">${SUB[s]}</div></div></li>`;
+    return `<li class="${cls}"><span class="st-ic"></span><div><div class="st-name">${i+1}. ${s}${LANG==="zh-CN" ? " · " + t("STEP."+s) : ""}</div><div class="st-sub">${String(SUB[s]).split("{name}").join(SVC_NAME)}</div></div></li>`;
   }).join("");
 }
 function badge(){
@@ -230,7 +395,8 @@ async function refreshStatus(){
 }
 function renderStatus(){
   const p = status.parent||{};
-  $("pname").textContent = p.name||"-";
+  SVC_NAME = p.name || "parent";
+  $("pname").textContent = SVC_NAME;
   $("pver").textContent = p.version?("v"+p.version):"-";
   $("ppid").textContent = p.pid||"-";
   $("pport").textContent = ":"+(p.port||"-");
@@ -240,20 +406,25 @@ function renderStatus(){
   $("btnUp").disabled = status.running;
   $("btnRb").disabled = status.running;
   $("btnRe").disabled = status.running;
-  $("btnStop").innerHTML = status.running ? "&#9889; Abort &amp; rollback" : "&#9211; Stop assistant";
+  $("btnRe").innerHTML = t("restartParent", svcLabel());
+  $("btnStop").innerHTML = status.running ? t("abortBtn") : t("stopAssistant");
   // urls card
   const urls = status.urls||[];
   $("urls").innerHTML = urls.length ? urls.map(u=>
-    `<div class="url"><span class="dot"></span><span style="color:var(--dim)">${esc(u.kind||"url")}</span><a href="${esc(u.url)}">${esc(u.url)}</a><button class="copy" onclick="navigator.clipboard.writeText('${esc(u.url)}')">copy</button></div>`
+    `<div class="url"><span class="dot"></span><span style="color:var(--dim)">${esc(u.kind||"url")}</span><a href="${esc(u.url)}">${esc(u.url)}</a><button class="copy" onclick="navigator.clipboard.writeText('${esc(u.url)}')">${t("copy")}</button></div>`
   ).join("") : "";
   if (status.phase==="DONE" && status.finalState==="DONE"){
     $("bannerOk").classList.add("show");
     $("okVer").textContent = "v"+status.target;
+    // notify the opener (main pi-web page): upgrade finished — it can prompt the
+    // user to refresh; postMessage is best-effort (opener may be gone)
+    try { window.opener?.postMessage({ source: "aiti-updater", type: "upgrade-done", version: status.target }, "*"); } catch {}
     tickCd();
   }
   if (status.finalState==="ROLLBACK"){ $("bannerRb").classList.add("show"); }
   if (status.phase==="FAILED"){ $("bannerErr").classList.add("show"); }
   badge();
+  applyI18n(); // SVC_NAME landed (status.parent.name) → re-interpolate {name} strings
 }
 let cdTimer=null;
 function tickCd(){
@@ -303,35 +474,72 @@ function connect(){
     if (sseFail>=3){
       es.close();
       $("dead").classList.add("show");
-      if (status && status.historyDir) $("reportPath").textContent = "reports: "+status.historyDir+"/";
+      if (status && status.historyDir) $("reportPath").textContent = t("reportsPrefix")+status.historyDir+"/";
     }
   };
 }
+// ---- user feedback: toast + unified action helper ----
+function toast(msg, kind, stay){
+  const box = document.getElementById("toastbox") || (() => {
+    const d = document.createElement("div"); d.id = "toastbox"; d.className = "toastbox";
+    document.body.appendChild(d); return d;
+  })();
+  const el = document.createElement("div");
+  el.className = "toast " + (kind || "info");
+  el.innerHTML = msg;
+  box.appendChild(el);
+  const ttl = kind === "err" ? 9000 : 4200;
+  setTimeout(() => { try { el.remove(); } catch {} }, stay ? 600000 : ttl);
+}
+// one button = one fixed, parameter-less action. confirm → pending state →
+// api call → toast; the button restores itself and the status poll re-gates.
+async function actBtn(btn, path, opts){
+  const o = opts || {};
+  if (o.confirmMsg && !confirm(o.confirmMsg)) return;
+  const orig = btn.innerHTML;
+  btn.disabled = true;
+  btn.innerHTML = "&#9203; " + t("pending");
+  try {
+    const j = await api(path);
+    if (o.doneToast) toast(o.doneToast, "ok");
+  } catch (e) {
+    toast(t("actionFailed") + ": " + String(e && e.message || e).slice(0, 120), "err", true);
+  } finally {
+    btn.innerHTML = orig;
+    btn.disabled = false;
+    refreshStatus();
+  }
+}
+
 // ---- actions ----
 $("btnUp").onclick = ()=>{
   // Production gate double-confirm (plan section 10.3): an upgrade stops services
   // and rebuilds the target tree - never one accidental click.
-  if (!confirm("Trigger the upgrade? Services will be stopped and the target rebuilt (recover: rollback button / standalone status page).")) return;
-  api("/upgrade");
+  actBtn($("btnUp"), "/upgrade", { confirmMsg: t("confirmUpgrade"), doneToast: t("upgradeStarted") });
 };
-$("btnRb").onclick = ()=>{ if(confirm("Roll back now?")) api("/rollback"); };
-$("btnRe").onclick = ()=>api("/restart");
+$("btnRb").onclick = ()=>{
+  actBtn($("btnRb"), "/rollback", { confirmMsg: t("confirmRollback"), doneToast: t("rollbackStarted") });
+};
+$("btnRe").onclick = ()=>{
+  actBtn($("btnRe"), "/restart", { confirmMsg: t("confirmRestart", svcLabel()), doneToast: t("restartStarted", svcLabel()) });
+};
 $("btnStop").onclick = ()=>{
   const msg = status && status.running
-    ? "Abort the running upgrade, roll back and stop the assistant?"
-    : "Stop the assistant now?";
-  if (confirm(msg)) api("/shutdown");
+    ? t("abortRollback")
+    : t("stopNow");
+  actBtn($("btnStop"), "/shutdown", { confirmMsg: msg, doneToast: t("shutdownStarted") });
 };
-$("btnSend").onclick = ()=>{
-  const v = $("stdin").value;
-  if (!v) return;
-  con("you", "&#10095; "+v);
-  $("stdin").value = "";
-  api("/parent/input", {data: v+"\n"});
-};
-$("stdin").addEventListener("keydown", e=>{ if(e.key==="Enter") $("btnSend").onclick(); });
+// stdin injection removed: this page is display-only — the token-gated backend
+// exposes a fixed, parameter-less action set (upgrade/rollback/restart/shutdown)
+// and accepts no free-form input from the client.
 $("follow").onclick = ()=>{ follow=!follow; $("follow").innerHTML = follow?"&#9679; follow":"&#9744; follow"; };
 window.addEventListener("visibilitychange", ()=>{ if(!document.hidden) refreshStatus(); });
+$("btnLang").onclick = () => {
+  LANG = LANG === "zh-CN" ? "en" : "zh-CN";
+  sessionStorage.setItem("ua_lang", LANG);
+  location.reload(); // simplest correct re-render; SSE reconnects on load
+};
+applyI18n();
 renderSteps(); badge();
 refreshStatus().then(connect);
 </script>

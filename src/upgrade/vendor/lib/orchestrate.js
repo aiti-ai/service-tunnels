@@ -33,7 +33,7 @@ function createOrchestrator(deps) {
     phase: "ARMED",           // ARMED | <phase> | ROLLBACK | DONE | ROLLBACK-OK | FAILED | STOPPING
     abortRequested: false,
     selfStopAt: null,
-    parentInfo: { name: null, version: null, pid: null, port: cfg.parent.port, mode: null, healthy: false, monitor: "off" },
+    parentInfo: { name: (cfg.service && (cfg.service.displayName || cfg.service.name)) || "parent", version: null, pid: null, port: cfg.parent.port, mode: null, healthy: false, monitor: "off" },
     oldRelease: null,
     startedAt: ts(),
     finalState: null,
@@ -53,7 +53,7 @@ function createOrchestrator(deps) {
     }
     const sv = cfg.service || {};
     return {
-      name: svcName, port: cfg.parent.port,
+      name: (cfg.service && cfg.service.displayName) || svcName, port: cfg.parent.port,
       cmd: sv.start && sv.start.cmd, args: sv.start && sv.start.args, cwd: sv.start && sv.start.cwd, env: sv.start && sv.start.env,
     };
   }

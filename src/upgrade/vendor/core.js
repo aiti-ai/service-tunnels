@@ -46,12 +46,21 @@ function parseArgs(argv) {
 
 // best-effort service-tunnels expose (plan §3.9 M1 proxy); M2/M3 matrix validated in
 // batch E (tunnel=ngrok credential-gated, portmap UPnP-dependent) - refined in Part 3 M3
-async function runExpose(port, cfg, log, stEntry, mode) {
+async function runExpose(port, cfg, log, stEntry, mode, targetUrls) {
   const exposeCfg = (cfg.assistant && cfg.assistant.expose) || {};
-  if (exposeCfg === false) return { urls: [], cleanup: null };
-  const urls = [];
+  const urls = targetUrls || [];
+  if (exposeCfg === false) return { urls, cleanup: null };
   let child = null;
-  const modeArg = mode || exposeCfg.mode || "proxy";
+  let modeArg = mode || exposeCfg.mode || "proxy";
+  // exposeMode may carry the tunnel provider as "tunnel:<provider>" (e.g.
+  // "tunnel:bore" — the status-page expose chooser lets the user pick one;
+  // ngrok is credential-gated so it is never a silent default)
+  let tunnelProvider = "";
+  if (modeArg.includes(":")) {
+    const parts = modeArg.split(":");
+    modeArg = parts[0];
+    tunnelProvider = parts[1] || "";
+  }
 
   let cmd = exposeCfg.cmd;
   let baseArgs = exposeCfg.args;
@@ -79,7 +88,9 @@ async function runExpose(port, cfg, log, stEntry, mode) {
   const args = baseArgs || ["expose"];
   try {
     const { spawn } = require("child_process");
-    child = spawn(cmd, [...args, String(port), "--mode", modeArg], {
+    const exposeArgs = [...args, String(port), "--mode", modeArg];
+    if (modeArg === "tunnel" && tunnelProvider) exposeArgs.push("--tunnel", tunnelProvider);
+    child = spawn(cmd, exposeArgs, {
       stdio: ["ignore", "pipe", "pipe"], windowsHide: true,
       ...(cmd.endsWith(".cmd") || cmd.endsWith(".bat") ? { shell: true } : {}),
     });
@@ -271,9 +282,11 @@ async function main(argv, opts = {}) {
   const tSwap = Date.now();
   log.phaseSet("SWAP_ASS", "run", null, tSwap);
   if (!flags.noExpose) {
-    const ex = await runExpose(httpd.port, cfg, log, flags.stEntry, flags.exposeMode);
+    const ex = await runExpose(httpd.port, cfg, log, flags.stEntry, flags.exposeMode, urls);
     urls.push({ kind: "local", url: `http://127.0.0.1:${httpd.port}/?tk=${token}` });
-    for (const u of ex.urls) urls.push(u);
+    // ex.urls === urls (same reference when targetUrls is passed): the expose
+    // runner pushes directly into the caller's array — a copy-back loop here
+    // would iterate the array while pushing into it and explode to 2^32-1.
     exposeCleanup = ex.cleanup;
   } else {
     urls.push({ kind: "local", url: `http://127.0.0.1:${httpd.port}/?tk=${token}` });
@@ -334,6 +347,7 @@ if (require.main === module) {
   const entry = process.argv[1] && path.basename(process.argv[1]) === "cli.js" ? process.argv[1] : undefined;
   main(selfArgv, { stEntry: entry }).catch((e) => {
     console.error(`[assistant] fatal: ${e.message}`);
+    console.error(e && e.stack || "(no stack captured)");
     process.exit(1);
   });
 }
