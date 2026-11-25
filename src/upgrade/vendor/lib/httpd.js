@@ -95,6 +95,11 @@ function createHttpd(deps) {
         json(res, 202, { started: true, target: deps.cfg.upgrade.target });
         return;
       }
+      if (req.method === "POST" && route === "/runtime-pause") {
+        const r = deps.orchestrator.toggleRuntimePause ? deps.orchestrator.toggleRuntimePause() : { paused: false };
+        json(res, 200, r);
+        return;
+      }
       if (req.method === "POST" && route === "/rollback") {
         const ok = await deps.orchestrator.rollbackOnly();
         json(res, ok ? 200 : 500, { rolledBack: ok });
@@ -151,6 +156,7 @@ function createHttpd(deps) {
       service: deps.cfg.service ? { name: deps.cfg.service.name, displayName: deps.cfg.service.displayName || null, manager: deps.selfMeta.manager } : null,
       dirMode: !!(deps.cfg.upgrade.releases && deps.cfg.upgrade.current),
       onAssistantExit: deps.cfg.onAssistantExit,
+      runtime: deps.orchestrator.runtimeInfo ? deps.orchestrator.runtimeInfo() : null,
       lastVerify: o.lastVerify,
       lock: (() => { try { return require("./state-files").readLock(); } catch (_) { return null; } })(),
       historyDir: require("./state-files").HISTORY_DIR(),

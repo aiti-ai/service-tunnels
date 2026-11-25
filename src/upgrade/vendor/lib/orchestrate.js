@@ -774,18 +774,51 @@ function createOrchestrator(deps) {
     setTimeout(() => process.exit(0), 150).unref();
   }
 
-  // max-runtime backstop (plan §3.4): self-kill no matter what
-  function armMaxRuntime() {
-    const ms = cfg.assistant.maxRuntimeMs;
-    setTimeout(async () => {
-      log.log("warn", `max-runtime ${ms}ms reached - force stop`);
+  // max-runtime backstop (plan §3.4): self-kill no matter what — pausable
+  // (the status page shows the countdown and offers pause / immediate stop)
+  let runtimeTimer = null;
+  let runtimeDeadline = 0;
+  let runtimeRemaining = 0;
+  let runtimePaused = false;
+  function fireMaxRuntime() {
+    runtimeTimer = null;
+    log.log("warn", "max-runtime reached - force stop");
+    (async () => {
       if (orch.running && !orch.finalState) {
         orch.abortRequested = true;
         await sleep(15000); // give the abort-rollback a grace window
       }
       try { await stopSelf({ finalState: "MAX_RUNTIME", manual: true }); } catch (_) { /* ignore */ }
       process.exit(1);
-    }, ms).unref();
+    })();
+  }
+  function armMaxRuntime() {
+    const ms = cfg.assistant.maxRuntimeMs;
+    runtimeDeadline = Date.now() + ms;
+    runtimeRemaining = ms;
+    runtimePaused = false;
+    runtimeTimer = setTimeout(fireMaxRuntime, ms);
+  }
+  /** Pause / resume the max-runtime countdown (status page toggle). */
+  function toggleRuntimePause() {
+    if (runtimePaused) {
+      runtimePaused = false;
+      runtimeDeadline = Date.now() + runtimeRemaining;
+      runtimeTimer = setTimeout(fireMaxRuntime, runtimeRemaining);
+      log.log("warn", `max-runtime resumed (${Math.round(runtimeRemaining / 1000)}s remaining)`);
+      return { paused: false, remainingMs: runtimeRemaining };
+    }
+    if (!runtimeTimer) return { paused: runtimePaused, remainingMs: runtimeRemaining };
+    clearTimeout(runtimeTimer);
+    runtimeTimer = null;
+    runtimeRemaining = Math.max(0, runtimeDeadline - Date.now());
+    runtimePaused = true;
+    log.log("warn", `max-runtime paused (${Math.round(runtimeRemaining / 1000)}s remaining)`);
+    return { paused: true, remainingMs: runtimeRemaining };
+  }
+  function runtimeInfo() {
+    const remainingMs = runtimePaused ? runtimeRemaining : Math.max(0, runtimeDeadline - Date.now());
+    return { paused: runtimePaused, remainingMs, armed: !!(runtimeTimer || runtimePaused) };
   }
 
   function writeStdin(data) {
@@ -799,7 +832,7 @@ function createOrchestrator(deps) {
   return {
     orch, PHASES, ApiError,
     runUpgrade, rollbackOnly, restartParentOnly, shutdown, stopSelf,
-    startMonitor, stopMonitor, armMaxRuntime, writeStdin,
+    startMonitor, stopMonitor, armMaxRuntime, writeStdin, toggleRuntimePause, runtimeInfo,
     serviceSpec,
     resumeFrom: (mainIdx) => { orch.resumeIdx = mainIdx; },
   };

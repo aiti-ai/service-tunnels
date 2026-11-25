@@ -112,6 +112,11 @@ button:disabled{opacity:.35;cursor:not-allowed}
   <span class="uptime mono" id="uptime">up 00:00</span>
   <span class="spacer"></span>
   <span class="mono" style="font-size:11px;color:var(--muted)" id="meta" data-i18n="tokenOk">token ok</span>
+  <span id="rtBox" style="display:none;align-items:center;gap:8px;margin-right:10px">
+    <span id="rtTxt" class="dim" style="font-size:12px"></span>
+    <button class="btn btn-sm" id="rtPause">⏸ <span data-i18n="rtPause">Pause auto-stop</span></button>
+    <button class="btn btn-sm danger" id="rtNow">⏹ <span data-i18n="rtNow">Stop now</span></button>
+  </span>
   <button class="danger" id="btnStop"><span data-i18n="stopAssistant">Stop assistant</span></button>
   <button id="btnLang" title="Language / 语言" style="display:inline-flex;align-items:center;justify-content:center;padding:6px 8px" aria-label="Language / 语言"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/></svg></button>
 </header>
@@ -178,6 +183,11 @@ const I18N_EN = {
   "title": "Upgrade Assistant",
   "h1": "Upgrade Assistant",
   "stopAssistant": "Stop assistant",
+  "rtPause": "Pause auto-stop",
+  "rtResume": "Resume auto-stop",
+  "rtNow": "Stop now",
+  "rtLeft": "auto-stop in {t}",
+  "rtPaused": "auto-stop paused",
   "abortRollback": "Abort the running upgrade, roll back and stop the assistant?",
   "stopNow": "Stop the assistant now?",
   "abortBtn": "Abort & rollback",
@@ -244,6 +254,11 @@ const I18N = {
     "title": "升级助手",
     "h1": "升级助手",
     "stopAssistant": "停止助手",
+    "rtPause": "暂停自动停止",
+    "rtResume": "恢复自动停止",
+    "rtNow": "立即停止",
+    "rtLeft": "{t} 后自动停止",
+    "rtPaused": "自动停止已暂停",
     "abortRollback": "中止升级并回滚，然后停止助手？",
     "stopNow": "立即停止助手？",
     "abortBtn": "中止并回滚",
@@ -392,6 +407,14 @@ const SUB = new Proxy(SUB_EN, {
 });
 const state = {}; STEPS.forEach(s => state[s] = "idle");
 let follow = true, sseFail = 0, status = null;
+let rtDeadline = 0, rtPaused = false;
+function fmtMMss(ms){const s2=Math.max(0,Math.ceil(ms/1000));const m=Math.floor(s2/60),ss=s2%60,h=Math.floor(m/60);return (h?h+"h ":"")+(h?String(m%60).padStart(2,"0"):m)+"m "+String(ss).padStart(2,"0")+"s";}
+function renderRt(){
+  const el=document.getElementById("rtTxt"); if(!el) return;
+  if(rtPaused){ el.innerHTML=t("rtPaused"); }
+  else { el.innerHTML=t("rtLeft",{t:'<b>'+fmtMMss(rtDeadline-Date.now())+'</b>'}); }
+}
+setInterval(()=>{ if(status&&status.runtime&&status.runtime.armed&&!rtPaused) renderRt(); },1000);
 
 const $ = id => document.getElementById(id);function esc(s){return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");}
 // minimal SGR -> span rendering (colors/bold only, no libraries)
@@ -490,6 +513,16 @@ function renderStatus(){
   }
   if (status.finalState==="ROLLBACK"){ $("bannerRb").classList.add("show"); }
   if (status.phase==="FAILED"){ $("bannerErr").classList.add("show"); }
+  // max-runtime countdown box (hidden until /status carries runtime info)
+  const rt = status.runtime;
+  if (rt && rt.armed){
+    $("rtBox").style.display = "inline-flex";
+    if (!rtPaused) rtDeadline = Date.now() + (rt.remainingMs||0);
+    rtPaused = !!rt.paused;
+    renderRt();
+  } else {
+    $("rtBox").style.display = "none";
+  }
   badge();
   applyI18n(); // SVC_NAME landed (status.parent.name) → re-interpolate {name}; plan switches labels
 }
@@ -608,6 +641,14 @@ $("btnLang").onclick = () => {
 };
 applyI18n();
 renderSteps(); badge();
+// runtime pause toggle + immediate stop (header box)
+document.getElementById("rtPause").onclick = async () => {
+  try { await fetch("/runtime-pause?tk="+encodeURIComponent(TK), {method:"POST", headers:{"X-Assistant-Token":TK}}); } catch {}
+  await refreshStatus();
+};
+document.getElementById("rtNow").onclick = async () => {
+  try { await fetch("/shutdown?tk="+encodeURIComponent(TK), {method:"POST", headers:{"X-Assistant-Token":TK}}); } catch {}
+};
 refreshStatus().then(connect);
 </script>
 </body>
