@@ -191,6 +191,8 @@ const I18N_EN = {
   "rtPause": "Pause auto-stop",
   "rtResume": "Resume auto-stop",
   "consoleEmpty": "Waiting for the orchestration to start — the {name} console output and assistant event lines stream here.",
+  "sourcePage": "Source page",
+  "sourceOpen": "open",
   "rtLeft": "auto-stop in {t}",
   "rtPaused": "auto-stop paused",
   "abortRollback": "Abort the running upgrade, roll back and stop the assistant?",
@@ -271,6 +273,8 @@ const I18N = {
     "rtPause": "暂停自动停止",
     "rtResume": "恢复自动停止",
     "consoleEmpty": "等待编排开始——{name} 控制台输出与助手事件行将在此实时滚动。",
+    "sourcePage": "来源页面",
+    "sourceOpen": "打开",
     "rtLeft": "{t} 后自动停止",
     "rtPaused": "自动停止已暂停",
     "abortRollback": "中止升级并回滚，然后停止助手？",
@@ -447,7 +451,19 @@ function renderRt(){
 }
 setInterval(()=>{ if(status&&status.runtime&&status.runtime.armed&&!rtPaused) renderRt(); },1000);
 
-const $ = id => document.getElementById(id);function esc(s){return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");}
+const $ = id => document.getElementById(id);
+// Quote-safe HTML escaping: used for text nodes AND attribute values (double- and
+// single-quoted). Inline JS handlers are not a JS-string boundary — HTML entities are
+// decoded before the handler runs — so URL payloads travel in data-* attributes instead.
+function esc(s){return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;");}
+// data-copy / data-open buttons: the payload is read back through dataset (entities
+// already decoded), never interpolated into inline JavaScript.
+document.addEventListener("click", (e) => {
+  const el = e.target instanceof Element ? e.target.closest("[data-copy],[data-open]") : null;
+  if (!el) return;
+  if (el.dataset.copy !== undefined) navigator.clipboard.writeText(el.dataset.copy).catch(() => {});
+  else if (el.dataset.open !== undefined) window.open(el.dataset.open, "_blank", "noopener");
+});
 // minimal SGR -> span rendering (colors/bold only, no libraries)
 function ansi(text){
   let out = esc(text).replace(/\x1b\[([0-9;]*)m/g, (m, p) => {
@@ -529,11 +545,24 @@ function renderStatus(){
   $("btnRe").disabled = status.running;
   $("btnRe").innerHTML = t("restartParent", svcLabel());
   $("btnStop").innerHTML = status.running ? t("abortBtn") : t("stopAssistant");
-  // urls card
+  // urls card + source page link (where the user launched this assistant from)
   const urls = status.urls||[];
-  $("urls").innerHTML = urls.length ? urls.map(u=>
-    `<div class="url"><span class="dot"></span><span style="color:var(--dim)">${esc(u.kind||"url")}</span><a href="${esc(u.url)}">${esc(u.url)}</a><button class="copy" onclick="navigator.clipboard.writeText('${esc(u.url)}')">${t("copy")}</button></div>`
+  let html = "";
+  if (status.source && status.source.url) {
+    const raw = String(status.source.url);
+    // Only http(s) links become clickable (no javascript:/data: from the env-provided URL).
+    const safe = /^https?:\/\//i.test(raw) ? raw : "";
+    const title = status.source.title || raw;
+    html += `<div class="url"><span class="dot"></span><span style="color:var(--dim)">${esc(t("sourcePage"))}</span>`
+      + (safe
+        ? `<a href="${esc(safe)}" target="_blank" rel="noopener" title="${esc(title)}">${esc(title)}</a><button class="copy" data-open="${esc(safe)}">${esc(t("sourceOpen"))}</button>`
+        : `<span title="${esc(title)}">${esc(title)}</span>`)
+      + `</div>`;
+  }
+  html += urls.length ? urls.map(u=>
+    `<div class="url"><span class="dot"></span><span style="color:var(--dim)">${esc(u.kind||"url")}</span><a href="${esc(u.url)}">${esc(u.url)}</a><button class="copy" data-copy="${esc(u.url)}">${t("copy")}</button></div>`
   ).join("") : "";
+  $("urls").innerHTML = html;
   if (status.phase==="DONE" && status.finalState==="DONE"){
     const __plan = status.plan || "upgrade";
     if (__plan === "upgrade") {

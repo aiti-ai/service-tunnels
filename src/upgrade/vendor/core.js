@@ -261,7 +261,12 @@ async function main(argv, opts = {}) {
     assistantRoot: ASSISTANT_ROOT,
     statusPageFile: path.join(ASSISTANT_ROOT, "lib", "status-page.html"),
     urls,
-    selfMeta: { version: VERSION, runDir, pid: process.pid, manager: manager.id, startedAt: ts() },
+    selfMeta: {
+      version: VERSION, runDir, pid: process.pid, manager: manager.id, startedAt: ts(),
+      // source page (url + title of the pi-web page that launched this assistant);
+      // passed through systemd-run --setenv by the launcher extension
+      source: process.env.ASSISTANT_SOURCE_URL ? { url: process.env.ASSISTANT_SOURCE_URL, title: process.env.ASSISTANT_SOURCE_TITLE || null } : null,
+    },
     orch: null, orchestrator: null, // wired below
   });
   writeAtomic(path.join(runDir, ".assistant-port"), String(httpd.port));
