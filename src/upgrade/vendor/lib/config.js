@@ -166,6 +166,7 @@ function resolveConfig(cfg, base, problems) {
       if (sv.install.cwd) sv.install.cwd = resolvePath(base, sv.install.cwd);
     }
     if (sv.env && typeof sv.env !== "object") problems.push(`"service.env" must be an object`);
+    if (sv.replace !== undefined && typeof sv.replace !== "boolean") problems.push(`"service.replace" must be a boolean`);
   }
 
   // ---- upgrade section ----

@@ -513,6 +513,24 @@ function createOrchestrator(deps) {
     const svcDisplay = (cfg.service && (cfg.service.displayName || cfg.service.name)) || cfg.service.name;
     log.log("info", `register-service triggered (service ${cfg.service.name}, manager=${deps.manager.id}, mode=${manualForm ? "manual" : "plugin"})`);
     try {
+      await step("PRECHECK", async () => {
+        // conflict guard: if the port is held by a persistent unit with a
+        // DIFFERENT name, refuse unless replace=true (never silently kill
+        // someone else's service)
+        const pid = await findPidByPort(cfg.parent.port);
+        if (!pid) return "port already free";
+        const cg = (await new Promise((resolve) => {
+          require("fs").readFile(`/proc/${pid}/cgroup`, "utf8", (err, d) => resolve(err ? "" : String(d).trim()));
+        }));
+        const last = cg.split("/").pop() || "";
+        if (!last.endsWith(".service") || last.startsWith("session-")) return `occupier pid ${pid} is a bare/transient process — safe to take over`;
+        const unitBase = last.replace(/\.service$/, "");
+        const target = cfg.service.name.replace(/\.service$/, "");
+        if (unitBase === target) return `occupier is the target unit itself (${last}) — replace path`;
+        if (cfg.service.replace === true) return `replace=true — will displace foreign unit ${last}`;
+        throw new Error(`port ${cfg.parent.port} is held by a DIFFERENT persistent unit "${last}" (pid ${pid}) — pass service.replace:true to displace it`);
+      });
+
       await step("REGISTER", async () => {
         onConsole("assistant", `── registering ${svcDisplay} via ${deps.manager.id} ──`);
         // unit identity = service.name (displayName is display-only — passing it
