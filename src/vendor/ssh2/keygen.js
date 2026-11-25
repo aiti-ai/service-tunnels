@@ -287,13 +287,11 @@ function parseDERs(keyType, pub, priv) {
       // - Attributes (absent for ED25519)
 
       let pubBin = reader.readString(Ber.BitString, true);
-      {
-        // Remove leading zero bytes
-        let i = 0;
-        for (; i < pubBin.length && pubBin[i] === 0x00; ++i);
-        if (i > 0)
-          pubBin = pubBin.slice(i);
-      }
+      // DER BIT STRING value = one unused-bits count byte (0x00) + the 32-byte key.
+      // Take exactly the last 32 bytes: a leading 0x00 byte is KEY MATERIAL (~1/256
+      // of keys), not padding — stripping it (as the old ECDSA-style loop did) made
+      // those keys 31 bytes, i.e. an invalid OpenSSH key that parseKey/ssh-keygen reject.
+      if (pubBin.length > 32) pubBin = pubBin.subarray(pubBin.length - 32);
 
       // Parse private key
       reader = new Ber.Reader(priv);
