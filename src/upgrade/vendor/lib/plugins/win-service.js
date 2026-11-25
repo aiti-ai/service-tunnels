@@ -11,10 +11,10 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 
-const { runCapture, IS_WIN } = require("../util");
+const { runCapture, IS_WIN, assistantBaseDir } = require("../util");
 const { resolveBin } = require("../binfetch");
 
-const SERVICES_DIR = () => path.join(os.homedir(), ".svc-assistant", "win-services");
+const SERVICES_DIR = () => path.join(assistantBaseDir(), "win-services");
 
 function specFile(name) { return path.join(SERVICES_DIR(), `${name}.json`); }
 function logFile(name) { return path.join(SERVICES_DIR(), `${name}.log`); }

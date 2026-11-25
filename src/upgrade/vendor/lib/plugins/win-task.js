@@ -8,9 +8,9 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 
-const { runCapture, writeAtomic, sleep, IS_WIN } = require("../util");
+const { runCapture, writeAtomic, sleep, IS_WIN, assistantBaseDir } = require("../util");
 
-const TASKS_DIR = () => path.join(os.homedir(), ".svc-assistant", "win-tasks");
+const TASKS_DIR = () => path.join(assistantBaseDir(), "win-tasks");
 
 function batPath(name) { return path.join(TASKS_DIR(), `${name}.bat`); }
 function logPath(name) { return path.join(TASKS_DIR(), `${name}.log`); }

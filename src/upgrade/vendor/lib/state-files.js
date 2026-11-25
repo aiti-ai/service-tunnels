@@ -7,9 +7,9 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 
-const { writeAtomic, readJsonSafe, tsCompact } = require("./util");
+const { writeAtomic, readJsonSafe, tsCompact, assistantBaseDir } = require("./util");
 
-const BASE_DIR = () => path.join(os.homedir(), ".svc-assistant");
+const BASE_DIR = () => assistantBaseDir();
 const LOCK_FILE = () => path.join(BASE_DIR(), "lock.json");
 const HISTORY_DIR = () => path.join(BASE_DIR(), "history");
 

@@ -17,11 +17,11 @@ const path = require("path");
 const os = require("os");
 const crypto = require("crypto");
 
-const { runCapture } = require("./util");
+const { runCapture, assistantBaseDir } = require("./util");
 
 // machine-persistent state cache: the packaged dist tree may be read-only
 function binCacheDir() {
-  return path.join(os.homedir(), ".svc-assistant", "bin");
+  return path.join(assistantBaseDir(), "bin");
 }
 
 function loadManifest(assistantRoot) {

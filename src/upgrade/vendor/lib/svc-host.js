@@ -14,6 +14,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { spawn } = require("child_process");
+const { assistantBaseDir } = require("./util");
 
 const NAME = process.argv[2];
 if (!NAME || /[/\\:]/.test(NAME)) {
@@ -21,7 +22,7 @@ if (!NAME || /[/\\:]/.test(NAME)) {
   process.exit(2);
 }
 
-const SPEC_FILE = path.join(os.homedir(), ".svc-assistant", "win-services", `${NAME}.json`);
+const SPEC_FILE = path.join(assistantBaseDir(), "win-services", `${NAME}.json`);
 let spec;
 try {
   spec = JSON.parse(fs.readFileSync(SPEC_FILE, "utf8"));

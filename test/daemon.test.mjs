@@ -103,6 +103,22 @@ test("upgrade assistant RPC: upgrade.status / upgrade.run gate / service.action 
   const { startDaemon, stopDaemon, requestDaemon } = await loadSubject();
   const { cacheDir, base } = tempDirs();
 
+  // Sandbox HOME (HOME+USERPROFILE) — upgrade.status/stop read ~/.svc-assistant.
+  // Without this the test asserts against the developer's real assistant state and
+  // upgrade.stop can shut down a live run.
+  const realHome = process.env.HOME;
+  const realProfile = process.env.USERPROFILE;
+  const home = join(base, "home");
+  process.env.HOME = home;
+  process.env.USERPROFILE = home;
+  // Explicit assistant dir injection (the vendored core reads the same env var):
+  // status/stop must not be hard-wired to ~/.svc-assistant.
+  const assistantDir = join(base, "assistant");
+  mkdirSync(assistantDir, { recursive: true });
+  writeFileSync(join(assistantDir, "lock.json"), JSON.stringify({ pid: 999999, phase: "injected" }));
+  const realAssistantDir = process.env.SERVICE_TUNNELS_ASSISTANT_DIR;
+  process.env.SERVICE_TUNNELS_ASSISTANT_DIR = assistantDir;
+
   try {
     await startDaemon(cacheDir);
     const deadline = Date.now() + 5_000;
@@ -110,10 +126,11 @@ test("upgrade assistant RPC: upgrade.status / upgrade.run gate / service.action 
       await new Promise((r) => setTimeout(r, 100));
     }
 
-    // status: always a well-formed snapshot, even with no assistant runs
+    // status: always a well-formed snapshot; reads SERVICE_TUNNELS_ASSISTANT_DIR
     const st = await requestDaemon(cacheDir, "upgrade.status");
     assert.equal(typeof st.running, "boolean");
     assert.ok("lock" in st && "lastReport" in st);
+    assert.equal(st.lock && st.lock.phase, "injected", "assistant dir is injectable (no hard-wired ~/.svc-assistant)");
 
     // run: confirmation/argument gate fires before anything spawns
     const noArgs = await requestDaemon(cacheDir, "upgrade.run", {});
@@ -128,6 +145,10 @@ test("upgrade assistant RPC: upgrade.status / upgrade.run gate / service.action 
     assert.equal(noStop.stopped, false);
     assert.match(String(noStop.error), /no active assistant run/);
   } finally {
+    if (realHome === undefined) delete process.env.HOME; else process.env.HOME = realHome;
+    if (realProfile === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = realProfile;
+    if (realAssistantDir === undefined) delete process.env.SERVICE_TUNNELS_ASSISTANT_DIR;
+    else process.env.SERVICE_TUNNELS_ASSISTANT_DIR = realAssistantDir;
     await stopDaemon(cacheDir).catch(() => {});
     rmSync(base, { recursive: true, force: true });
   }

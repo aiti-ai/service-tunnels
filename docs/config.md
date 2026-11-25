@@ -182,3 +182,17 @@ const st = createServiceTunnels({
   cacheDir: path.join(process.env.HOME, ".pi", "service-tunnels-cache"),
 });
 ```
+
+## 升级助手状态目录（可注入）
+
+`st upgrade ...` / daemon RPC `upgrade.*` 的锁与历史默认在 `~/.svc-assistant`，
+可用 **`SERVICE_TUNNELS_ASSISTANT_DIR`** 覆盖（测试、容器、多实例隔离用）：
+
+```bash
+SERVICE_TUNNELS_ASSISTANT_DIR=/var/lib/service-tunnels/assistant service-tunnels upgrade status
+```
+
+- daemon 的 `upgrade.status` / `upgrade.stop` 与 vendored core（run 目录、
+  lock/history、bin 缓存、win-service/win-task/launchd 状态）读取同一变量；
+  `upgrade.run` 派生的子进程继承环境变量，因此整条链路一致。
+- 不设置时保持旧路径 `~/.svc-assistant`（向后兼容）。

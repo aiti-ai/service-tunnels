@@ -133,8 +133,16 @@ async function killPid(pid, { graceMs = 3000, tree = false } = {}) {
   await sleep(150);
 }
 
+/** Assistant state root: `SERVICE_TUNNELS_ASSISTANT_DIR` overrides ~/.svc-assistant
+ *  (tests and embedders must not touch the operator's real directory). */
+function assistantBaseDir() {
+  const v = process.env.SERVICE_TUNNELS_ASSISTANT_DIR;
+  return v && v.trim() ? v.trim() : require("path").join(require("os").homedir(), ".svc-assistant");
+}
+
 module.exports = {
   IS_WIN,
+  assistantBaseDir,
   parseDuration,
   sleep,
   isAlive,

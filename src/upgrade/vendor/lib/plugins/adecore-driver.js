@@ -10,7 +10,7 @@
 const os = require("os");
 const path = require("path");
 
-const { runCapture, writeAtomic, IS_WIN } = require("../util");
+const { runCapture, writeAtomic, IS_WIN, assistantBaseDir } = require("../util");
 
 // @adecore/service is an OPTIONAL peer: the plugin stays registered but reports
 // unavailable when the package is absent (like node-pty in proc.js)
@@ -61,7 +61,7 @@ function createAdecorePlugin(ctx) {
 
   async function launchdMgrFor(spec) {
     const uid = await uidOf();
-    const logFile = path.join(os.homedir(), ".svc-assistant", "adecore-launchd", `${spec.name}.log`);
+    const logFile = path.join(assistantBaseDir(), "adecore-launchd", `${spec.name}.log`);
     return {
       mgr: lib.launchdManager({
         home: os.homedir(),
@@ -84,7 +84,7 @@ function createAdecorePlugin(ctx) {
 
   // ---------------- win32: scheduled task ----------------
   async function winManagerFor(spec) {
-    const tasksDir = path.join(os.homedir(), ".svc-assistant", "adecore-tasks");
+    const tasksDir = path.join(assistantBaseDir(), "adecore-tasks");
     const logFile = path.join(tasksDir, `${spec.name}.out.log`);
     const definition = lib.scheduledTask({
       label: spec.name,
@@ -148,7 +148,7 @@ function createAdecorePlugin(ctx) {
       args: spec.args || [],
       environment: spec.env || {},
       workingDirectory: spec.cwd || process.cwd(),
-      logFile: path.join(os.homedir(), ".svc-assistant", "adecore-launchd", `${spec.name}.log`),
+      logFile: path.join(assistantBaseDir(), "adecore-launchd", `${spec.name}.log`),
     });
   }
 

@@ -10,6 +10,7 @@ const net = require("net");
 
 const { loadConfig } = require("./lib/config");
 const { createPlugins, probeAll, resolveManager } = require("./lib/plugins");
+const { assistantBaseDir } = require("./lib/util");
 
 const ASSISTANT_ROOT = path.join(__dirname, "..");
 
@@ -22,7 +23,7 @@ const ASSISTANT_ROOT = path.join(__dirname, "..");
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const SERVICE_RUNS_DIR = () => path.join(os.homedir(), ".svc-assistant", "service-runs");
+const SERVICE_RUNS_DIR = () => path.join(assistantBaseDir(), "service-runs");
 
 function checkPort(port, timeoutMs = 2000) {
   return new Promise((resolve) => {
