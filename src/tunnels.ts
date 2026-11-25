@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess, execFileSync } from "child_process";
+import { waitForChildExit } from "./process-wait.ts";
 import { promises as dns } from "node:dns";
-import { mkdirSync, writeFileSync, readFileSync, existsSync } from "fs";
+import { mkdirSync, writeFileSync, existsSync } from "fs";
 import { join } from "path";
 import { roleEnv } from "./marker.ts";
 import { withSchemaI18nKeys } from "./i18n.ts";
@@ -174,21 +175,6 @@ export interface TunnelManagerOptions {
    *  exits within that window never reports a URL, preventing false success). Reachable hosts need not wait the full time — tests/LANs
    *  can inject a small value so the URL appears within seconds. */
   sshUrlSynthDelayMs?: number;
-}
-
-/** True while a pid is a live (non-zombie) process. */
-function processAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    if (process.platform === "linux") {
-      const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-      const end = stat.lastIndexOf(")");
-      if (end >= 0 && stat[end + 2] === "Z") return false;
-    }
-    return true;
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code === "EPERM";
-  }
 }
 
 const OUTPUT_LIMIT = 8192;
@@ -591,13 +577,11 @@ export class TunnelManager {
     s.child = null;
     this.#opts.onEvent?.({ type: "stop", name, url: s.url });
 
-    // wait for the process group to die (grace window), then SIGKILL
+    // Wait for the process group to die (grace window) via the child's exit event —
+    // no pid-liveness polling — then SIGKILL on timeout.
     if (pid) {
-      const deadline = Date.now() + 1_500;
-      while (Date.now() < deadline && processAlive(pid)) {
-        await new Promise((r) => setTimeout(r, 50));
-      }
-      if (processAlive(pid)) groupKill("SIGKILL");
+      const exited = await waitForChildExit(child, 1_500);
+      if (!exited) groupKill("SIGKILL");
     }
   }
 

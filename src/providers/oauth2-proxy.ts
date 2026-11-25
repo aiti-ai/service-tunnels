@@ -1,4 +1,5 @@
 import { spawn, execFileSync, type ChildProcess } from "child_process";
+import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "fs";
 import { join } from "path";
 import { roleEnv } from "../marker.ts";
@@ -435,8 +436,10 @@ async function tcpOpen(port: number): Promise<boolean> {
 
 function randomSecret(len: number): string {
   const chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+  // oauth2-proxy cookie_secret encrypts the session cookie — CSPRNG only.
+  const buf = randomBytes(len);
   let out = "";
-  for (let i = 0; i < len; i++) out += chars[Math.floor(Math.random() * chars.length)];
+  for (let i = 0; i < len; i++) out += chars[buf[i]! % chars.length];
   return out;
 }
 

@@ -1,6 +1,7 @@
 import { writeFileSync, mkdirSync, readFileSync, existsSync } from "fs";
-import { createHash, randomBytes, timingSafeEqual } from "crypto";
-import { execFileSync, spawn } from "child_process";
+import * as fsp from "node:fs/promises";
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "crypto";
+import { spawn } from "child_process";
 import { dirname, join } from "path";
 import { connect } from "net";
 import type { AuthProvider, AuthPolicy, ProviderContext, AuthProviderStatus, AuthToken, TokenManager } from "../auth-provider.ts";
@@ -270,15 +271,16 @@ export class TokenAuthProvider implements AuthProvider, TokenManager {
   }
 
   async #writeDb(rows: Map<string, TokenRecord>): Promise<void> {
-    mkdirSync(this.#dir, { recursive: true });
-    const file = `${this.#tokensFile}.${process.pid}.tmp`;
-    writeFileSync(file, JSON.stringify(Object.fromEntries(rows), null, 2), "utf8");
+    await fsp.mkdir(this.#dir, { recursive: true });
+    // Async fs + unique tmp name: no chmod/mv child processes (Windows), no collisions.
+    const file = `${this.#tokensFile}.${process.pid}.${randomUUID()}.tmp`;
+    await fsp.writeFile(file, JSON.stringify(Object.fromEntries(rows), null, 2), { encoding: "utf8", mode: 0o600 });
     try {
-      execFileSync("chmod", ["600", file], { stdio: "ignore" });
+      await fsp.chmod(file, 0o600);
     } catch {
-      // best-effort
+      // best-effort (mode already applied)
     }
-    execFileSync("mv", [file, this.#tokensFile], { stdio: "ignore" });
+    await fsp.rename(file, this.#tokensFile);
   }
 
   /** Expired tokens are pruned lazily from the db (filtered and removed on read). */

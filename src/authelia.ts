@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, writeFileSync, readFileSync, rmSync, chmodSync }
 import { join } from "path";
 import { randomBytes } from "crypto";
 import { roleEnv } from "./marker.ts";
+import { waitForChildExit } from "./process-wait.ts";
 import { base32Encode } from "./providers/portal.ts";
 import { randomAlnum } from "./auth-provider.ts";
 import { validateUserName, validateDisplayName, validateEmail, yamlEscape } from "./validation.ts";
@@ -396,21 +397,15 @@ ${hosts.map((h) => `    - domain:\n        - '${h}'\n      policy: ${this.#hosts
       } catch {
         // gone
       }
-      // wait for the old instance to actually die (port must be free before
-      // a restart can rebind it)
-      const pid = child.pid;
-      if (pid) {
-        const deadline = Date.now() + 5_000;
-        while (Date.now() < deadline && alive(pid)) {
-          await new Promise((r) => setTimeout(r, 50));
+      // Wait on the exit event (the port must be free before a restart can rebind it);
+      // SIGKILL only as a timeout escalation — no pid-liveness polling.
+      if (!(await waitForChildExit(child, 5_000))) {
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // gone
         }
-        if (alive(pid)) {
-          try {
-            child.kill("SIGKILL");
-          } catch {
-            // gone
-          }
-        }
+        await waitForChildExit(child, 1_000);
       }
       this.#child = null;
     }
@@ -625,8 +620,10 @@ ${hosts.map((h) => `    - domain:\n        - '${h}'\n      policy: ${this.#hosts
 
 function randomSecret(len: number): string {
   const chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+  // These are session-signing / storage-encryption secrets — CSPRNG only.
+  const buf = randomBytes(len);
   let out = "";
-  for (let i = 0; i < len; i++) out += chars[Math.floor(Math.random() * chars.length)];
+  for (let i = 0; i < len; i++) out += chars[buf[i]! % chars.length];
   return out;
 }
 

@@ -1,4 +1,3 @@
-import { spawnSync } from "child_process";
 import { connect } from "net";
 import { existsSync, mkdirSync, readFileSync, openSync, closeSync } from "fs";
 import { dirname, join, resolve } from "path";
@@ -25,6 +24,18 @@ const DAEMON_SERVER = (() => {
   const ts = resolve(dir, "daemon-server.ts");
   return existsSync(ts) ? ts : resolve(dir, "daemon-server.js");
 })();
+
+/** Block the current thread for `ms` (Atomics.wait; no child process, cross-platform). */
+function sleepSync(ms: number): void {
+  try {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  } catch {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      // last-resort fallback if Atomics.wait is unavailable
+    }
+  }
+}
 
 export interface DaemonStatus {
   running: boolean;
@@ -92,7 +103,9 @@ export function startDaemon(
     } catch {}
     const dl = Date.now() + 2_000;
     while (Date.now() < dl && pidAlive(stale.pid)) {
-      spawnSync("sleep", ["0.05"], { stdio: "ignore" });
+      // Synchronous 50ms sleep without spawning `sleep` (which does not exist on
+      // Windows): Atomics.wait blocks this thread only. This function is sync by API.
+      sleepSync(50);
     }
     try {
       if (pidAlive(stale.pid)) process.kill(stale.pid, "SIGKILL");

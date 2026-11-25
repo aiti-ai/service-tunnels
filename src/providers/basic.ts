@@ -1,5 +1,6 @@
-import { writeFileSync, mkdirSync, readFileSync, existsSync } from "fs";
-import { createHash, timingSafeEqual } from "crypto";
+import { mkdirSync, readFileSync, existsSync } from "fs";
+import * as fsp from "node:fs/promises";
+import { createHash, timingSafeEqual, randomBytes, randomUUID } from "crypto";
 import { execFileSync } from "child_process";
 import { dirname, join } from "path";
 import { validateUserName } from "../validation.ts";
@@ -120,6 +121,8 @@ export class BasicAuthProvider implements AuthProvider, UserManager {
   #opts: BasicAuthProviderOptions;
   #htpasswd = "";
   #creds = { name: "admin", password: "" };
+  /** True when the default password was generated (nobody knows it) — surfaced once in prepare(). */
+  #autoPassword = false;
 
   constructor(ctx: ProviderContext, opts: BasicAuthProviderOptions = {}) {
     this.#ctx = ctx;
@@ -128,6 +131,7 @@ export class BasicAuthProvider implements AuthProvider, UserManager {
       name: opts.user?.name ?? "admin",
       password: opts.user?.password ?? randomSecret(12),
     };
+    this.#autoPassword = !opts.user?.password;
     this.#htpasswd = opts.storageDir ? join(opts.storageDir, "htpasswd") : join(ctx.cacheDir, "tmp", "basic", "htpasswd");
     this.site = opts.site ?? "default";
   }
@@ -146,7 +150,16 @@ export class BasicAuthProvider implements AuthProvider, UserManager {
     // NOT wipe users added via addUser().
     if (!existsSync(this.#htpasswd) || readFileSync(this.#htpasswd, "utf8").trim() === "") {
       await this.addUser(this.#creds.name, this.#creds.password);
-      this.#ctx.log(`basic: bootstrapped initial user ${this.#creds.name}`);
+      if (this.#autoPassword) {
+        // Nobody knows a generated password — surface it once (same model as the
+        // portal break-glass credentials) so the default basic site is usable.
+        this.#ctx.log(
+          `basic: no password configured — generated initial user ${this.#creds.name}:${this.#creds.password} ` +
+            `(set a real one: service-tunnels auth user set-password ${this.#creds.name} --provider basic)`,
+        );
+      } else {
+        this.#ctx.log(`basic: bootstrapped initial user ${this.#creds.name}`);
+      }
     }
     return this.status();
   }
@@ -216,15 +229,17 @@ export class BasicAuthProvider implements AuthProvider, UserManager {
   }
 
   async #writeDb(rows: Map<string, string>): Promise<void> {
-    mkdirSync(dirname(this.#htpasswd), { recursive: true });
-    const file = `${this.#htpasswd}.${process.pid}.tmp`;
-    writeFileSync(file, [...rows.entries()].map(([n, h]) => `${n}:${h}`).join("\n") + "\n", "utf8");
+    await fsp.mkdir(dirname(this.#htpasswd), { recursive: true });
+    // Async fs + a unique tmp name: no external chmod/mv (which broke on Windows),
+    // and concurrent writers can never share/interleave one temp file.
+    const file = `${this.#htpasswd}.${process.pid}.${randomUUID()}.tmp`;
+    await fsp.writeFile(file, [...rows.entries()].map(([n, h]) => `${n}:${h}`).join("\n") + "\n", { encoding: "utf8", mode: 0o600 });
     try {
-      execFileSync("chmod", ["600", file], { stdio: "ignore" });
+      await fsp.chmod(file, 0o600);
     } catch {
-      // best-effort
+      // best-effort (mode already applied by the write)
     }
-    execFileSync("mv", [file, this.#htpasswd], { stdio: "ignore" });
+    await fsp.rename(file, this.#htpasswd);
   }
 
   async listUsers(): Promise<AuthUser[]> {
@@ -268,7 +283,9 @@ export class BasicAuthProvider implements AuthProvider, UserManager {
 
 function randomSecret(len: number): string {
   const chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+  // Login password → CSPRNG (Math.random is predictable, never a credential source).
+  const buf = randomBytes(len);
   let out = "";
-  for (let i = 0; i < len; i++) out += chars[Math.floor(Math.random() * chars.length)];
+  for (let i = 0; i < len; i++) out += chars[buf[i]! % chars.length];
   return out;
 }

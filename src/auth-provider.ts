@@ -1,3 +1,5 @@
+import { randomBytes } from "node:crypto";
+
 /**
  * AuthProvider interface — pluggable auth for the gateway (design.md §5).
  *
@@ -267,8 +269,11 @@ export function isBiometricManager(p: AuthProvider): p is AuthProvider & Biometr
 
 export const ALNUM = "abcdefghijklmnopqrstuvwxyz0123456789";
 export function randomAlnum(len: number): string {
+  // CSPRNG only — these strings feed provider base paths / bootstrap usernames
+  // and must not be predictable (Math.random is not a security boundary).
+  const buf = randomBytes(len);
   let out = "";
-  for (let i = 0; i < len; i++) out += ALNUM[Math.floor(Math.random() * ALNUM.length)];
+  for (let i = 0; i < len; i++) out += ALNUM[buf[i]! % ALNUM.length];
   return out;
 }
 
@@ -285,7 +290,8 @@ const BASE_ANIMALS = [
 
 /** Random friendly name (used for portal and similar providers' default basePath). */
 export function randomName(): string {
-  const a = BASE_ADJECTIVES[Math.floor(Math.random() * BASE_ADJECTIVES.length)]!;
-  const n = BASE_ANIMALS[Math.floor(Math.random() * BASE_ANIMALS.length)]!;
+  const b = randomBytes(4);
+  const a = BASE_ADJECTIVES[b.readUInt16BE(0) % BASE_ADJECTIVES.length]!;
+  const n = BASE_ANIMALS[b.readUInt16BE(2) % BASE_ANIMALS.length]!;
   return `${a}-${n}`;
 }
