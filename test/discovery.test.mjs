@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { connect } from "node:net";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -35,24 +34,13 @@ async function readUntil(stream, pattern, timeoutMs = 8_000) {
   });
 }
 
-function pickFreePort() {
-  return new Promise((resolve) => {
-    const srv = connect(0);
-    srv.once("connect", () => {
-      srv.destroy();
-      resolve(20_000 + Math.floor(Math.random() * 30_000));
-    });
-    srv.once("error", () => {
-      const port = 20_000 + Math.floor(Math.random() * 30_000);
-      srv.destroy();
-      resolve(port);
-    });
-  });
-}
-
-const HTTP_LISTENER = (port) => `
+// Kernel-assigned port (listen(0)) + the port in the ready line: a random "free" port
+// picked in the test process can be taken by another parallel test between pick and bind
+// (EADDRINUSE → no READY → flaky timeout).
+const HTTP_LISTENER = `
   const s = require("http").createServer((q, r) => r.end("ok"));
-  s.listen(${port}, "127.0.0.1", () => process.stdout.write("READY"));
+  s.on("error", (e) => { process.stderr.write("LISTEN_ERROR " + e.code); process.exit(1); });
+  s.listen(0, "127.0.0.1", () => process.stdout.write("READY " + s.address().port));
   setInterval(() => {}, 1000);
 `;
 
@@ -127,14 +115,14 @@ test("discovers a port opened by our own child process", { timeout: 20_000 }, as
   const { InternalRegistry } = await loadInternal();
   const internal = new InternalRegistry();
 
-  const port = await pickFreePort();
-  const child = spawn(process.execPath, ["-e", HTTP_LISTENER(port)], {
+  const child = spawn(process.execPath, ["-e", HTTP_LISTENER], {
     stdio: ["ignore", "pipe", "inherit"],
   });
 
   try {
-    const ready = await readUntil(child.stdout, /READY/);
+    const ready = await readUntil(child.stdout, /READY (\d+)/);
     assert.ok(ready, "child should start listening");
+    const port = Number(ready[1]);
 
     const services = discoverServicePorts(internal);
     const found = [...services.values()].find((s) => s.port === port);
@@ -152,16 +140,16 @@ test("excludes framework helper processes (SERVICE_TUNNELS_ROLE)", { timeout: 20
   const { InternalRegistry } = await loadInternal();
   const internal = new InternalRegistry();
 
-  const port = await pickFreePort();
   // Spawned with a role: simulates nginx/authelia/redis owned by the framework.
-  const child = spawn(process.execPath, ["-e", HTTP_LISTENER(port)], {
+  const child = spawn(process.execPath, ["-e", HTTP_LISTENER], {
     stdio: ["ignore", "pipe", "inherit"],
     env: { ...process.env, SERVICE_TUNNELS_ROLE: "redis" },
   });
 
   try {
-    const ready = await readUntil(child.stdout, /READY/);
+    const ready = await readUntil(child.stdout, /READY (\d+)/);
     assert.ok(ready, "helper should start listening");
+    const port = Number(ready[1]);
 
     const services = discoverServicePorts(internal);
     const found = [...services.values()].find((s) => s.port === port);
@@ -177,14 +165,14 @@ test("excludes ports registered in the internal registry (double safety)", { tim
   const { InternalRegistry } = await loadInternal();
   const internal = new InternalRegistry();
 
-  const port = await pickFreePort();
-  const child = spawn(process.execPath, ["-e", HTTP_LISTENER(port)], {
+  const child = spawn(process.execPath, ["-e", HTTP_LISTENER], {
     stdio: ["ignore", "pipe", "inherit"],
   });
 
   try {
-    const ready = await readUntil(child.stdout, /READY/);
+    const ready = await readUntil(child.stdout, /READY (\d+)/);
     assert.ok(ready);
+    const port = Number(ready[1]);
 
     // Register the port as framework-internal BEFORE discovery.
     internal.register("nginx", { port, pid: child.pid, process: "nginx", cmdline: "nginx", addresses: ["127.0.0.1"] });
@@ -247,13 +235,13 @@ test("library instance: createServiceTunnels discovers + internal registry", { t
   const tmp = mkdtempSync(join(tmpdir(), "st-lib-"));
   const st = createServiceTunnels({ configDir: join(tmp, "config"), cacheDir: join(tmp, "cache") });
 
-  const port = await pickFreePort();
-  const child = spawn(process.execPath, ["-e", HTTP_LISTENER(port)], {
+  const child = spawn(process.execPath, ["-e", HTTP_LISTENER], {
     stdio: ["ignore", "pipe", "inherit"],
   });
   try {
-    const ready = await readUntil(child.stdout, /READY/);
+    const ready = await readUntil(child.stdout, /READY (\d+)/);
     assert.ok(ready);
+    const port = Number(ready[1]);
     const found = st.discovery.getPorts().find((p) => p.port === port);
     assert.ok(found, "library discovery should find the child port");
     assert.equal(found.pid, child.pid);
