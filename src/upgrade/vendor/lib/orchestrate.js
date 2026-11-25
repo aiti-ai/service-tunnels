@@ -312,12 +312,34 @@ function createOrchestrator(deps) {
     if (plan === "register-service") return runRegisterService();
     if (plan === "stop-service") return runStopService();
     if (plan === "unregister-service") return runUnregisterService();
+    if (plan === "restart-service") return runRestartService();
     return runUpgradePlan();
   }
 
   // ---- terminal plans (stop / unregister): the assistant SURVIVES the parent —
   // DONE is an observation page (no self-stop countdown); the user closes the
   // assistant via ✕ (POST /shutdown) and may Relaunch from the final page. ----
+
+  /** live health probe: wait until the port answers 2xx (used by restart
+   *  plans whose configs carry no upgrade.verify). */
+  async function waitParentHealthy(port, timeoutMs = 60000) {
+    const url = `http://127.0.0.1:${port}/`;
+    const deadline = Date.now() + timeoutMs;
+    let n = 0, code = 0;
+    for (;;) {
+      n++;
+      try {
+        const ctl = new AbortController();
+        const t = setTimeout(() => ctl.abort(), 5000);
+        const res = await fetch(url, { signal: ctl.signal });
+        clearTimeout(t);
+        code = res.status;
+        if (res.status >= 200 && res.status < 300) { log.verify({ n, label: "verify", code, ms: 0, extracted: null, ok: true, expect: "2xx" }); return code; }
+      } catch { code = code || 0; }
+      if (Date.now() >= deadline) throw new Error(`health probe failed after ${n} attempts in ${timeoutMs}ms (last code=${code})`);
+      await sleep(1000);
+    }
+  }
 
   async function verifyStopped() {
     const deadline = Date.now() + 15000;
@@ -346,6 +368,63 @@ function createOrchestrator(deps) {
     startMonitor();
     log.log("ok", `relaunched: pid=${orch.parentInfo.pid} mode=${orch.parentInfo.mode}`);
     return orch.parentInfo.pid;
+  }
+
+  /** restart-service: the assistant restarts the parent (manager.restart /
+   *  byPort + respawn from parent.start) and verifies health. One retry on a
+   *  failed start (restart-pipeline semantics). Terminal DONE page stays up. */
+  async function runRestartService() {
+    if (orch.running) throw new ApiError(409, "orchestration already running");
+    orch.running = true; orch.abortRequested = false; orch.finalState = null; orch.error = null;
+    log.log("info", `restart-service triggered (port ${cfg.parent.port}, via ${cfg.service ? deps.manager.id : "byPort+respawn"})`);
+    try {
+      await step("RESTART_PARENT", async () => {
+        onConsole("assistant", `── restarting ${cfg.service ? cfg.service.name : "bare process"} ──`);
+        await stopParentNow();
+        try {
+          await startParent();
+        } catch (first) {
+          log.log("warn", `restart attempt 1 failed (${first.message}) — retrying once`);
+          await sleep(1500);
+          await stopParentNow(); // clear any half-started process holding the port
+          await startParent();
+        }
+        restartTimes = [];
+        startMonitor();
+        return `pid=${orch.parentInfo.pid}`;
+      });
+      await step("VERIFY", async () => {
+        // health-only probe synthesized here (restart-service configs carry no
+        // upgrade.verify — the operator just wants "is it back up")
+        const code = await waitParentHealthy(cfg.parent.port);
+        return `code=${code}`;
+      });
+      await step("DONE", async () => {
+        orch.phase = "DONE";
+        orch.finalState = "DONE";
+        orch.selfStopAt = null; // observation page stays up
+        log.log("ok", `RESTART DONE: parent healthy (pid=${orch.parentInfo.pid}). assistant stays up`);
+        return "restarted";
+      });
+      orch.running = false;
+    } catch (e) {
+      stopMonitor();
+      orch.error = e instanceof AbortError ? null : e.message;
+      log.log("err", `restart-service failed at phase ${orch.phase}: ${orch.error}`);
+      // rollback = one more start attempt; if that fails too the parent is down (FAILED)
+      try {
+        await stopParentNow();
+        await startParent();
+        await waitParentHealthy(cfg.parent.port); // parent should be UP after the rollback start
+        orch.finalState = "ROLLBACK";
+        log.log("warn", "rollback start succeeded — parent back up");
+      } catch (e2) {
+        orch.finalState = "FAILED";
+        log.log("err", `rollback start failed: ${e2.message} — parent is down`);
+      }
+      orch.phase = orch.finalState === "ROLLBACK" ? "ROLLBACK" : "FAILED";
+      orch.running = false;
+    }
   }
 
   async function runStopService() {

@@ -199,9 +199,11 @@ const I18N_EN = {
   "triggerRegister": "&#9654; Register &amp; switch to service",
   "triggerStop": "&#9654; Stop service",
   "triggerUnregister": "&#9654; Unregister service",
+  "triggerRestart": "&#9654; Restart service",
   "progressTitleRegister": "PROGRESS &middot; SERVICE SWITCH",
   "progressTitleStop": "PROGRESS &middot; STOP",
   "progressTitleUnreg": "PROGRESS &middot; UNREGISTER",
+  "progressTitleRestart": "PROGRESS &middot; RESTART",
   "relaunch": "&#9654; Relaunch",
   "doneStopped": "Service stopped — port released, unit down. Close this page or relaunch below.",
   "doneUnregistered": "Service unregistered — unit removed. Relaunch manually below or close.",
@@ -262,9 +264,11 @@ const I18N = {
     "triggerRegister": "▶ 注册并切换为服务",
     "triggerStop": "⏹ 停止服务",
     "triggerUnregister": "⤫ 注销服务",
+    "triggerRestart": "⟳ 重启服务",
     "progressTitleRegister": "切换进度 · 服务接管",
     "progressTitleStop": "停止进度 · 停止服务",
     "progressTitleUnreg": "注销进度 · 注销服务",
+    "progressTitleRestart": "重启进度 · 重启服务",
     "relaunch": "▶ 重新拉起",
     "doneStopped": "服务已停止——端口已释放，单元已停。关闭本页或在下方重新拉起。",
     "doneUnregistered": "服务已注销——单元已删除。可在下方手动重新拉起，或关闭本页。",
@@ -338,6 +342,9 @@ function applyI18n(){
     } else if (plan === "unregister-service") {
       if (key === "progressTitle") key = "progressTitleUnreg";
       if (key === "triggerUpgrade") key = "triggerUnregister";
+    } else if (plan === "restart-service") {
+      if (key === "progressTitle") key = "progressTitleRestart";
+      if (key === "triggerUpgrade") key = "triggerRestart";
     }
     el.innerHTML = t(key).split("{name}").join(SVC_NAME);
   });
@@ -350,9 +357,10 @@ const STEPS_UPGRADE = ["PREPARE","SWAP_ASS","SHOW_ACCESS","STOP_PARENT","UPGRADE
 const STEPS_REGISTER = ["PREPARE","SWAP_ASS","SHOW_ACCESS","REGISTER","STOP_PARENT","START_SERVICE","VERIFY","DONE","STOP_ASS"];
 const STEPS_STOP = ["PREPARE","SWAP_ASS","SHOW_ACCESS","STOP_PARENT","VERIFY_STOPPED","DONE","STOP_ASS"];
 const STEPS_UNREG = ["PREPARE","SWAP_ASS","SHOW_ACCESS","UNREGISTER","STOP_PARENT","VERIFY_STOPPED","DONE","STOP_ASS"];
+const STEPS_RESTART = ["PREPARE","SWAP_ASS","SHOW_ACCESS","RESTART_PARENT","VERIFY","DONE","STOP_ASS"];
 let STEPS = STEPS_UPGRADE;
 function applyPlan(plan){
-  const target = plan === "register-service" ? STEPS_REGISTER : plan === "stop-service" ? STEPS_STOP : plan === "unregister-service" ? STEPS_UNREG : STEPS_UPGRADE;
+  const target = plan === "register-service" ? STEPS_REGISTER : plan === "stop-service" ? STEPS_STOP : plan === "unregister-service" ? STEPS_UNREG : plan === "restart-service" ? STEPS_RESTART : STEPS_UPGRADE;
   if (STEPS !== target) {
     STEPS = target;
     for (const k of Object.keys(state)) delete state[k];
