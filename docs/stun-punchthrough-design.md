@@ -286,3 +286,32 @@ mapping/filtering 组合）；打洞真机测试用 `ST_TESTSERVER` 门控（同
   秒级抖动；实测有损再优化。
 - **双 NAT 链**（光猫→路由器）：两层都是锥型才可打洞；RFC 5780 探测看到的是全链
   复合行为，恰好正确处理（复合对称 = 判死，复合锥型 = 可打）。
+
+---
+
+## 8. 附：真机实测记录（2026-11-20，本机 48 / 北京联通家宽）
+
+零依赖 Node PoC，UDP 单 socket 方案，全链路实测通过：
+
+| 实测项 | 结果 |
+|---|---|
+| STUN Binding（cloudflare/miwifi/google） | ✅ 三台均返回映射；**cloudflare+miwifi 映射完全一致** `221.217.49.68:42048` → **EIM 锥型实锤** |
+| 映射端口一致性 | ✅ 本地 42048 = 出口 42048（上游 NAT 不改端口，两台服务器一致） |
+| NAT Filtering 行为 | ✅ **APDF（NAT3 端口受限）实锤**：未打招呼的外部源（ali1 主动包）被滤掉；本机先向其发包打招呼后，**5/5 包全部入站到达**（源地址精确还原） |
+| 映射跨进程存活 | ✅ 打洞进程退出后重新 bind 同端口，映射仍存活可复用 |
+
+**实测带来的三个设计修正**（已生效于上文各节）：
+
+1. **NAT3 对「公网服务被任意人访问」是真实障碍**——filtering 白名单制意味着未打招呼的
+   浏览器客户端进不来。纯 STUN 洞只能服务「信令过的 P2P 对端」；这正是 LinkStar
+   默认叠加 UPnP 的原因（DNAT+ACCEPT 在防火墙层放行，绕过 filtering）。**`st portmap`
+   的 auto 策略（upnp 优先）在本环境下仍是首选**，stun 后端定位为 UPnP/PCP 不可用时
+   的回退；doctor 对 NAT3 + 无 UPnP 环境必须如实提示「需先信令 / 建议 tunnel provider」。
+2. **多服务器映射判定必须聚类取多数派**——实测 google STUN 返回 `152.69.203.211`
+   （跨境路径出口污染），与另两台不一致。pairwise 比较会误判 Symmetric；聚类 + 排除与
+   HTTP 探测公网 IP 不符的样本才稳。
+3. **Node dgram 实现细节**（P2 编码时直接照抄）：`connect/disconnect` 完全不需要——
+   单 socket 直接 `send(msg, port, host)` 向任意目标发包即保持本地端口恒定（NAT 映射
+   由本地端口决定，与 connect 无关）；STUN 响应与外部入站共用 `message` 事件，靠事务
+   ID 区分。踩过的参数坑：`send(msg, 0, len)` / `send(msg)` 单/三参数形态在 Node 24
+   会被参数滑动误解析为 `port=0`；带地址的 `send(msg, port, host, cb)` 形态最稳。
