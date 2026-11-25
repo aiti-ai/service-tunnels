@@ -56,6 +56,10 @@ function createHttpd(deps) {
         return;
       }
       if (req.method === "GET" && route === "/status") {
+        // token-gated: /status carries service identity, launch command, unit
+        // paths — information a semi-anonymous visitor should not get for free
+        // (the page itself always has the tk from its URL)
+        if (!tokenOk(req, url)) { json(res, 401, { error: "bad token" }); return; }
         if (!deps.orch) { json(res, 503, { error: "orchestrator not wired yet" }); return; }
         json(res, 200, buildStatus());
         return;

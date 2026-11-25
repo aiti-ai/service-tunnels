@@ -363,16 +363,6 @@ function createOrchestrator(deps) {
     }
   }
 
-  /** Relaunch helper for the terminal plans: spawn from parent.start (manual
-   *  semantics) or start the registered service. Reuses POST /restart. */
-  async function relaunchAfterTerminal() {
-    await startParent();
-    restartTimes = [];
-    startMonitor();
-    log.log("ok", `relaunched: pid=${orch.parentInfo.pid} mode=${orch.parentInfo.mode}`);
-    return orch.parentInfo.pid;
-  }
-
   /** restart-service: the assistant restarts the parent (manager.restart /
    *  byPort + respawn from parent.start) and verifies health. One retry on a
    *  failed start (restart-pipeline semantics). Terminal DONE page stays up. */
@@ -517,8 +507,14 @@ function createOrchestrator(deps) {
         // conflict guard: if the port is held by a persistent unit with a
         // DIFFERENT name, refuse unless replace=true (never silently kill
         // someone else's service)
-        const pid = await findPidByPort(cfg.parent.port);
-        if (!pid) return "port already free";
+        // double-check the occupier probe: a single ss sample occasionally
+        // misses the listener (timing) — two misses 500ms apart count as free
+        let pid = await findPidByPort(cfg.parent.port);
+        if (!pid) {
+          await sleep(500);
+          pid = await findPidByPort(cfg.parent.port);
+        }
+        if (!pid) return "port already free (double-checked)";
         const cg = (await new Promise((resolve) => {
           require("fs").readFile(`/proc/${pid}/cgroup`, "utf8", (err, d) => resolve(err ? "" : String(d).trim()));
         }));

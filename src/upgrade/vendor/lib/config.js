@@ -141,10 +141,12 @@ function resolveConfig(cfg, base, problems) {
     if (plan === "unregister-service" && !sv.name) {
       problems.push(`"service.name" is required for plan=unregister-service`);
     }
-    if (plan !== "register-service") {
+    const LIBRARY_PLANS = ["register-service", "restart-service", "stop-service", "unregister-service"];
+    if (!LIBRARY_PLANS.includes(plan)) {
       // upgrade plan: the service block drives stop/start directly — it needs a
-      // manager id or direct commands. register-service resolves the manager
-      // from the platform chain when omitted (install is the requirement).
+      // manager id or direct commands. The newer plans resolve the manager from
+      // the platform chain when omitted (register additionally requires install;
+      // restart/stop work with the manager alone).
       if (sv.manager && sv.stop) {
         problems.push(`"service": use either "manager" (plugin id) or direct stop/start/restart commands, not both`);
       }
@@ -184,8 +186,9 @@ function resolveConfig(cfg, base, problems) {
   if (!out.upgrade) problems.push(`missing "upgrade" section`);
   if (out.upgrade) {
     const up = out.upgrade;
-    if (!["register-service", "stop-service", "unregister-service", "restart-service"].includes(plan) && !up.target) problems.push(`"upgrade.target" is required`);
-    if (up.releases) {
+    const UPGRADE_PLANS = !["register-service", "stop-service", "unregister-service", "restart-service"].includes(plan);
+    if (UPGRADE_PLANS && !up.target) problems.push(`"upgrade.target" is required`);
+    if (UPGRADE_PLANS && up.releases) {
       if (!up.current) problems.push(`"upgrade.current" (pointer dir) is required in dir-swap mode`);
       for (const [v, dir] of Object.entries(up.releases)) {
         if (typeof dir !== "string") { problems.push(`"upgrade.releases.${v}" must be a path string`); continue; }

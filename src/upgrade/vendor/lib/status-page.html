@@ -511,7 +511,7 @@ async function api(path, body){
 }
 async function refreshStatus(){
   try {
-    status = await (await fetch("/status")).json();
+    status = await (await fetch("/status?tk=" + encodeURIComponent(TK))).json();
     renderStatus();
   } catch(_){ /* assistant gone -> SSE will die too */ }
 }
