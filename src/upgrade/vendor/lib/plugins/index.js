@@ -12,16 +12,27 @@ const { createAdecorePlugin } = require("./adecore-driver");
 // -> no plugin, N/A per plan §3.7; re-add if a live source ever appears in bin-manifest.json.
 
 function createPlugins(ctx) {
+  // Plugins consume `ctx.log(level, msg)` (a function) and `ctx.onLine(src, text)`,
+  // while the assistant core passes its logger OBJECT (`{ log, phaseSet, ... }`) and
+  // `onConsole`. Normalize once, otherwise every plugin log line (manual start,
+  // systemd privilege warning, resolveBin) throws "ctx.log is not a function".
+  const rawLog = ctx.log;
+  const log = typeof rawLog === "function"
+    ? rawLog
+    : rawLog && typeof rawLog.log === "function"
+      ? rawLog.log.bind(rawLog)
+      : () => {};
+  const pluginCtx = { ...ctx, log, onLine: ctx.onLine || ctx.onConsole || (() => {}) };
   const instances = [
-    createSystemdPlugin(ctx),
-    createLaunchdPlugin(ctx),
-    createWinTaskPlugin(ctx),
-    createWinServicePlugin(ctx),
-    createPm2(ctx),
-    createUnitup(ctx),
-    createServ(ctx),
-    createAdecorePlugin(ctx),
-    createManualPlugin(ctx),
+    createSystemdPlugin(pluginCtx),
+    createLaunchdPlugin(pluginCtx),
+    createWinTaskPlugin(pluginCtx),
+    createWinServicePlugin(pluginCtx),
+    createPm2(pluginCtx),
+    createUnitup(pluginCtx),
+    createServ(pluginCtx),
+    createAdecorePlugin(pluginCtx),
+    createManualPlugin(pluginCtx),
   ];
   const byId = Object.fromEntries(instances.map((p) => [p.id, p]));
   return { instances, byId };

@@ -19,16 +19,23 @@ function createManualPlugin(ctx) {
     },
     async uninstall(name) { return { skipped: "manual manager" }; },
 
-    // spec: {name, cmd, args, cwd, env, port, pty}
-    async start(spec) {
+    // The orchestrator calls manager.start(name, spec); start(spec) is accepted too.
+    // (Previously this only took spec, so every manager.start() call passed the NAME
+    // string as spec and spawnOpts crashed on an undefined cmd.)
+    async start(name, spec) {
+      if (spec === undefined && name && typeof name === "object") {
+        spec = name;
+        name = spec.name;
+      }
       const { spawnParent } = require("../proc");
       const parent = spawnParent(
         { cmd: spec.cmd, args: spec.args, cwd: spec.cwd, env: spec.env, pty: spec.pty },
         ctx.onLine,
         ctx.ptyModule,
       );
-      children.set(spec.name, parent);
-      ctx.log("info", `[manual] started "${spec.name}" pid=${parent.pid} mode=${parent.mode}`);
+      const key = name || spec.name;
+      children.set(key, parent);
+      ctx.log("info", `[manual] started "${key}" pid=${parent.pid} mode=${parent.mode}`);
       return { pid: parent.pid, mode: parent.mode };
     },
 
@@ -57,7 +64,7 @@ function createManualPlugin(ctx) {
     async restart(name, spec) {
       await this.stop(name, spec);
       await sleepImpl(400);
-      return this.start(spec);
+      return this.start(name, spec);
     },
 
     async updateEnv(name) {

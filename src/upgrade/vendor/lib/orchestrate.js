@@ -797,7 +797,10 @@ function createOrchestrator(deps) {
     try { pruneRunDirs(require("./state-files").BASE_DIR(), 3); } catch (_) { /* ignore */ }
     await sleep(300); // flush events stream
     log.close();
-    setTimeout(() => process.exit(0), 150).unref();
+    // Injectable exit: the standalone assistant exits the process, but an in-process
+    // embedder (or a test harness) must be able to keep its event loop alive.
+    const exit = typeof deps.exit === "function" ? deps.exit : () => process.exit(0);
+    setTimeout(exit, 150).unref();
   }
 
   // max-runtime backstop (plan §3.4): self-kill no matter what — pausable

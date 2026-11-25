@@ -160,6 +160,7 @@ test("verify rejects 503 slow-start bodies (jsonPath also requires 2xx)", { time
 
   try {
     const orch = createOrchestrator({
+      exit: () => {},
       cfg, log, manager, plugins, availability: {}, runDir, ptyModule: null,
       urls: [], exposeCleanup: null, assistantMeta: {},
     });
@@ -292,6 +293,7 @@ test("register-service drill: bare process -> switch -> DONE (manual manager, no
     const plugins = createPlugins({ log: { log() {} }, assistantRoot: vendor, onConsole: () => {}, ptyModule: null });
     const manager = plugins.byId.manual; // platform-chain tail: register is a no-op skip
     const orch = createOrchestrator({
+      exit: () => {},
       cfg, log, manager, plugins, availability: {}, runDir, ptyModule: null,
       urls: [], exposeCleanup: null, assistantMeta: {},
     });
@@ -319,14 +321,15 @@ test("register-service rollback: verify failure -> unregister + bare process res
     const s = require("node:http").createServer();
     s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => resolve(p)); });
   });
-  // verify points at a DEAD port -> VERIFY times out -> rollback must restore the bare process
-  const deadPort = pickPort === 1 ? 2 : 1;
+  // The MANAGED service exits immediately (so VERIFY fails), while the original bare
+  // process (parent.start) is healthy — rollback must restore it and its verify passes.
+  // (A dead verify URL would also fail the rollback verify itself.)
   const cfgFile = path.join(dir, "upgrade.json");
   fs.writeFileSync(cfgFile, JSON.stringify({
     plan: "register-service",
     parent: { port: pickPort, start: { cmd: process.execPath, args: ["-e", MOCK_SRC], env: { MOCK_PORT: String(pickPort) } } },
-    service: { name: "mock-svc", install: { cmd: process.execPath, args: ["-e", MOCK_SRC], env: { MOCK_PORT: String(pickPort) } } },
-    upgrade: { verify: { url: `http://127.0.0.1:${deadPort}/health`, type: "status", timeout: "3s", interval: "300ms" } },
+    service: { name: "mock-svc", install: { cmd: process.execPath, args: ["-e", "process.exit(0)"] } },
+    upgrade: { verify: { url: `http://127.0.0.1:${pickPort}/health`, type: "status", timeout: "3s", interval: "300ms" } },
     assistant: { selfStopDelay: "1s" },
   }));
 
@@ -346,6 +349,7 @@ test("register-service rollback: verify failure -> unregister + bare process res
     const plugins = createPlugins({ log: { log() {} }, assistantRoot: vendor, onConsole: () => {}, ptyModule: null });
     const manager = plugins.byId.manual;
     const orch = createOrchestrator({
+      exit: () => {},
       cfg, log, manager, plugins, availability: {}, runDir, ptyModule: null,
       urls: [], exposeCleanup: null, assistantMeta: {},
     });
@@ -422,7 +426,7 @@ test("stop-service drill: bare process stopped, VERIFY_STOPPED passes, assistant
     const cfg = loadConfig(cfgFile).cfg;
     const log = createLog(runDir);
     const plugins = createPlugins({ log: { log() {} }, assistantRoot: vendor, onConsole: () => {}, ptyModule: null });
-    const orch = createOrchestrator({ cfg, log, manager: plugins.byId.manual, plugins, availability: {}, runDir, ptyModule: null, urls: [], exposeCleanup: null, assistantMeta: {} });
+    const orch = createOrchestrator({ exit: () => {}, cfg, log, manager: plugins.byId.manual, plugins, availability: {}, runDir, ptyModule: null, urls: [], exposeCleanup: null, assistantMeta: {} });
     await orch.runUpgrade();
     assert.equal(orch.orch.finalState, "DONE", `finalState=${orch.orch.finalState} err=${orch.orch.error}`);
     // the bare process is really gone
@@ -465,7 +469,7 @@ test("unregister-service drill: manual manager (no-op uninstall) — parent stop
     const cfg = loadConfig(cfgFile).cfg;
     const log = createLog(runDir);
     const plugins = createPlugins({ log: { log() {} }, assistantRoot: vendor, onConsole: () => {}, ptyModule: null });
-    const orch = createOrchestrator({ cfg, log, manager: plugins.byId.manual, plugins, availability: {}, runDir, ptyModule: null, urls: [], exposeCleanup: null, assistantMeta: {} });
+    const orch = createOrchestrator({ exit: () => {}, cfg, log, manager: plugins.byId.manual, plugins, availability: {}, runDir, ptyModule: null, urls: [], exposeCleanup: null, assistantMeta: {} });
     await orch.runUpgrade();
     assert.equal(orch.orch.finalState, "DONE", `finalState=${orch.orch.finalState} err=${orch.orch.error}`);
     const phases = log.rings.phases.map((p) => p.phase);
@@ -475,4 +479,19 @@ test("unregister-service drill: manual manager (no-op uninstall) — parent stop
     try { bare.kill("SIGKILL"); } catch {}
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("status page: quote-safe esc + no inline JS URL interpolation", () => {
+  const html = fs.readFileSync(path.join(vendor, "lib", "status-page.html"), "utf8");
+  const fnText = /function esc\(s\)\{[^\n]+\}/.exec(html);
+  assert.ok(fnText, "esc() exists");
+  // eslint-disable-next-line no-new-func
+  const esc = new Function(`return (${fnText[0]});`)();
+  assert.equal(esc(`"'`), "&quot;&#39;", "quotes must be entity-escaped (attribute-safe)");
+  assert.equal(esc("<&>"), "&lt;&amp;&gt;");
+  // URLs must never be interpolated into inline handlers: HTML entities are decoded
+  // before the handler runs, so escaping there is not a JS-string boundary.
+  assert.ok(!/onclick="[^"]*\$\{/.test(html), "no data interpolation inside inline onclick");
+  assert.match(html, /data-copy="\$\{esc\(u\.url\)\}"/);
+  assert.match(html, /data-open="\$\{esc\(safe\)\}"/);
 });
