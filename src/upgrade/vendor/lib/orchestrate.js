@@ -224,6 +224,7 @@ function createOrchestrator(deps) {
       return;
     }
     if (orch.abortRequested) throw new AbortError();
+    pauseRuntime(`step ${phase} started`); // backstop must never fire mid-operation
     const t0 = Date.now();
     log.phaseSet(phase, "run", null, t0);
     setPhase(phase, phase);
@@ -231,9 +232,11 @@ function createOrchestrator(deps) {
     try {
       const detail = await fn();
       log.phaseSet(phase, "done", detail, t0);
+      resumeRuntime(`step ${phase} done`);
       return detail;
     } catch (e) {
       log.phaseSet(phase, "fail", e.message, t0);
+      resumeRuntime(`step ${phase} failed`);
       throw e;
     }
   }
@@ -801,20 +804,26 @@ function createOrchestrator(deps) {
   }
   /** Pause / resume the max-runtime countdown (status page toggle). */
   function toggleRuntimePause() {
-    if (runtimePaused) {
-      runtimePaused = false;
-      runtimeDeadline = Date.now() + runtimeRemaining;
-      runtimeTimer = setTimeout(fireMaxRuntime, runtimeRemaining);
-      log.log("warn", `max-runtime resumed (${Math.round(runtimeRemaining / 1000)}s remaining)`);
-      return { paused: false, remainingMs: runtimeRemaining };
-    }
+    return runtimePaused ? resumeRuntime("status page toggle") : pauseRuntime("status page toggle");
+  }
+  function pauseRuntime(why) {
+    if (runtimePaused) return { paused: true, remainingMs: runtimeRemaining };
     if (!runtimeTimer) return { paused: runtimePaused, remainingMs: runtimeRemaining };
     clearTimeout(runtimeTimer);
     runtimeTimer = null;
     runtimeRemaining = Math.max(0, runtimeDeadline - Date.now());
     runtimePaused = true;
-    log.log("warn", `max-runtime paused (${Math.round(runtimeRemaining / 1000)}s remaining)`);
+    log.log("warn", `max-runtime paused (${Math.round(runtimeRemaining / 1000)}s remaining) — ${why}`);
     return { paused: true, remainingMs: runtimeRemaining };
+  }
+  function resumeRuntime(why) {
+    if (!runtimePaused) return { paused: false, remainingMs: runtimeRemaining };
+    runtimePaused = false;
+    const remain = runtimeRemaining || Math.max(0, cfg.assistant.maxRuntimeMs);
+    runtimeDeadline = Date.now() + remain;
+    runtimeTimer = setTimeout(fireMaxRuntime, remain);
+    log.log("warn", `max-runtime resumed (${Math.round(remain / 1000)}s remaining) — ${why}`);
+    return { paused: false, remainingMs: runtimeRemaining };
   }
   function runtimeInfo() {
     const remainingMs = runtimePaused ? runtimeRemaining : Math.max(0, runtimeDeadline - Date.now());
