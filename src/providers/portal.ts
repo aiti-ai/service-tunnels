@@ -1,8 +1,9 @@
-import { writeFileSync, mkdirSync, readFileSync, existsSync, rmSync, copyFileSync } from "fs";
-import { execFileSync, spawn } from "child_process";
+import { writeFileSync, mkdirSync, readFileSync, existsSync, rmSync, copyFileSync, chmodSync, renameSync } from "fs";
+import * as fsp from "node:fs/promises";
+import { spawn } from "child_process";
 import { dirname, join } from "path";
 import { fileURLToPath } from "url";
-import { randomBytes, scryptSync, createHmac, timingSafeEqual, createHash } from "crypto";
+import { randomBytes, randomUUID, scryptSync, createHmac, timingSafeEqual, createHash } from "crypto";
 import { connect } from "net";
 import { validateUserName } from "../validation.ts";
 import { spawnNode } from "../spawn-node.ts";
@@ -78,6 +79,9 @@ export interface PortalAuthProviderOptions {
    *  per-IP bans then use the real client IP appended by nginx (only loopback connections are trusted,
    *  preventing forgery). */
   trustProxy?: boolean;
+  /** Cookie `Secure` flag: true forces it, false forces it off, undefined = `PORTAL_SECURE=1`
+   *  env only. expose() flips it on automatically once the public tunnel URL is https. */
+  secureCookies?: boolean;
   /** Session TTL after checking "remember me" (days, default 365) — only extends fully authenticated
    *  (2FA completed) sessions; 1FA sessions are never extended. */
   rememberMeTtlDays?: number;
@@ -192,6 +196,9 @@ interface PortalUserRecord {
   /** New TOTP secret awaiting first-code activation (never enforced until
    *  verified — prevents an API caller from silently replacing a user's 2FA). */
   totpPending?: string;
+  /** Session generation: embedded in every signed cookie; setUserPassword bumps it,
+   *  which revokes all previously issued sessions/tickets for the user. */
+  sessionVersion?: number;
 }
 
 /**
@@ -285,6 +292,8 @@ export class PortalAuthProvider implements AuthProvider, UserManager, BiometricM
   #basePath = ""; // the built-in default is left to defaultBasePath(); a non-empty value makes expose.ts hasPath always true and breaks deployBasePath merging
   #deployBasePath = "";
   #host = "127.0.0.1";
+  /** Cookie Secure override (null = PORTAL_SECURE env decides); expose() sets it for https tunnels. */
+  #secureOverride: boolean | null = null;
   #secret = "";
   #proc: ReturnType<typeof spawn> | null = null;
   /** Initial (break-glass) user credentials (valid only while the site has 0 real users; never stored in the db). */
@@ -356,8 +365,8 @@ export class PortalAuthProvider implements AuthProvider, UserManager, BiometricM
         s = randomBytes(32).toString("hex");
         try {
           mkdirSync(dirname(opts.secretFile), { recursive: true });
-          writeFileSync(opts.secretFile, s + "\n", "utf8");
-          try { execFileSync("chmod", ["600", opts.secretFile], { stdio: "ignore" }); } catch { /* best-effort */ }
+          writeFileSync(opts.secretFile, s + "\n", { encoding: "utf8", mode: 0o600 });
+          try { chmodSync(opts.secretFile, 0o600); } catch { /* best-effort */ }
         } catch { /* best-effort */ }
       }
       this.#secret = s;
@@ -365,6 +374,7 @@ export class PortalAuthProvider implements AuthProvider, UserManager, BiometricM
       this.#secret = randomBytes(32).toString("hex");
     }
     this.#host = opts.host ?? "127.0.0.1";
+    if (typeof opts.secureCookies === "boolean") this.#secureOverride = opts.secureCookies;
   }
 
   get port(): number {
@@ -466,9 +476,9 @@ export class PortalAuthProvider implements AuthProvider, UserManager, BiometricM
       `· Generated at: ${new Date().toISOString()}`,
     ];
     try {
-      writeFileSync(file, lines.join("\n") + "\n", "utf8");
+      writeFileSync(file, lines.join("\n") + "\n", { encoding: "utf8", mode: 0o600 });
       try {
-        execFileSync("chmod", ["600", file], { stdio: "ignore" });
+        chmodSync(file, 0o600);
       } catch {
         /* best-effort */
       }
@@ -558,7 +568,7 @@ export class PortalAuthProvider implements AuthProvider, UserManager, BiometricM
           VOICE_THRESHOLD: String(this.#voiceThreshold),
           ASSETS_DIR: faceAssetsDir(this.#ctx.cacheDir),
           STATIC_DIR: this.#dir,
-          SECURE: process.env.PORTAL_SECURE === "1" ? "1" : "",
+          SECURE: this.#secureEnv(),
           TRUST_PROXY: this.#opts.trustProxy ? "1" : "",
           INITIAL_USER: this.#initialUser?.name ?? "",
           INITIAL_PASSWORD: this.#initialUser?.password ?? "",
@@ -607,6 +617,21 @@ export class PortalAuthProvider implements AuthProvider, UserManager, BiometricM
         resolve();
       }, 2_000).unref();
     });
+  }
+
+  /** Cookie `Secure`: explicit override > PORTAL_SECURE=1 (env). */
+  #secureEnv(): string {
+    if (this.#secureOverride !== null) return this.#secureOverride ? "1" : "";
+    return process.env.PORTAL_SECURE === "1" ? "1" : "";
+  }
+
+  /** Turn the cookie `Secure` flag on/off (expose() calls this once the public URL is
+   *  known to be https). Restarts a running server; a no-op when the env forces it. */
+  async setSecureCookies(secure: boolean): Promise<void> {
+    if (process.env.PORTAL_SECURE === "1" || this.#secureOverride === secure) return;
+    this.#secureOverride = secure;
+    if (this.status().running) await this.#restart();
+    this.#ctx.log(`portal: cookies secure=${secure}`);
   }
 
   /** Restart so user-db changes take effect (portal loads users at boot). */
@@ -662,15 +687,17 @@ export class PortalAuthProvider implements AuthProvider, UserManager, BiometricM
   }
 
   async #writeDb(rows: Map<string, PortalUserRecord>): Promise<void> {
-    mkdirSync(this.#dir, { recursive: true });
-    const file = `${this.#usersFile}.${process.pid}.tmp`;
-    writeFileSync(file, JSON.stringify(Object.fromEntries(rows), null, 2), "utf8");
+    await fsp.mkdir(this.#dir, { recursive: true });
+    // Async fs + unique tmp name (no chmod/mv child processes — they threw ENOENT on
+    // Windows — and concurrent writers cannot collide on one temp file).
+    const file = `${this.#usersFile}.${process.pid}.${randomUUID()}.tmp`;
+    await fsp.writeFile(file, JSON.stringify(Object.fromEntries(rows), null, 2), { encoding: "utf8", mode: 0o600 });
     try {
-      execFileSync("chmod", ["600", file], { stdio: "ignore" });
+      await fsp.chmod(file, 0o600);
     } catch {
-      // best-effort
+      // best-effort (mode already applied)
     }
-    execFileSync("mv", [file, this.#usersFile], { stdio: "ignore" });
+    await fsp.rename(file, this.#usersFile);
     await this.#restart();
   }
 
@@ -699,6 +726,7 @@ export class PortalAuthProvider implements AuthProvider, UserManager, BiometricM
       displayName: displayName ?? name,
       salt,
       hash: hashPassword(password, salt),
+      sessionVersion: 0,
     });
     await this.#writeDb(rows);
     if (wasEmpty && rows.size > 0) {
@@ -722,8 +750,12 @@ export class PortalAuthProvider implements AuthProvider, UserManager, BiometricM
     if (!rec) throw new Error(`user ${name} not registered`);
     rec.salt = randomBytes(16).toString("hex");
     rec.hash = hashPassword(password, rec.salt);
+    // Revoke every outstanding session/ticket for this user (stateless HMAC tokens
+    // cannot be recalled individually — the version check in the server script is the
+    // server-side revocation mechanism).
+    rec.sessionVersion = (rec.sessionVersion ?? 0) + 1;
     await this.#writeDb(rows);
-    this.#ctx.log(`portal: password updated for ${name}`);
+    this.#ctx.log(`portal: password updated for ${name} (sessions revoked)`);
   }
 
   async setDisplayName(name: string, displayName: string): Promise<void> {
@@ -763,15 +795,15 @@ export class PortalAuthProvider implements AuthProvider, UserManager, BiometricM
   }
 
   async #writeTemplates(rows: Record<string, BiometricTemplates>): Promise<void> {
-    mkdirSync(this.#dir, { recursive: true });
-    const file = `${this.#templatesFile}.${process.pid}.tmp`;
-    writeFileSync(file, JSON.stringify(rows, null, 2), "utf8");
+    await fsp.mkdir(this.#dir, { recursive: true });
+    const file = `${this.#templatesFile}.${process.pid}.${randomUUID()}.tmp`;
+    await fsp.writeFile(file, JSON.stringify(rows, null, 2), { encoding: "utf8", mode: 0o600 });
     try {
-      execFileSync("chmod", ["600", file], { stdio: "ignore" });
+      await fsp.chmod(file, 0o600);
     } catch {
       // best-effort
     }
-    execFileSync("mv", [file, this.#templatesFile], { stdio: "ignore" });
+    await fsp.rename(file, this.#templatesFile);
   }
 
   async biometricStatus(name: string): Promise<{ face: boolean; facePending: boolean; voice: boolean; voicePending: boolean }> {
@@ -1273,12 +1305,19 @@ function sign(payload) {
   return createHmac("sha256", SECRET).update(payload).digest("base64url");
 }
 
+function currentSessionVersion(name) {
+  const rec = loadUsers()[name];
+  return rec && Number(rec.sessionVersion) > 0 ? Number(rec.sessionVersion) : 0;
+}
+
 function issueSession(name, cookieName = COOKIE, ttl = TTL_MS, twoFactorAt = 0, initial = false) {
   // cookieName is mixed into the payload so a 2FA ticket can never be
   // replayed as a full session cookie (or vice versa). twoFactorAt = the most recent
   // 2FA completion time (a ".2fa:<epochMs>" suffix) — the probe re-verifies by GRACE_MS (remember me).
   // initial = the break-glass initial session (a ".init:1" suffix) — invalid as soon as the site has a user.
+  // ".sv:<n>" = the user's session generation: setUserPassword bumps it, revoking old sessions.
   const payload = String(Date.now() + ttl) + "." + cookieName + "." + name
+    + ".sv:" + currentSessionVersion(name)
     + (initial ? ".init:1" : "")
     + (twoFactorAt ? ".2fa:" + twoFactorAt : "");
   const body = Buffer.from(payload).toString("base64url");
@@ -1302,11 +1341,22 @@ function verifySession(token, cookieName = COOKIE) {
   let name = parts.slice(2).join(".");
   let twoFactorAt = 0;
   let initial = false;
+  let sessionVersion = 0;
   const m2fa = /\\.2fa:(\\d+)$/.exec(name);
   if (m2fa) { twoFactorAt = Number(m2fa[1]); name = name.slice(0, name.length - m2fa[0].length); }
   const minit = /\\.init:1$/.exec(name);
   if (minit) { initial = true; name = name.slice(0, name.length - minit[0].length); }
-  return { name, twoFactorAt, initial, expiry };
+  const msv = /\\.sv:(\\d+)$/.exec(name);
+  if (msv) { sessionVersion = Number(msv[1]); name = name.slice(0, name.length - msv[0].length); }
+  // Server-side revocation: a password change bumps sessionVersion; removed users
+  // (no record) are invalid too. Break-glass initial sessions are checked at the
+  // call site (valid only while the site has no real users).
+  if (!initial) {
+    const rec = loadUsers()[name];
+    if (!rec) return null;
+    if (Number(rec.sessionVersion || 0) !== sessionVersion) return null;
+  }
+  return { name, twoFactorAt, initial, expiry, sessionVersion };
 }
 
 function hostPolicy(host) {
@@ -1527,7 +1577,7 @@ function banState(account, ip) {
   const now = Date.now();
   const b = loadBrute();
   const acct = b.accounts[account];
-  const addr = b.ips[ip];
+  const addr = ip ? b.ips[ip] : undefined;
   const acctUntil = acct && acct.bannedUntil > now ? acct.bannedUntil : 0;
   const ipUntil = addr && addr.bannedUntil > now ? addr.bannedUntil : 0;
   return Math.max(acctUntil, ipUntil);
@@ -1536,8 +1586,11 @@ function recordFailure(account, ip, maxRetries = MAX_RETRIES) {
   const now = Date.now();
   const b = loadBrute();
   const acct = b.accounts[account] || (b.accounts[account] = { fails: [], strikes: 0, bannedUntil: 0 });
-  const addr = b.ips[ip] || (b.ips[ip] = { fails: [], strikes: 0, bannedUntil: 0 });
-  for (const t of [acct, addr]) {
+  // ip === null: the peer is an untrusted loopback hop (local gateway/tunnel) —
+  // attributing it to "127.0.0.1" would ban EVERY client. Account dimension only.
+  const targets = [acct];
+  if (ip) targets.push(b.ips[ip] || (b.ips[ip] = { fails: [], strikes: 0, bannedUntil: 0 }));
+  for (const t of targets) {
     t.fails = sweepFailures(t.fails, now);
     t.fails.push(now);
     if (t.fails.length >= maxRetries) {
@@ -1552,18 +1605,52 @@ function recordFailure(account, ip, maxRetries = MAX_RETRIES) {
 function clearFailures(account, ip) {
   const b = loadBrute();
   if (b.accounts[account]) b.accounts[account].fails = [];
-  if (b.ips[ip]) b.ips[ip].fails = [];
+  if (ip && b.ips[ip]) b.ips[ip].fails = [];
   saveBrute(b);
 }
 
-// Real client IP (for bans): socket loopback + TRUST_PROXY → take the last entry of X-Forwarded-For
-// (the real remote appended by nginx $proxy_add_x_forwarded_for); otherwise the socket address.
+// Real client IP (for bans): socket loopback + TRUST_PROXY → walk X-Forwarded-For from the right,
+// skipping loopback hops (the local tunnel/gateway appends its own 127.0.0.1), and take the first
+// non-loopback address. When every hop is loopback (or TRUST_PROXY is off and the peer is local),
+// return null: such a peer cannot be attributed, and using "127.0.0.1" as the key would ban every
+// client at once (a global login lockout). A null ip disables only the IP dimension; account bans
+// still apply.
 function clientIp(req) {
   const sock = String(req.socket.remoteAddress || "").replace(/^::ffff:/, "");
-  if (!TRUST_PROXY || (sock !== "127.0.0.1" && sock !== "::1")) return sock;
+  const isLoop = (v) => v === "127.0.0.1" || v === "::1" || v === "::ffff:127.0.0.1";
+  if (!TRUST_PROXY) return isLoop(sock) ? null : sock;
+  if (!isLoop(sock)) return sock;
   const xff = String(req.headers["x-forwarded-for"] || "").split(",").map((s) => s.trim()).filter(Boolean);
-  const last = xff[xff.length - 1];
-  return last || sock;
+  for (let i = xff.length - 1; i >= 0; i--) {
+    if (!isLoop(xff[i])) return xff[i];
+  }
+  return null;
+}
+
+// Request bodies are capped: an unauthenticated multi-GB POST through a public tunnel used to be
+// buffered in memory without a limit (DoS). 64KB covers every form here (encrypted biometric
+// payloads are ~10KB).
+const MAX_BODY_BYTES = 64 * 1024;
+function readFormBody(req, cb) {
+  let body = "";
+  let tooBig = false;
+  let done = false;
+  const finish = (b, big) => {
+    if (done) return;
+    done = true;
+    cb(b, big);
+  };
+  req.on("data", (c) => {
+    if (tooBig) return;
+    body += c;
+    if (body.length > MAX_BODY_BYTES) {
+      tooBig = true;
+      body = "";
+    }
+  });
+  req.on("error", () => finish(null, false));
+  req.on("aborted", () => finish(null, false));
+  req.on("end", () => finish(body, tooBig));
 }
 
 // —— login password transport: RSA-OAEP front-end encryption ————————
@@ -1575,12 +1662,29 @@ function clientIp(req) {
 // a captured ciphertext cannot be replayed.
 const rsaKeys = new Map();
 const RSA_TTL_MS = 5 * 60_000;
+// One RSA keypair is minted per RSA_TTL_MS and shared by every login-page render.
+// Generating a fresh 2048-bit pair per GET (~100ms of blocked event loop) was an
+// unauthenticated CPU-amplification DoS; keyIds stay single-use (only the public,
+// non-secret pair is reused).
+let sharedRsa = null;
+function sharedRsaPair() {
+  const now = Date.now();
+  if (!sharedRsa || sharedRsa.expires < now) {
+    const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    sharedRsa = {
+      privateKey,
+      publicKey: publicKey.export({ type: "spki", format: "der" }).toString("base64"),
+      expires: now + RSA_TTL_MS,
+    };
+  }
+  return sharedRsa;
+}
 function issueRsaKey() {
   cleanupRsaKeys();
-  const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const pair = sharedRsaPair();
   const keyId = randomBytes(8).toString("hex");
-  rsaKeys.set(keyId, { privateKey, expires: Date.now() + RSA_TTL_MS });
-  return { keyId, publicKey: publicKey.export({ type: "spki", format: "der" }).toString("base64") };
+  rsaKeys.set(keyId, { privateKey: pair.privateKey, expires: Date.now() + RSA_TTL_MS });
+  return { keyId, publicKey: pair.publicKey };
 }
 function cleanupRsaKeys() {
   const now = Date.now();
@@ -2082,7 +2186,7 @@ createServer((req, res) => {
       "Set-Cookie": [
         COOKIE + "=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0" + (SECURE ? "; Secure" : ""),
         COOKIE2 + "=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0" + (SECURE ? "; Secure" : ""),
-      ].join(", "),
+      ],
     });
     res.end();
     return;
@@ -2126,9 +2230,12 @@ createServer((req, res) => {
   }
 
   if (url.pathname === BASE + "/login" && req.method === "POST") {
-    let body = "";
-    req.on("data", (c) => (body += c));
-    req.on("end", () => {
+    readFormBody(req, (body, tooBig) => {
+      if (tooBig || body === null) {
+        res.writeHead(413, { "Content-Type": "text/plain" });
+        res.end("request body too large");
+        return;
+      }
       const params = new URLSearchParams(body);
       const name = params.get("username") || "";
       const next = params.get("next") || DEPLOY || "/";
@@ -2261,9 +2368,12 @@ createServer((req, res) => {
 
   // 2FA verify: POST /login/2fa, the body's method field disambiguates (default totp, backward compatible)
   if (url.pathname === BASE + "/login/2fa" && req.method === "POST") {
-    let body = "";
-    req.on("data", (c) => (body += c));
-    req.on("end", () => {
+    readFormBody(req, (body, tooBig) => {
+      if (tooBig || body === null) {
+        res.writeHead(413, { "Content-Type": "text/plain" });
+        res.end("request body too large");
+        return;
+      }
       const params = new URLSearchParams(body);
       const next = params.get("next") || DEPLOY || "/";
       const method = params.get("method") || "totp";
@@ -2496,9 +2606,12 @@ createServer((req, res) => {
   // POST /enroll: the hybrid-encrypted payload becomes the active template (on-site capture is a natural first verification:
   // the samples are the template, so the quality gate replaces first-verify). A successful cookie-path enrollment logs the user in (.2fa session).
   if (url.pathname === BASE + "/enroll" && req.method === "POST") {
-    let body = "";
-    req.on("data", (c) => (body += c));
-    req.on("end", () => {
+    readFormBody(req, (body, tooBig) => {
+      if (tooBig || body === null) {
+        res.writeHead(413, { "Content-Type": "text/plain" });
+        res.end("request body too large");
+        return;
+      }
       const params = new URLSearchParams(body);
       const next = params.get("next") || DEPLOY || "/";
       const remember = params.get("remember") === "1";

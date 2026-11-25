@@ -274,3 +274,88 @@ test("auth.server: two sites are isolated (users + ports)", { timeout: 40_000 },
   await st.auth.server.stop("bbb");
   await st.shutdown();
 });
+
+// ── DoS / ban-scope hardening ───────────────────────────────────────────────
+
+test("portal security: oversized login body → 413 (unauthenticated body-buffer DoS guard)", { timeout: 40_000 }, async () => {
+  const { createServiceTunnels } = await import("../src/index.ts");
+  const { configDir, cacheDir } = tempDirs();
+  mkdirSync(configDir, { recursive: true });
+  const st = createServiceTunnels({ configDir, cacheDir, guardian: false });
+  const res = await st.auth.server.start({ site: "bigb", port: 0, basePath: "/bigb", policy: "one_factor" });
+  await st.auth.addUser("alice", "pw", { site: "bigb", provider: "portal" });
+  try {
+    const body = `username=alice&password=${"x".repeat(70_000)}&next=%2F`;
+    const r = await new Promise((resolve, reject) => {
+      const req = request({
+        host: "127.0.0.1", port: res.port, path: "/bigb/login", method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded", "content-length": Buffer.byteLength(body) },
+      }, (res2) => {
+        let b = "";
+        res2.on("data", (c) => (b += c));
+        res2.on("end", () => resolve({ status: res2.statusCode, body: b }));
+      });
+      req.on("error", reject);
+      req.end(body);
+    });
+    assert.equal(r.status, 413, "body over 64KB is rejected before it is buffered");
+  } finally {
+    await st.auth.server.stop("bigb");
+    await st.shutdown();
+  }
+});
+
+test("portal security: loopback peer without trustProxy never creates a per-IP ban (no global lockout)", { timeout: 40_000 }, async () => {
+  const { createServiceTunnels } = await import("../src/index.ts");
+  const { configDir, cacheDir } = tempDirs();
+  mkdirSync(configDir, { recursive: true });
+  const st = createServiceTunnels({ configDir, cacheDir, guardian: false });
+  // No trustProxy: the portal sits behind the local nginx tunnel and only sees 127.0.0.1.
+  const res = await st.auth.server.start({ site: "bglo", port: 0, basePath: "/bglo", policy: "one_factor" });
+  await st.auth.addUser("alice", "pw", { site: "bglo", provider: "portal" });
+  try {
+    let last = null;
+    for (let i = 0; i < 6; i++) {
+      last = await helperPost("/bglo/login", res.port, { username: "alice", password: "bad", next: "/" }, { host: "app.example.com" });
+    }
+    assert.equal(last.status, 429, "the account dimension still locks after 5 failures");
+    const brute = JSON.parse(readFileSync(join(cacheDir, "tmp", "sites", "bglo", "portal", "brute.json"), "utf8"));
+    assert.deepEqual(Object.keys(brute.ips ?? {}), [], "loopback peers must not be keyed as an IP (that banned every client)");
+    assert.ok(brute.accounts.alice, "account failures are still recorded");
+  } finally {
+    await st.auth.server.stop("bglo");
+    await st.shutdown();
+  }
+});
+
+test("portal security: password change revokes outstanding sessions/tickets (session version)", { timeout: 40_000 }, async () => {
+  const { createServiceTunnels } = await import("../src/index.ts");
+  const { configDir, cacheDir } = tempDirs();
+  mkdirSync(configDir, { recursive: true });
+  const st = createServiceTunnels({ configDir, cacheDir, guardian: false });
+  const res = await st.auth.server.start({ site: "revk", port: 0, basePath: "/revk", policy: "one_factor" });
+  await st.auth.addUser("alice", "oldpw", { site: "revk", provider: "portal" });
+  try {
+    const login = await helperPost("/revk/login", res.port, { username: "alice", password: "oldpw", next: "/" }, { host: "app.example.com" });
+    assert.equal(login.status, 302);
+    const setCookie = [].concat(login.headers["set-cookie"] ?? []).find((c) => c.startsWith("st_portal_revk_session="));
+    assert.ok(setCookie, "login sets the session cookie");
+    const cookie = setCookie.split(";")[0];
+
+    const before = await helperGet("/revk/api/authz/auth-request", res.port, { host: "app.example.com", cookie });
+    assert.equal(before.status, 200, "session is valid before the password change");
+
+    await st.auth.setUserPassword("alice", "newpw", "portal", "revk");
+
+    const after = await helperGet("/revk/api/authz/auth-request", res.port, { host: "app.example.com", cookie });
+    assert.equal(after.status, 401, "the old session is revoked by the password change");
+
+    const oldPw = await helperPost("/revk/login", res.port, { username: "alice", password: "oldpw", next: "/" }, { host: "app.example.com" });
+    assert.equal(oldPw.status, 401);
+    const newPw = await helperPost("/revk/login", res.port, { username: "alice", password: "newpw", next: "/" }, { host: "app.example.com" });
+    assert.equal(newPw.status, 302, "the new password still signs in");
+  } finally {
+    await st.auth.server.stop("revk");
+    await st.shutdown();
+  }
+});
