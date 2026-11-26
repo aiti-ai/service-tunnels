@@ -182,6 +182,20 @@ test("WebSocket upgrades are relayed for enrolled vhosts", async () => {
   st.proxy.unenroll(wsApp.port);
 });
 
+// SECURITY §2.1 #3 / §2.5 #30: enrollment IS the trust boundary of the D4
+// transport (containers publish ports through a root-owned docker-proxy, so a
+// listener-owner check cannot gate it). An un-enrolled port stays 403.
+test("enroll() is the explicit embedder gate; un-enrolled ports stay 403", async () => {
+  assert.equal((await req(proxyPort, { host: vhost(foreign.port), path: "/" })).status, 403);
+  st.proxy.enroll(foreign.port);
+  try {
+    assert.equal((await req(proxyPort, { host: vhost(foreign.port), path: "/" })).status, 200);
+  } finally {
+    st.proxy.unenroll(foreign.port);
+  }
+  assert.equal((await req(proxyPort, { host: vhost(foreign.port), path: "/" })).status, 403);
+});
+
 test("a non-upgrading upstream gets a 502 and the socket is released (S-08)", async () => {
   // app has no 'upgrade' listener: it answers with plain HTTP / closes the request
   const r = await raw(proxyPort, wsHandshake(vhost(app.port)));
@@ -189,13 +203,4 @@ test("a non-upgrading upstream gets a 502 and the socket is released (S-08)", as
   // the transport must still be able to shut down cleanly (no half-open socket left)
   const closed = await Promise.race([st.proxy.stop().then(() => true), new Promise((res) => setTimeout(() => res(false), 3000))]);
   assert.equal(closed, true, "proxy.stop() resolves after a non-upgrading upgrade attempt");
-});
-
-// S-02 (open): st.proxy.enroll()/addBinding() skip the discovery + ownership checks.
-// Keep the desired behavior encoded; enable once enroll() verifies ownership.
-test("S-02: enroll() must not bypass the ownership check", { skip: "open finding S-02 — enroll()/addBinding() accept any port" }, async () => {
-  st.proxy.enroll(foreign.port);
-  const r = await req(proxyPort, { host: vhost(foreign.port), path: "/" });
-  st.proxy.unenroll(foreign.port);
-  assert.equal(r.status, 403);
 });

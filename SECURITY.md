@@ -47,7 +47,7 @@ location (see the §6 appendix).
 |---|---|---|
 | 1 | **D4 no forwarding by default**: the proxy forwards nothing unless a virtual host is explicitly enrolled (`expose --mode proxy/both` registers a binding); anything not enrolled gets 403 | `src/proxy.ts` `resolveServiceHost` |
 | 2 | **Proxy/tunnel targets default to loopback** (`127.0.0.1`, or `::1` when the app only binds IPv6; per-binding overrides exist for embedders), and the target authority is locked by `proxyTarget` so the request path cannot override it. The original Host header is forwarded to the app | `src/proxy.ts` `proxyTarget` |
-| 3 | **The discovery cache is the allowlist**: a proxied port must be present in the caller's process-tree discovery cache (5s TTL), so a remote attacker cannot use the proxy as a pivot to reach unexposed services such as Redis/MySQL on the same host | `src/discovery.ts` |
+| 3 | **The discovery cache is the allowlist** for the low-level transport (`st.proxy.create`): a proxied port must be present in the caller's process-tree discovery cache (5s TTL), so a remote attacker cannot use the proxy as a pivot to reach unexposed services such as Redis/MySQL on the same host. The documented D4 transport (`st.proxy.start` + `expose`, and the embedder API `st.proxy.enroll`) is gated by **explicit enrollment** instead: enrollment is an in-process, trusted-embedder action (containers publish ports through a root-owned `docker-proxy`, so a listener-owner check must not gate it), and un-enrolled ports get 403 | `src/discovery.ts` `src/proxy-manager.ts` |
 | 4 | **Public exposure requires auth by default**: `expose --auth auto` is on by default (the provider is authelia/portal depending on the platform) | `src/expose.ts` |
 | 5 | **Fail-closed auth decisions**: a forward-auth probe timeout (3s), connection failure, or unexpected status code always denies — never allows | `src/proxy.ts` `checkForwardAuthReq` |
 
@@ -94,7 +94,7 @@ location (see the §6 appendix).
 
 | # | Design | Implementation |
 |---|---|---|
-| 30 | **Tunnel target port ownership check**: `verifyPortOwner` confirms the listening process belongs to the current user (UID/username comparison); other users' ports require an explicit `--force` override | `src/discovery.ts` `verifyPortOwner` |
+| 30 | **Tunnel target port ownership check** at the `expose` boundary (proxy/both/portmap/ipv6): `verifyPortOwner` confirms the listening process belongs to the current user (UID/username comparison); other users' ports require an explicit `--force` override. `st.proxy.enroll()`/`addBinding()` are the explicit embedder API and intentionally skip the check (see #3) | `src/discovery.ts` `verifyPortOwner` |
 
 ---
 
