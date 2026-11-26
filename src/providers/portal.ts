@@ -720,13 +720,18 @@ export class PortalAuthProvider implements AuthProvider, UserManager, BiometricM
     // admin was removed entirely; addUser is the only entry point for real users.
     const wasEmpty = !existsSync(this.#usersFile);
     const rows = await this.#readDb();
-    const isNew = !rows.has(name);
+    const prev = rows.get(name);
+    const isNew = !prev;
     const salt = randomBytes(16).toString("hex");
     rows.set(name, {
       displayName: displayName ?? name,
       salt,
       hash: hashPassword(password, salt),
-      sessionVersion: 0,
+      // addUser doubles as an update entry point (CLI `auth user add <existing>`): a
+      // password rewrite must revoke every outstanding session/ticket exactly like
+      // setUserPassword does. Resetting to 0 would silently re-validate sessions
+      // issued before an earlier password change (session resurrection).
+      sessionVersion: (Number(prev?.sessionVersion) || 0) + (isNew ? 0 : 1),
     });
     await this.#writeDb(rows);
     if (wasEmpty && rows.size > 0) {

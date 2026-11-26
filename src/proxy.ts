@@ -739,6 +739,21 @@ function pipeUpgrade(
   head: Buffer,
   host = "127.0.0.1",
 ): void {
+  // The client socket must be answered exactly once. An upstream that answers
+  // with plain HTTP, or closes without ever emitting `upgrade`, used to leave the
+  // client hanging on zero bytes AND leak a half-open socket (ProxyManager.stop()
+  // then never completed). Any non-upgrade outcome now yields a 502 + destroy.
+  let settled = false;
+  const fail = () => {
+    if (settled) return;
+    settled = true;
+    try {
+      // Flush the response before closing (destroy() right after write can truncate).
+      socket.write("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n", () => {
+        try { socket.destroy(); } catch { /* already gone */ }
+      });
+    } catch { try { socket.destroy(); } catch { /* already gone */ } }
+  };
   const proxyReq = httpRequest({
     host: unbracketHost(host),
     port,
@@ -747,6 +762,8 @@ function pipeUpgrade(
     headers: { ...req.headers },
   });
   proxyReq.on("upgrade", (proxyRes: IncomingMessage, proxySocket: Socket, proxyHead: Buffer) => {
+    if (settled) { proxySocket.destroy(); return; }
+    settled = true;
     socket.write(
       `HTTP/1.1 101 Switching Protocols\r\n` +
         Object.entries(proxyRes.headers)
@@ -757,10 +774,12 @@ function pipeUpgrade(
     if (proxyHead.length) socket.write(proxyHead);
     socket.pipe(proxySocket).pipe(socket);
   });
-  proxyReq.on("error", () => {
-    socket.write("HTTP/1.1 502 Bad Gateway\r\n\r\n");
-    socket.destroy();
-  });
+  // The upstream answered with a normal response instead of switching protocols.
+  proxyReq.on("response", (r: IncomingMessage) => { r.resume(); fail(); });
+  proxyReq.on("error", fail);
+  // Closed/aborted upstream without `upgrade` (e.g. a server without an upgrade
+  // listener destroys the socket) — nothing else will fire.
+  proxyReq.on("close", fail);
   proxyReq.end(head.length ? head : undefined);
 }
 

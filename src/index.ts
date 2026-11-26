@@ -620,8 +620,11 @@ function resolveUserTargets(
 export function createServiceTunnels(opts: ServiceTunnelsOptions = {}): ServiceTunnels {
   const dirs = resolveDirs(opts);
   // Hardening: the cache holds password hashes, session secrets and tunnel
-  // tokens — make the whole tree unreadable to other users (umask may be 022).
+  // tokens, the config dir holds the user db, the initial (break-glass)
+  // credentials and the provider config — make both trees unreadable to other
+  // users (umask may be 022).
   hardenDir(dirs.cacheDir, true);
+  hardenDir(dirs.configDir, true);
   const file = readConfigFile(dirs.configDir);
   ensureMarker(opts.marker);
   // PID registration: framework processes register here; the guardian reads
