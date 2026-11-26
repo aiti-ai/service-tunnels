@@ -185,6 +185,9 @@ export type SiteResolver = (
 export interface ProxyOptions {
   /** Listen port (default 4180; 0 = random). */
   port?: number;
+  /** Max concurrent client sockets (default 1024). The proxy is the LAN-facing
+   *  surface, so unbounded idle/slow connections are a cheap DoS. */
+  maxConnections?: number;
   /** Local app upstream address (127.0.0.1 default; "::1" for IPv6-loopback-
    *  only apps). Forwarded into every pipe/forward decision. */
   targetHost?: string;
@@ -1004,6 +1007,10 @@ export function createProxyServer(opts: ProxyOptions): Server {
     })();
   });
 
+  // Slowloris hardening: bound concurrent sockets and the header window (the
+  // request-body window stays Node's default so large uploads keep working).
+  server.maxConnections = opts.maxConnections ?? 1024;
+  server.headersTimeout = 30_000;
   server.listen(port);
   return server;
 }

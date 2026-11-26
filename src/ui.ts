@@ -298,6 +298,12 @@ export async function startUi(st: ServiceTunnels, opts: UiServerOptions = {}): P
   const csrfToken = randomBytes(32).toString("hex");
   const allowedHosts = (opts.allowedHosts ?? []).map((h) => h.replace(/:\d+$/, "").toLowerCase()).filter(Boolean);
   const server = createServer();
+  // Slow-client hardening: the UI only serves small JSON/HTML. Bound the
+  // header/body windows and the socket count (Node defaults: headers 60s,
+  // request 300s, unlimited sockets — a slow client can park sockets for minutes).
+  server.headersTimeout = 20_000;
+  server.requestTimeout = 60_000;
+  server.maxConnections = 128;
   const actualPort = await new Promise<number>((resolve, reject) => {
     // Without an allowlist bind IPv4 loopback only (secure default); with one (remote access) prefer
     // dual-stack "::" so IPv6 clients can connect — falling back to 0.0.0.0 on IPv4-only hosts.
