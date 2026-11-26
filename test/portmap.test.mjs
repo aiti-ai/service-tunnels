@@ -514,7 +514,9 @@ test('expose mode="portmap" + auth: IP-direct hits the portal gate (302 login), 
   } finally {
     await new Promise((res) => app.close(res));
     await igd.close();
-    try { await st.proxy.stop(); } catch { /* best effort */ }
+    // shutdown (not just proxy.stop): the portal provider is a spawned helper and
+    // must not outlive the test (leaked loopback auth servers accumulated per run).
+    try { await st.shutdown(); } catch { /* best effort */ }
     rmSync(base, { recursive: true, force: true });
   }
 });
@@ -851,7 +853,9 @@ test("F11: expose result carries method + sshRouter (daemon restore needs them)"
   } finally {
     await new Promise((res) => app.close(res));
     await igd.close();
-    try { await st.proxy.stop(); } catch { /* best effort */ }
+    // shutdown (not just proxy.stop): the portal provider is a spawned helper and
+    // must not outlive the test (leaked loopback auth servers accumulated per run).
+    try { await st.shutdown(); } catch { /* best effort */ }
     rmSync(base, { recursive: true, force: true });
   }
 });
