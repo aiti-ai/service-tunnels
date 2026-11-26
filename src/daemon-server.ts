@@ -12,7 +12,7 @@
  */
 import { createServer, type Socket } from "net";
 import { existsSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "fs";
-import { join } from "path";
+import { join, resolve, sep } from "path";
 import { spawn } from "child_process";
 import { homedir } from "os";
 import { randomBytes } from "crypto";
@@ -943,14 +943,25 @@ const methods = new Map<string, Handler>([
       let lock: Record<string, unknown> | null = null;
       try { lock = JSON.parse(readFileSync(join(base, "lock.json"), "utf8")) as Record<string, unknown>; } catch { lock = null; }
       if (!lock?.port) return { stopped: false, error: "no active assistant run" };
+      // The lock file is data, not a capability: a runDir outside the assistant
+      // tree would turn upgrade.stop into "read any file as the token and POST
+      // it to any local port". Contain it (and sanity-check the port).
+      const port = Number(lock?.port);
+      if (!Number.isInteger(port) || port < 1 || port > 65535) return { stopped: false, error: "invalid assistant port" };
+      const runDir = String(lock?.runDir ?? "");
+      const resolvedBase = resolve(base);
+      const resolvedRun = resolve(runDir || ".");
+      if (!runDir || (resolvedRun !== resolvedBase && !resolvedRun.startsWith(resolvedBase + sep))) {
+        return { stopped: false, error: "lock runDir is outside the assistant dir" };
+      }
       const token = (() => {
-        try { return readFileSync(join(String(lock?.runDir ?? ""), ".assistant-token"), "utf8").trim(); } catch { return ""; }
+        try { return readFileSync(join(resolvedRun, ".assistant-token"), "utf8").trim(); } catch { return ""; }
       })();
       if (!token) return { stopped: false, error: "assistant token missing (stale lock?)" };
       try {
         const ctl = new AbortController();
         const t = setTimeout(() => ctl.abort(), 8000);
-        const res = await fetch(`http://127.0.0.1:${Number(lock?.port)}/shutdown`, {
+        const res = await fetch(`http://127.0.0.1:${port}/shutdown`, {
           method: "POST",
           headers: { "x-assistant-token": token },
           signal: ctl.signal,
@@ -982,18 +993,30 @@ const methods = new Map<string, Handler>([
 ]);
 
 /** Newline-delimited JSON-RPC over a unix socket. */
+const MAX_IPC_LINE = 16 * 1024 * 1024; // mirrors the Windows TCP body cap
 function serveSocket(socket: Socket): void {
   socket.setEncoding("utf8");
   let buf = "";
+  const refuse = () => {
+    socket.write(`${JSON.stringify({ id: null, error: "request body too large" })}\n`);
+    socket.destroy();
+    buf = "";
+  };
   socket.on("data", (chunk: string) => {
     buf += chunk;
     let nl = buf.indexOf("\n");
     while (nl >= 0) {
       const line = buf.slice(0, nl).trim();
       buf = buf.slice(nl + 1);
+      // A line above the cap can never be a valid request: refuse before
+      // JSON.parse (a 20MB line used to be buffered + parsed, ~200MB RSS spike).
+      if (line.length > MAX_IPC_LINE) return refuse();
       if (line) void handleLine(socket, line);
       nl = buf.indexOf("\n");
     }
+    // Unterminated remainder: bound it so a client cannot grow the buffer
+    // indefinitely (there is no HTTP layer here to enforce Content-Length).
+    if (buf.length > MAX_IPC_LINE) refuse();
   });
   socket.on("error", () => socket.destroy());
 }
