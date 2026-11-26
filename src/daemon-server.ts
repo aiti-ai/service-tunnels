@@ -998,8 +998,9 @@ function serveSocket(socket: Socket): void {
   socket.setEncoding("utf8");
   let buf = "";
   const refuse = () => {
-    socket.write(`${JSON.stringify({ id: null, error: "request body too large" })}\n`);
-    socket.destroy();
+    // end() flushes the reply before closing; write()+destroy() can lose it on
+    // platforms where the peer gets an RST (observed on macOS).
+    try { socket.end(`${JSON.stringify({ id: null, error: "request body too large" })}\n`); } catch { /* peer gone */ }
     buf = "";
   };
   socket.on("data", (chunk: string) => {
