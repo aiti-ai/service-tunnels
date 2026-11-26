@@ -6,6 +6,7 @@ import { dirname, join } from "path";
 import { connect } from "net";
 import type { AuthProvider, AuthPolicy, ProviderContext, AuthProviderStatus, AuthToken, TokenManager } from "../auth-provider.ts";
 import { spawnNode } from "../spawn-node.ts";
+import { serialize } from "../file-mutex.ts";
 
 /**
  * token provider — Bearer-token auth for tunnel API requests (machine clients).
@@ -283,6 +284,17 @@ export class TokenAuthProvider implements AuthProvider, TokenManager {
     await fsp.rename(file, this.#tokensFile);
   }
 
+  /** Serialized tokens.json mutation (see file-mutex: concurrent creates used
+   *  to read the same base state and silently drop each other's tokens). */
+  async #mutate<T>(fn: (rows: Map<string, TokenRecord>) => Promise<T> | T): Promise<T> {
+    return serialize(this.#tokensFile, async () => {
+      const rows = await this.#readDb();
+      const out = await fn(rows);
+      await this.#writeDb(rows);
+      return out;
+    });
+  }
+
   /** Expired tokens are pruned lazily from the db (filtered and removed on read). */
   async #sweepExpired(rows: Map<string, TokenRecord>): Promise<boolean> {
     const now = Date.now();
@@ -297,45 +309,47 @@ export class TokenAuthProvider implements AuthProvider, TokenManager {
   }
 
   async listTokens(): Promise<AuthToken[]> {
-    const rows = await this.#readDb();
-    if (await this.#sweepExpired(rows)) await this.#writeDb(rows);
-    return [...rows.values()]
-      .sort((a, b) => a.createdAt - b.createdAt)
-      .map((rec) => ({ id: rec.id, description: rec.description, createdAt: rec.createdAt, expiresAt: rec.expiresAt }));
+    return serialize(this.#tokensFile, async () => {
+      const rows = await this.#readDb();
+      if (await this.#sweepExpired(rows)) await this.#writeDb(rows);
+      return [...rows.values()]
+        .sort((a, b) => a.createdAt - b.createdAt)
+        .map((rec) => ({ id: rec.id, description: rec.description, createdAt: rec.createdAt, expiresAt: rec.expiresAt }));
+    });
   }
 
   async createToken(opts?: { description?: string; expiresAt?: number | null }): Promise<AuthToken> {
-    const rows = await this.#readDb();
-    await this.#sweepExpired(rows);
-    const token = generateToken();
-    const id = randomBytes(8).toString("hex");
     const expiresAt = opts?.expiresAt === undefined || opts.expiresAt === null ? null : opts.expiresAt;
     if (expiresAt !== null && (!Number.isFinite(expiresAt) || expiresAt <= Date.now())) {
       throw new Error("token expiresAt must be a future epoch-ms timestamp (or null for never)");
     }
-    rows.set(id, {
-      id,
-      description: (opts?.description ?? "").trim().slice(0, 256),
-      createdAt: Date.now(),
-      expiresAt,
-      hash: hashToken(token),
+    return this.#mutate(async (rows) => {
+      await this.#sweepExpired(rows);
+      const token = generateToken();
+      const id = randomBytes(8).toString("hex");
+      rows.set(id, {
+        id,
+        description: (opts?.description ?? "").trim().slice(0, 256),
+        createdAt: Date.now(),
+        expiresAt,
+        hash: hashToken(token),
+      });
+      this.#ctx.log(`token: created ${id}${expiresAt ? ` (expires ${new Date(expiresAt).toISOString()})` : " (never expires)"}`);
+      return {
+        id,
+        description: rows.get(id)!.description,
+        createdAt: rows.get(id)!.createdAt,
+        expiresAt,
+        token, // the raw token is returned only once
+      };
     });
-    await this.#writeDb(rows);
-    this.#ctx.log(`token: created ${id}${expiresAt ? ` (expires ${new Date(expiresAt).toISOString()})` : " (never expires)"}`);
-    return {
-      id,
-      description: rows.get(id)!.description,
-      createdAt: rows.get(id)!.createdAt,
-      expiresAt,
-      token, // the raw token is returned only once
-    };
   }
 
   async revokeToken(id: string): Promise<void> {
     if (!/^[a-f0-9]{16}$/.test(id)) throw new Error(`invalid token id ${JSON.stringify(id)}`);
-    const rows = await this.#readDb();
-    if (!rows.delete(id)) throw new Error(`token ${id} not registered`);
-    await this.#writeDb(rows);
+    await this.#mutate(async (rows) => {
+      if (!rows.delete(id)) throw new Error(`token ${id} not registered`);
+    });
     this.#ctx.log(`token: revoked ${id}`);
   }
 }
@@ -450,3 +464,4 @@ createServer((req, res) => {
   mkdirSync(file.includes("/") ? file.slice(0, file.lastIndexOf("/")) : ".", { recursive: true });
   writeFileSync(file, script, "utf8");
 }
+

@@ -830,8 +830,14 @@ test("portal biometric face: full login flow (challenge nonce, RSA payload, thre
     const probe = await get("/portal/api/authz/auth-request", port, { cookie: `st_portal_session=${token}`, ...APP });
     assert.equal(probe.status, 200);
 
+    // 2b) the ticket that completed a login is single-use: the remaining attempts
+    //     (nonce replay / missing blink / lockout) need a fresh login ticket.
+    const relog = await postForm("/portal/login", port, { username: "dana", password: "dana-pw", next: "/app" }, APP);
+    const ticket2 = String(relog.headers["set-cookie"]).match(/st_portal_2fa=([^;]+)/)?.[1];
+    assert.ok(ticket2, "fresh 2FA ticket after the consumed one");
+
     // 3) nonce single use: replaying the same payload → 401 (new ticket + new RSA key)
-    const step2 = await get("/portal/login/2fa?m=face&next=%2Fapp", port, { cookie: `st_portal_2fa=${ticket}`, ...APP });
+    const step2 = await get("/portal/login/2fa?m=face&next=%2Fapp", port, { cookie: `st_portal_2fa=${ticket2}`, ...APP });
     assert.equal(step2.status, 200);
     const nonce2 = /NONCE="([0-9a-f]+)"/.exec(step2.body)?.[1];
     const pub2 = /PUB="([^"]+)"/.exec(step2.body)?.[1];
@@ -839,42 +845,42 @@ test("portal biometric face: full login flow (challenge nonce, RSA payload, thre
     const replay = await postForm("/portal/login/2fa", port, {
       method: "face", next: "/app", keyId: kid2,
       ...encryptWith(pub2, { nonce, vectors: [jitterVec(face)], blinked: true }), // the old nonce
-    }, { cookie: `st_portal_2fa=${ticket}`, ...APP });
+    }, { cookie: `st_portal_2fa=${ticket2}`, ...APP });
     assert.equal(replay.status, 401, "old nonce is consumed/expired");
 
     // 4) missing blink assertion → 401
-    const step3 = await get("/portal/login/2fa?m=face&next=%2Fapp", port, { cookie: `st_portal_2fa=${ticket}`, ...APP });
+    const step3 = await get("/portal/login/2fa?m=face&next=%2Fapp", port, { cookie: `st_portal_2fa=${ticket2}`, ...APP });
     const nonce3 = /NONCE="([0-9a-f]+)"/.exec(step3.body)?.[1];
     const pub3 = /PUB="([^"]+)"/.exec(step3.body)?.[1];
     const kid3 = /KEY_ID="([^"]+)"/.exec(step3.body)?.[1];
     const noBlink = await postForm("/portal/login/2fa", port, {
       method: "face", next: "/app", keyId: kid3,
       ...encryptWith(pub3, { nonce: nonce3, vectors: [jitterVec(face)], blinked: false }),
-    }, { cookie: `st_portal_2fa=${ticket}`, ...APP });
+    }, { cookie: `st_portal_2fa=${ticket2}`, ...APP });
     assert.equal(noBlink.status, 401);
 
     // 5) biometric lockout: replay/noBlink already counted 2 failures — the 3rd failure bans,
     //    the 4th is 429 (stricter than the password's 5: the bio-face key counts separately)
     {
-      const s = await get("/portal/login/2fa?m=face&next=%2Fapp", port, { cookie: `st_portal_2fa=${ticket}`, ...APP });
+      const s = await get("/portal/login/2fa?m=face&next=%2Fapp", port, { cookie: `st_portal_2fa=${ticket2}`, ...APP });
       const n = /NONCE="([0-9a-f]+)"/.exec(s.body)?.[1];
       const p = /PUB="([^"]+)"/.exec(s.body)?.[1];
       const k = /KEY_ID="([^"]+)"/.exec(s.body)?.[1];
       const bad = await postForm("/portal/login/2fa", port, {
         method: "face", next: "/app", keyId: k,
         ...encryptWith(p, { nonce: n, vectors: [synthVec(9999)], blinked: true }),
-      }, { cookie: `st_portal_2fa=${ticket}`, ...APP });
+      }, { cookie: `st_portal_2fa=${ticket2}`, ...APP });
       assert.equal(bad.status, 401, "3rd bio failure → 401 (ban armed)");
       assert.match(bad.body, /Face not recognized/);
     }
-    const s4 = await get("/portal/login/2fa?m=face&next=%2Fapp", port, { cookie: `st_portal_2fa=${ticket}`, ...APP });
+    const s4 = await get("/portal/login/2fa?m=face&next=%2Fapp", port, { cookie: `st_portal_2fa=${ticket2}`, ...APP });
     const n4 = /NONCE="([0-9a-f]+)"/.exec(s4.body)?.[1];
     const p4 = /PUB="([^"]+)"/.exec(s4.body)?.[1];
     const k4 = /KEY_ID="([^"]+)"/.exec(s4.body)?.[1];
     const locked = await postForm("/portal/login/2fa", port, {
       method: "face", next: "/app", keyId: k4,
       ...encryptWith(p4, { nonce: n4, vectors: [jitterVec(face)], blinked: true }),
-    }, { cookie: `st_portal_2fa=${ticket}`, ...APP });
+    }, { cookie: `st_portal_2fa=${ticket2}`, ...APP });
     assert.equal(locked.status, 429, "3 bio failures → locked");
     assert.ok(locked.headers["retry-after"]);
     assert.deepEqual(errs, [], "server stderr must stay clean");

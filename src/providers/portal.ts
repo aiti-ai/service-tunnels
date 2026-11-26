@@ -6,6 +6,7 @@ import { fileURLToPath } from "url";
 import { randomBytes, randomUUID, scryptSync, createHmac, timingSafeEqual, createHash } from "crypto";
 import { connect } from "net";
 import { validateUserName } from "../validation.ts";
+import { serialize } from "../file-mutex.ts";
 import { spawnNode } from "../spawn-node.ts";
 import { download as justgetDownload } from "../vendor/justget/justget.mjs";
 import type { AuthProvider, AuthPolicy, ProviderContext, AuthProviderStatus, AuthUser, UserManager, BiometricManager } from "../auth-provider.ts";
@@ -701,6 +702,19 @@ export class PortalAuthProvider implements AuthProvider, UserManager, BiometricM
     await this.#restart();
   }
 
+  /** Serialized users.json mutation: the read happens INSIDE the lock and the
+   *  write is issued once at the end, so concurrent callers cannot lose each
+   *  other's entries (each `addUser`/`totp*` used to be an unserialized
+   *  read-modify-write). */
+  async #mutate<T>(fn: (rows: Map<string, PortalUserRecord>) => Promise<T> | T): Promise<T> {
+    return serialize(this.#usersFile, async () => {
+      const rows = await this.#readDb();
+      const out = await fn(rows);
+      await this.#writeDb(rows);
+      return out;
+    });
+  }
+
   async listUsers(): Promise<AuthUser[]> {
     const rows = await this.#readDb();
     const tpl = await this.#readTemplates();
@@ -715,71 +729,71 @@ export class PortalAuthProvider implements AuthProvider, UserManager, BiometricM
     // users.json is JSON (escaping-safe), but the name is also used as a
     // cookie subject + otpauth label — keep the same charset gate everywhere.
     validateUserName(name);
-    // 0→1 transition detection: users.json does not exist yet (the site has no real users) → this is the first real user
-    // being created, so the break-glass credential file is invalidated at the same time (no plaintext password left behind). Note: bootstrap
-    // admin was removed entirely; addUser is the only entry point for real users.
-    const wasEmpty = !existsSync(this.#usersFile);
-    const rows = await this.#readDb();
-    const prev = rows.get(name);
-    const isNew = !prev;
-    const salt = randomBytes(16).toString("hex");
-    rows.set(name, {
-      displayName: displayName ?? name,
-      salt,
-      hash: hashPassword(password, salt),
-      // addUser doubles as an update entry point (CLI `auth user add <existing>`): a
-      // password rewrite must revoke every outstanding session/ticket exactly like
-      // setUserPassword does. Resetting to 0 would silently re-validate sessions
-      // issued before an earlier password change (session resurrection).
-      sessionVersion: (Number(prev?.sessionVersion) || 0) + (isNew ? 0 : 1),
-    });
-    await this.#writeDb(rows);
-    if (wasEmpty && rows.size > 0) {
-      const credFile = join(this.#ctx.configDir, "initial-user.txt");
-      try {
-        if (existsSync(credFile)) {
-          rmSync(credFile);
-          this.#ctx.log(`portal: break-glass credentials cleaned (${credFile}) — first real user created`);
+    await this.#mutate((rows) => {
+      // 0→1 transition detection: users.json does not exist yet (the site has no real users) → this is the first real user
+      // being created, so the break-glass credential file is invalidated at the same time (no plaintext password left behind). Note: bootstrap
+      // admin was removed entirely; addUser is the only entry point for real users.
+      const wasEmpty = !existsSync(this.#usersFile);
+      const prev = rows.get(name);
+      const isNew = !prev;
+      const salt = randomBytes(16).toString("hex");
+      rows.set(name, {
+        displayName: displayName ?? name,
+        salt,
+        hash: hashPassword(password, salt),
+        // addUser doubles as an update entry point (CLI `auth user add <existing>`): a
+        // password rewrite must revoke every outstanding session/ticket exactly like
+        // setUserPassword does. Resetting to 0 would silently re-validate sessions
+        // issued before an earlier password change (session resurrection).
+        sessionVersion: (Number(prev?.sessionVersion) || 0) + (isNew ? 0 : 1),
+      });
+      if (wasEmpty && rows.size > 0) {
+        const credFile = join(this.#ctx.configDir, "initial-user.txt");
+        try {
+          if (existsSync(credFile)) {
+            rmSync(credFile);
+            this.#ctx.log(`portal: break-glass credentials cleaned (${credFile}) — first real user created`);
+          }
+        } catch {
+          // best-effort — a cleanup failure does not affect user creation
         }
-      } catch {
-        // best-effort — a cleanup failure does not affect user creation
       }
-    }
-    this.#ctx.log(`portal: user ${name} ${isNew ? "added" : "updated"}`);
+      this.#ctx.log(`portal: user ${name} ${isNew ? "added" : "updated"}`);
+    });
   }
 
   async setUserPassword(name: string, password: string): Promise<void> {
     validateUserName(name);
-    const rows = await this.#readDb();
-    const rec = rows.get(name);
-    if (!rec) throw new Error(`user ${name} not registered`);
-    rec.salt = randomBytes(16).toString("hex");
-    rec.hash = hashPassword(password, rec.salt);
-    // Revoke every outstanding session/ticket for this user (stateless HMAC tokens
-    // cannot be recalled individually — the version check in the server script is the
-    // server-side revocation mechanism).
-    rec.sessionVersion = (rec.sessionVersion ?? 0) + 1;
-    await this.#writeDb(rows);
-    this.#ctx.log(`portal: password updated for ${name} (sessions revoked)`);
+    await this.#mutate((rows) => {
+      const rec = rows.get(name);
+      if (!rec) throw new Error(`user ${name} not registered`);
+      rec.salt = randomBytes(16).toString("hex");
+      rec.hash = hashPassword(password, rec.salt);
+      // Revoke every outstanding session/ticket for this user (stateless HMAC tokens
+      // cannot be recalled individually — the version check in the server script is the
+      // server-side revocation mechanism).
+      rec.sessionVersion = (rec.sessionVersion ?? 0) + 1;
+      this.#ctx.log(`portal: password updated for ${name} (sessions revoked)`);
+    });
   }
 
   async setDisplayName(name: string, displayName: string): Promise<void> {
     validateUserName(name);
     const dn = displayName.trim();
     if (!dn || dn.length > 64) throw new Error("displayName required (max 64 chars)");
-    const rows = await this.#readDb();
-    const rec = rows.get(name);
-    if (!rec) throw new Error(`user ${name} not registered`);
-    rec.displayName = dn;
-    await this.#writeDb(rows);
+    await this.#mutate((rows) => {
+      const rec = rows.get(name);
+      if (!rec) throw new Error(`user ${name} not registered`);
+      rec.displayName = dn;
+    });
     this.#ctx.log(`portal: displayName updated for ${name}`);
   }
 
   async removeUser(name: string): Promise<void> {
     validateUserName(name);
-    const rows = await this.#readDb();
-    if (!rows.delete(name)) throw new Error(`user ${name} not registered`);
-    await this.#writeDb(rows);
+    await this.#mutate((rows) => {
+      if (!rows.delete(name)) throw new Error(`user ${name} not registered`);
+    });
     // Biometric templates follow the user on delete (templates.json is cleared too, avoiding orphan vectors)
     const tpl = await this.#readTemplates();
     if (tpl[name]) {
@@ -937,15 +951,15 @@ export class PortalAuthProvider implements AuthProvider, UserManager, BiometricM
    *  `label` is the identifier shown in authenticator apps (account@issuer); it defaults to
    *  defaultTotpLabel(). It is display-only (verification only looks at the secret) and may be customized freely. */
   async totpEnroll(name: string, label?: string): Promise<{ secret: string; otpauthUrl: string; label: string }> {
-    const rows = await this.#readDb();
-    const rec = rows.get(name);
-    if (!rec) throw new Error(`user ${name} not registered`);
     const secret = base32Encode(randomBytes(20));
-    // Pending until the user proves they hold the secret (first TOTP code) —
-    // the existing totpSecret (if any) stays enforced meanwhile, so a caller
-    // of the management API cannot silently take over a user's 2FA.
-    rec.totpPending = secret;
-    await this.#writeDb(rows);
+    await this.#mutate((rows) => {
+      const rec = rows.get(name);
+      if (!rec) throw new Error(`user ${name} not registered`);
+      // Pending until the user proves they hold the secret (first TOTP code) —
+      // the existing totpSecret (if any) stays enforced meanwhile, so a caller
+      // of the management API cannot silently take over a user's 2FA.
+      rec.totpPending = secret;
+    });
     const finalLabel = (label ?? "").trim() || this.defaultTotpLabel(name);
     // issuer = the host part (after the last @); authenticators group/display by issuer
     const issuer = finalLabel.includes("@") ? finalLabel.slice(finalLabel.lastIndexOf("@") + 1) : finalLabel;
@@ -959,12 +973,12 @@ export class PortalAuthProvider implements AuthProvider, UserManager, BiometricM
 
   /** Disable TOTP for a user. */
   async totpDisable(name: string): Promise<void> {
-    const rows = await this.#readDb();
-    const rec = rows.get(name);
-    if (!rec) throw new Error(`user ${name} not registered`);
-    if (!rec.totpSecret) throw new Error(`user ${name} has no TOTP enrolled`);
-    delete rec.totpSecret;
-    await this.#writeDb(rows);
+    await this.#mutate((rows) => {
+      const rec = rows.get(name);
+      if (!rec) throw new Error(`user ${name} not registered`);
+      if (!rec.totpSecret) throw new Error(`user ${name} has no TOTP enrolled`);
+      delete rec.totpSecret;
+    });
     this.#ctx.log(`portal: TOTP disabled for ${name}`);
   }
 
@@ -980,16 +994,16 @@ export class PortalAuthProvider implements AuthProvider, UserManager, BiometricM
    *  authenticator. Only after a correct code is verified does the pending
    *  secret replace the active one (standard TOTP flow). */
   async totpActivate(name: string, code: string): Promise<{ activated: boolean }> {
-    const rows = await this.#readDb();
-    const rec = rows.get(name);
-    if (!rec) throw new Error(`user ${name} not registered`);
-    if (!rec.totpPending) throw new Error(`user ${name} has no pending TOTP enrollment`);
-    if (!verifyTotpParent(rec.totpPending, code)) throw new Error("invalid verification code");
-    rec.totpSecret = rec.totpPending;
-    delete rec.totpPending;
-    await this.#writeDb(rows);
-    this.#ctx.log(`portal: TOTP activated for ${name}`);
-    return { activated: true };
+    return this.#mutate((rows) => {
+      const rec = rows.get(name);
+      if (!rec) throw new Error(`user ${name} not registered`);
+      if (!rec.totpPending) throw new Error(`user ${name} has no pending TOTP enrollment`);
+      if (!verifyTotpParent(rec.totpPending, code)) throw new Error("invalid verification code");
+      rec.totpSecret = rec.totpPending;
+      delete rec.totpPending;
+      this.#ctx.log(`portal: TOTP activated for ${name}`);
+      return { activated: true };
+    });
   }
 }
 
@@ -1362,6 +1376,22 @@ function verifySession(token, cookieName = COOKIE) {
     if (Number(rec.sessionVersion || 0) !== sessionVersion) return null;
   }
   return { name, twoFactorAt, initial, expiry, sessionVersion };
+}
+
+// One-time 2FA tickets: the HMAC ticket itself is stateless (5 min TTL), so a
+// ticket that completed a login is remembered here until it expires. Without
+// this, a captured ticket + a valid code could be replayed inside the TTL to
+// mint more sessions. Only SUCCESSFUL verifications consume the ticket — a
+// wrong code may retry with the same ticket until the attempt lockout applies.
+const used2faTickets = new Map();
+function mark2faTicketUsed(token, expiryMs) {
+  if (!token) return;
+  const now = Date.now();
+  for (const [t, exp] of used2faTickets) if (!(exp > now)) used2faTickets.delete(t);
+  used2faTickets.set(token, Number(expiryMs) > now ? Number(expiryMs) : now + 5 * 60_000);
+}
+function is2faTicketUsed(token) {
+  return Boolean(token) && used2faTickets.has(token);
 }
 
 function hostPolicy(host) {
@@ -2392,6 +2422,14 @@ createServer((req, res) => {
         res.end(totpPage(next, "Session expired — please sign in again.", req.headers.host || "", false, []));
         return;
       }
+      const ticketToken = cookie ? cookie.slice(COOKIE2.length + 1) : "";
+      // Unknown methods fall through to their own 400 below (no ticket needed);
+      // only a real second factor consumes the single-use ticket.
+      if ((method === "face" || method === "voice" || method === "totp") && is2faTicketUsed(ticketToken)) {
+        res.writeHead(401, { "Content-Type": "text/html" });
+        res.end(totpPage(next, "This sign-in link was already used — please sign in again.", req.headers.host || "", false, availableMethods(name, loadUsers()[name])));
+        return;
+      }
       if (method === "face") {
         // Face as the second factor (biometric-2fa-design.md §7.3/§7.4): one-time RSA decryption of the
         // payload → single-use nonce → vector shape validation → threshold match (L2 distance).
@@ -2450,6 +2488,7 @@ createServer((req, res) => {
           return;
         }
         clearFailures("bio-face:" + name, ip);
+        mark2faTicketUsed(ticketToken, sess2.expiry);
         setSession(res, name, next, COOKIE, remember ? REMEMBER_TTL_MS : TTL_MS, Date.now());
         return;
       }
@@ -2509,6 +2548,7 @@ createServer((req, res) => {
           return;
         }
         clearFailures("bio-voice:" + name, ip);
+        mark2faTicketUsed(ticketToken, sess2.expiry);
         setSession(res, name, next, COOKIE, remember ? REMEMBER_TTL_MS : TTL_MS, Date.now());
         return;
       }
@@ -2526,6 +2566,7 @@ createServer((req, res) => {
         return;
       }
       clearFailures(name, ip);
+      mark2faTicketUsed(ticketToken, sess2.expiry);
       // 2FA-completed session: remember → 365d (configurable), otherwise the default TTL; twoFactorAt=now
       // lets the probe re-verify by GRACE_MS (the period for skipping the password and jumping to the 2FA page is measured from here too)
       setSession(res, name, next, COOKIE, remember ? REMEMBER_TTL_MS : TTL_MS, Date.now());
