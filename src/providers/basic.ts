@@ -3,7 +3,7 @@ import * as fsp from "node:fs/promises";
 import { createHash, timingSafeEqual, randomBytes, randomUUID } from "crypto";
 import { execFileSync } from "child_process";
 import { dirname, join } from "path";
-import { validateUserName } from "../validation.ts";
+import { validateUserName, validatePassword } from "../validation.ts";
 import type { AuthProvider, AuthPolicy, ProviderContext, AuthProviderStatus, AuthUser, UserManager } from "../auth-provider.ts";
 
 /**
@@ -71,9 +71,10 @@ export function md5Crypt(password: string, salt: string): string {
  * decision layer and piped straight to the service after success.
  */
 export function verifyHtpasswd(authorization: string | undefined, htpasswdFile: string): boolean {
-  if (!authorization || !authorization.startsWith("Basic ")) return false;
+  // The auth scheme is case-insensitive (RFC 7235 §2.1).
+  if (!authorization || !/^Basic +/i.test(authorization)) return false;
   let decoded: string;
-  try { decoded = Buffer.from(authorization.slice(6), "base64").toString("utf8"); } catch { return false; }
+  try { decoded = Buffer.from(authorization.replace(/^Basic +/i, ""), "base64").toString("utf8"); } catch { return false; }
   const sep = decoded.indexOf(":");
   if (sep < 0) return false;
   const user = decoded.slice(0, sep);
@@ -198,13 +199,16 @@ export class BasicAuthProvider implements AuthProvider, UserManager {
 
   /** APR1 hash via openssl stdin (never in argv); htpasswd crypt fallback. */
   async #hash(password: string): Promise<string> {
+    // A newline would make `openssl passwd -stdin` hash only the first line and
+    // print one hash per line (a wrong credential + junk htpasswd entries).
+    validatePassword(password);
     try {
       const out = execFileSync(
         "openssl",
         ["passwd", "-apr1", "-stdin"],
         { input: password, encoding: "utf8", stdio: ["pipe", "pipe", "ignore"] },
       );
-      return out.trim();
+      return out.trim().split(/\r?\n/)[0]!;
     } catch {
       const out = execFileSync(
         "htpasswd",

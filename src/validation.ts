@@ -215,6 +215,18 @@ export function validateUserName(name: unknown): string {
   return name;
 }
 
+/** Local-provider password: any non-empty string without control characters,
+ *  ≤1024 chars. Control characters are rejected because they break the hashing
+ *  channels used by the providers (`openssl passwd -stdin` stops at the first
+ *  newline and emits one hash per line; shell/argv transports mangle the rest),
+ *  which silently stores a DIFFERENT password than the caller supplied. */
+export function validatePassword(password: unknown): string {
+  if (typeof password !== "string" || password.length === 0 || password.length > 1024 || CONTROL_RE.test(password)) {
+    throw new TunnelConfigError("invalid password: 1-1024 characters, no control characters");
+  }
+  return password;
+}
+
 /** Display name: cosmetic — only control chars and absurd length rejected. */
 export function validateDisplayName(name: unknown): string | undefined {
   if (name === undefined || name === null) return undefined;

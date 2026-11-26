@@ -156,6 +156,12 @@ EDR / 网关反隧道策略拦截——这与程序名无关，是用户显式�
 
 ---
 
+### 3.8 凭据处理窗口（本机）
+
+- **authelia 改密走上游 CLI**（`authelia crypto hash generate argon2 --password <pw>`）：明文是 argv 元素，同用户进程在哈希调用瞬间扫 `/proc/<pid>/cmdline` 可见（毫秒级；Linux 上其他用户不可见）。上游 CLI 无 stdin 通道；生成的哈希本身不进日志。
+- **本地 provider 拒绝口令中的控制字符**（`validatePassword`）：换行会让 `openssl passwd -stdin` 只哈希第一行并把多余哈希行写进 htpasswd——实际存下的可能是与调用方不同的口令。
+- htpasswd / users_database.yml / tokens.json / frpc ini 均在 0700 配置/缓存树内以 0600 写入；frpc 隧道 ini 携带 frp token，现已显式 0600。
+
 ## 4. 漏洞报告流程（Reporting）
 
 我们认真对待安全问题。请**不要**通过公开 issue 报告安全漏洞。

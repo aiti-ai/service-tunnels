@@ -156,6 +156,12 @@ action. This document does not provide ways to bypass corporate policies.
 - **Long "remember me" sessions**: a stolen 365d session yields a longer exploitation window; HttpOnly +
   SameSite=Strict + Secure under https; a session revocation list is listed as future hardening.
 
+### 3.8 Credential handling windows (local)
+
+- **authelia password hashing goes through the upstream CLI** (`authelia crypto hash generate argon2 --password <pw>`): the plaintext is an argv element, so a process of the same user scanning `/proc/<pid>/cmdline` during the hash call can see it (milliseconds; no other-user visibility on Linux). The CLI offers no stdin channel; the generated hash itself is never logged.
+- **Local providers reject control characters in passwords** (`validatePassword`): a newline silently truncated the `openssl passwd -stdin` hash and injected extra hash lines into htpasswd, i.e. a different password than the caller supplied could be stored.
+- htpasswd / users_database.yml / tokens.json / frpc ini are written 0600 inside the 0700 config/cache trees; frpc's tunnel ini carries the frp token and is now explicitly 0600.
+
 ---
 
 ## 4. Reporting Vulnerabilities

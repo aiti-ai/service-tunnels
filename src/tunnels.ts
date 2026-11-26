@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess, execFileSync } from "child_process";
 import { waitForChildExit } from "./process-wait.ts";
 import { promises as dns } from "node:dns";
-import { mkdirSync, writeFileSync, existsSync } from "fs";
+import { mkdirSync, writeFileSync, chmodSync, existsSync } from "fs";
 import { join } from "path";
 import { roleEnv } from "./marker.ts";
 import { withSchemaI18nKeys } from "./i18n.ts";
@@ -740,7 +740,9 @@ export class TunnelManager {
       lines.push("", "[web]", "type = http", `local_ip = ${localIp}`, `local_port = ${target}`);
       lines.push(`custom_domains = ${domain ?? "localhost"}`);
     }
-    writeFileSync(iniPath, lines.join("\n") + "\n", "utf8");
+    // The ini carries the frpc token: owner-only, like every other credential file.
+    writeFileSync(iniPath, lines.join("\n") + "\n", { encoding: "utf8", mode: 0o600 });
+    try { chmodSync(iniPath, 0o600); } catch { /* best-effort (mode already applied) */ }
     return iniPath;
   }
 }

@@ -6,7 +6,7 @@ import { roleEnv } from "./marker.ts";
 import { waitForChildExit } from "./process-wait.ts";
 import { base32Encode } from "./providers/portal.ts";
 import { randomAlnum } from "./auth-provider.ts";
-import { validateUserName, validateDisplayName, validateEmail, yamlEscape } from "./validation.ts";
+import { validateUserName, validatePassword, validateDisplayName, validateEmail, yamlEscape } from "./validation.ts";
 import type { AuthProvider, AuthPolicy, ProviderContext, AuthProviderStatus, AuthUser } from "./auth-provider.ts";
 
 /**
@@ -78,11 +78,17 @@ function parseUsersYaml(raw: string): UserRecord[] {
       continue;
     }
     if (!cur) continue;
-    const kv = /^\s{4}(displayname|password|email):\s*["']?([^"'\n]*)["']?/.exec(line);
+    const kv = /^\s{4}(displayname|password|email):\s*(.*)$/.exec(line);
     if (kv) {
-      if (kv[1] === "displayname") cur.displayName = kv[2]!;
-      else if (kv[1] === "password") cur.passwordHash = kv[2]!;
-      else cur.email = kv[2]!;
+      // The writer always emits double-quoted scalars with \\ and \" escaped
+      // (serializeUsers); a plain regex used to truncate display names at the
+      // first quote. Hand-written unquoted values pass through unchanged.
+      let v = kv[2]!.trim();
+      if (v.length >= 2 && v.startsWith('"') && v.endsWith('"')) v = v.slice(1, -1).replace(/\\(["\\])/g, "$1");
+      else if (v.length >= 2 && v.startsWith("'") && v.endsWith("'")) v = v.slice(1, -1).replace(/''/g, "'");
+      if (kv[1] === "displayname") cur.displayName = v;
+      else if (kv[1] === "password") cur.passwordHash = v;
+      else cur.email = v;
     }
   }
   if (cur) out.push(cur);
@@ -606,6 +612,7 @@ ${hosts.map((h) => `    - domain:\n        - '${h}'\n      policy: ${this.#hosts
   }
 
   async #hashPassword(password: string): Promise<string> {
+    validatePassword(password);
     const bin = await this.#resolveBin();
     // `authelia crypto hash generate argon2 --password <pw>` prints the hash
     const out = this.#run(bin, ["crypto", "hash", "generate", "argon2", "--password", password], {
