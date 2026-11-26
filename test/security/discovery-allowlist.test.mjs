@@ -35,12 +35,12 @@ test("descendant listeners are discovered", () => {
   assert.ok(ids.includes(plain.port), `plain child ${plain.port} missing from [${ids.join(",")}]`);
 });
 
-test("framework helper processes (SERVICE_TUNNELS_ROLE) are excluded", () => {
+test("framework helper processes (SERVICE_TUNNELS_ROLE) are excluded", { skip: process.platform === "linux" ? false : "SERVICE_TUNNELS_ROLE is read from /proc (Linux); macOS/Windows rely on the internal registry" }, () => {
   const ids = st.discovery.discoverPorts({ force: true }).map((p) => p.port);
   assert.ok(!ids.includes(role.port));
 });
 
-test("a re-parented listener still counts via the library marker", () => {
+test("a re-parented listener still counts via the library marker", { skip: process.platform === "linux" ? false : "SERVICE_TUNNELS_MARKER is read from /proc (Linux)" }, () => {
   const ids = st.discovery.discoverPorts({ force: true }).map((p) => p.port);
   assert.ok(ids.includes(marked.port), `marked listener ${marked.port} missing`);
 });

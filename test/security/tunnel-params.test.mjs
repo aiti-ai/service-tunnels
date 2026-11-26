@@ -43,7 +43,7 @@ test("custom command tunnels: metacharacters are one literal argument at spawn",
   st.tunnels.add({ name: "p1", type: "probe", target: app.port, host: "x; touch /tmp/st-sec-pwned #" });
   writeFileSync(argvLog, "");
   await st.tunnels.start("p1").catch(() => {});
-  await new Promise((r) => setTimeout(r, 300));
+  await waitForLog(argvLog, /ARG</, 5000);
   const args = [...readFileSync(argvLog, "utf8").matchAll(/ARG<([^>]*)>/g)].map((m) => m[1]);
   assert.deepEqual(args, ["x; touch /tmp/st-sec-pwned #"]);
   assert.ok(!existsSync("/tmp/st-sec-pwned"));
@@ -68,7 +68,7 @@ test("ssh: extra args land after the destination (never parsed as local options)
   });
   writeFileSync(argvLog, "");
   await st.tunnels.start("s-args").catch(() => {});
-  await new Promise((r) => setTimeout(r, 300));
+  await waitForLog(argvLog, /u@example\.com/, 5000);
   const args = [...readFileSync(argvLog, "utf8").matchAll(/ARG<([^>]*)>/g)].map((m) => m[1]);
   const dest = args.indexOf("u@example.com");
   assert.ok(dest >= 0, `destination present in ${JSON.stringify(args)}`);
@@ -79,7 +79,7 @@ test("ssh: extra args land after the destination (never parsed as local options)
 test("frpc: the ini keeps metacharacters on one line, rejects newlines and is 0600", async () => {
   st.tunnels.add({ name: "f1", type: "frpc", target: app.port, token: 'a"b#c[d]e;f', domain: "demo.example.com", server: "frp.example.com:7000" });
   await st.tunnels.start("f1").catch(() => {});
-  await new Promise((r) => setTimeout(r, 300));
+  await new Promise((r) => setTimeout(r, 500)); // the ini is written before spawn
   const iniPath = join(dir, "cache/tmp/frpc-f1.ini");
   const ini = readFileSync(iniPath, "utf8");
   assert.match(ini, /^token = a"b#c\[d\]e;f$/m, "the token stays one INI value");
@@ -110,6 +110,16 @@ test("daemon IPC: command opt-in, ssh injection, frpc newline (raw JSON-RPC)", a
   assert.match(String(r.error), /control characters/);
   await rpc("tunnel.remove", { name: "c3" });
 });
+
+/** Bounded wait for a log line (process startup differs per platform). */
+async function waitForLog(path, pattern, ms) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) {
+    try { if (pattern.test(readFileSync(path, "utf8"))) return true; } catch { /* not yet */ }
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  return false;
+}
 
 async function waitDaemon(service, ms) {
   const t0 = Date.now();

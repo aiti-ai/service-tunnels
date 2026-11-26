@@ -6,18 +6,30 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync, readdirSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { sandbox, makeSt, listenApp } from "./helpers.mjs";
 
 /** PIDs whose cmdline mentions the sandbox path (the portal helper's server.mjs). */
 function pidsFor(marker) {
   const out = [];
-  for (const entry of readdirSync("/proc")) {
-    if (!/^\d+$/.test(entry)) continue;
-    try {
-      const cmd = readFileSync(`/proc/${entry}/cmdline`, "utf8").replace(/\0/g, " ");
-      if (cmd.includes(marker)) out.push(Number(entry));
-    } catch { /* pid vanished / not ours */ }
+  if (process.platform === "linux") {
+    for (const entry of readdirSync("/proc")) {
+      if (!/^\d+$/.test(entry)) continue;
+      try {
+        const cmd = readFileSync(`/proc/${entry}/cmdline`, "utf8").replace(/\0/g, " ");
+        if (cmd.includes(marker)) out.push(Number(entry));
+      } catch { /* pid vanished / not ours */ }
+    }
+    return out;
   }
+  // macOS / other POSIX: ps is the portable view (Windows has no /proc/ps)
+  try {
+    const ps = execFileSync("ps", ["-axo", "pid=,command="], { encoding: "utf8" });
+    for (const line of ps.split("\n")) {
+      const m = /^\s*(\d+)\s+(.*)$/.exec(line);
+      if (m && m[2].includes(marker)) out.push(Number(m[1]));
+    }
+  } catch { /* ps unavailable */ }
   return out;
 }
 
