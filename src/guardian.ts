@@ -204,7 +204,12 @@ async function main(): Promise<void> {
     if (reaping) return new Promise<never>(() => {}); // single-flight; exit follows
     reaping = true;
     const marker = process.env.SERVICE_TUNNELS_MARKER ?? "";
-    const targets = new Set([...descendants, ...registered]);
+    // NEVER target ourselves or the (already dead) watched parent: the
+    // guardian is itself a direct child of the parent, so the recorded
+    // descendant/registered sets contain our own pid — signalling it first
+    // (lowest pid wins the iteration order) killed the guardian before it
+    // could reap the tunnels it was watching.
+    const targets = new Set([...descendants, ...registered].filter((p) => p !== process.pid && p !== parentPid));
     const killSig = (sig: NodeJS.Signals) => {
       let n = 0;
       for (const pid of targets) {

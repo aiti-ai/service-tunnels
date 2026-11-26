@@ -63,6 +63,11 @@ export async function killRoleProcesses(
     for (const pid of list) {
       try {
         const numPid = Number(pid);
+        // Never target ourselves: the guardian is a DIRECT CHILD of the watched
+        // parent, so the PPID rule below matches the caller too. Sending it
+        // SIGTERM first (process order in /proc) killed the guardian mid-scan
+        // and left the tunnels it was supposed to reap alive.
+        if (numPid === process.pid) continue;
         const env = readFileSync(`/proc/${pid}/environ`, "utf8");
         let cmdline = "";
         try {
@@ -97,6 +102,7 @@ export function killRoleProcessesSync(marker?: string, parentPid?: number, perPp
   for (const pid of pids) {
     try {
       const numPid = Number(pid);
+      if (numPid === process.pid) continue;
       const env = readFileSync(`/proc/${pid}/environ`, "utf8");
       let cmdline = "";
       try {
