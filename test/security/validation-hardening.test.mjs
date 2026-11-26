@@ -145,9 +145,9 @@ test("credential files are 0600, the cache dir 0700, state.json holds no secrets
   assert.doesNotMatch(state, /"(password|secret|token|hash|salt)"\s*:\s*"[^"]{6,}"/);
 });
 
-// S-04 (open): the credential writers are read-modify-write without a lock —
-// concurrent writers silently drop each other's entries.
-test("S-04: concurrent credential writes must not lose entries", { skip: "open finding S-04 — no write serialization (lost updates)" }, async () => {
+// The credential writers are read-modify-write: the per-file queue must keep
+// every concurrent entry (lost updates were silent because the file stayed valid).
+test("concurrent credential writes keep every entry (S-04)", async () => {
   const created = (await Promise.all(Array.from({ length: 5 }, (_, i) => st.auth.createToken({ provider: "token", description: `par-${i}` })))).flat();
   assert.equal(created.length, 5);
   const tokens = join(process.env.SERVICE_TUNNELS_CACHE ?? join(dir, "cache"), "tmp/token/tokens.json");

@@ -178,8 +178,9 @@ test("TOTP: activation requires a valid code; the ticket alone never authenticat
   assert.equal((await post(`${bp}/login/2fa`, { code: totp(enr.secret), next: "/" }, { cookie: `st_portal_2fa=${tampered}` })).status, 401);
 });
 
-// S-03 (open): the 2FA ticket is a stateless 5-minute token and stays replayable.
-test("S-03: a used 2FA ticket must not be replayable", { skip: "open finding S-03 — no used-ticket registry" }, async () => {
+// A ticket that completed a login is single-use (it is a stateless 5-minute
+// token; the server keeps a used-ticket set until it expires).
+test("a used 2FA ticket cannot be replayed (S-03)", async () => {
   const enr = await st.auth.totpEnroll("alice");
   await st.auth.totpActivate("alice", totp(enr.secret));
   const ticket = setCookies(await post(`${bp}/login`, { username: "alice", password: "Alice-Pass-1", next: "/" })).kv.st_portal_2fa;
