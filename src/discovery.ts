@@ -506,7 +506,10 @@ function discoverLinux(
 }
 
 export function parseLsofAddress(name: string): { address: string; port: number } | null {
-  const m = /\[?([^\]]*)\]?:(\d+) \(LISTEN\)/.exec(name);
+  // lsof renders the NAME column as `host:port` and the state as a separate
+  // column (`... TCP 127.0.0.1:54201 (LISTEN)`); older/other builds append the
+  // state inside NAME. Accept both spellings.
+  const m = /\[?([^\]]*)\]?:(\d+)(?: \(LISTEN\))?/.exec(name);
   if (!m) return null;
   const port = Number(m[2]);
   if (!Number.isFinite(port) || port <= 0) return null;
@@ -534,7 +537,10 @@ function discoverDarwin(
     if (parts.length < 9) continue;
     const pid = Number(parts[1]!);
     if (!Number.isFinite(pid) || !descendants.has(pid)) continue;
-    const parsed = parseLsofAddress(parts[8]!);
+    // lsof prints NAME and the state as separate whitespace columns
+    // (`... TCP 127.0.0.1:54201 (LISTEN)`), so the address is everything from
+    // column 8 on — passing only parts[8] silently missed every row.
+    const parsed = parseLsofAddress(parts.slice(8).join(" "));
     if (!parsed) continue;
     if (internal.isInternalPort(parsed.port)) continue;
     const entry = table.get(pid);
@@ -813,7 +819,7 @@ function findPortListeners(port: number, internal: InternalRegistry): PortOwnerI
       for (const line of out.split("\n").slice(1)) {
         const parts = line.trim().split(/\s+/);
         if (parts.length < 9) continue;
-        const parsed = parseLsofAddress(parts[8]!);
+        const parsed = parseLsofAddress(parts.slice(8).join(" "));
         if (!parsed || parsed.port !== port) continue;
         if (internal.isInternalPort(port)) continue;
         const pid = Number(parts[1]!);
@@ -823,7 +829,7 @@ function findPortListeners(port: number, internal: InternalRegistry): PortOwnerI
           port,
           pid,
           process: parts[0]!,
-          cmdline: parts[8]!,
+          cmdline: parts.slice(8).join(" "),
           addresses: [parsed.address],
           username: username || "unknown",
           uid: uid ?? undefined,
