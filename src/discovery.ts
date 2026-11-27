@@ -506,10 +506,10 @@ function discoverLinux(
 }
 
 export function parseLsofAddress(name: string): { address: string; port: number } | null {
-  // lsof renders the NAME column as `host:port` and the state as a separate
-  // column (`... TCP 127.0.0.1:54201 (LISTEN)`); older/other builds append the
-  // state inside NAME. Accept both spellings.
-  const m = /\[?([^\]]*)\]?:(\d+)(?: \(LISTEN\))?/.exec(name);
+  // Callers pass the whole NAME+state remainder (`host:port (LISTEN)`): lsof
+  // prints the state as a separate column, so a bare host:port is not a
+  // LISTEN row and stays rejected (an ESTABLISHED row must never parse).
+  const m = /\[?([^\]]*)\]?:(\d+) \(LISTEN\)/.exec(name);
   if (!m) return null;
   const port = Number(m[2]);
   if (!Number.isFinite(port) || port <= 0) return null;
