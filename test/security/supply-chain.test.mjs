@@ -9,6 +9,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { gzipSync } from "node:zlib";
 import { generateKeyPairSync, parseKey } from "../../src/ssh/vendor.ts";
 import { TOOLS, extractInto } from "../../src/tools.ts";
 
@@ -51,7 +52,7 @@ test("archive extraction never writes outside the work dir (tar.gz ../ member)",
   const work = join(base, "work");
   mkdirSync(work, { recursive: true });
   const archive = join(base, "evil.tar.gz");
-  execFileSync("python3", ["-c", `import tarfile, io; t=tarfile.open(${JSON.stringify(archive)}, "w:gz"); d=b"x"; ti=tarfile.TarInfo("../escape-tar"); ti.size=len(d); t.addfile(ti, io.BytesIO(d)); t.close()`]);
+  writeFileSync(archive, gzipSync(makeTarEntry("../escape-tar", Buffer.from("x"))));
   try {
     extractInto(archive, work, "tar.gz");
   } catch {
@@ -60,6 +61,26 @@ test("archive extraction never writes outside the work dir (tar.gz ../ member)",
   assert.equal(existsSync(join(base, "escape-tar")), false);
   assert.equal(existsSync("/tmp/escape-tar"), false);
 });
+
+/** Minimal ustar entry (header + body + two zero blocks) with an arbitrary name. */
+function makeTarEntry(name, data) {
+  const header = Buffer.alloc(512, 0);
+  header.write(name, 0, 100, "utf8");
+  header.write("0000644\0", 100, 8, "ascii");     // mode
+  header.write("0000000\0", 108, 8, "ascii");     // uid
+  header.write("0000000\0", 116, 8, "ascii");     // gid
+  header.write(data.length.toString(8).padStart(11, "0") + "\0", 124, 12, "ascii");
+  header.write("00000000000\0", 136, 12, "ascii"); // mtime
+  header.write("        ", 148, 8, "ascii");        // checksum: spaces while summing
+  header.write("0", 156, 1, "ascii");               // typeflag: regular file
+  header.write("ustar\0", 257, 6, "ascii");
+  header.write("00", 263, 2, "ascii");
+  let sum = 0;
+  for (const b of header) sum += b;
+  header.write(sum.toString(8).padStart(6, "0") + "\0 ", 148, 8, "ascii");
+  const body = Buffer.concat([header, data, Buffer.alloc((512 - (data.length % 512)) % 512, 0)]);
+  return Buffer.concat([body, Buffer.alloc(1024, 0)]);
+}
 
 test("archive extraction never writes outside the work dir (zip ../ member)", { skip: !have("python3") ? "python3 not installed" : false }, () => {
   const base = mkdtempSync(join(tmpdir(), "st-sec-zip-"));

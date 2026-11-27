@@ -77,7 +77,7 @@ test("authelia: displayName/email control characters are rejected (YAML line bre
   assert.throws(() => v.validateEmail("a@b\nc: d"), /invalid email/);
 });
 
-test("authelia: hashing passes the plaintext as an argv element (documented known gap)", async () => {
+test("authelia: hashing passes the plaintext as an argv element (documented known gap)", { skip: process.platform === "win32" ? "the fake authelia binary is a POSIX shell script" : false }, async () => {
   const { AutheliaProvider } = await import("../../src/authelia.ts");
   const log = join(dir, "au-argv.log");
   const fake = join(dir, "fake-authelia");
