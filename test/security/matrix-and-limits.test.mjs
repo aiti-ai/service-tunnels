@@ -109,8 +109,16 @@ test("the login page stays cheap (pooled RSA keypair)", async () => {
   assert.ok(median < 60, `median ${median}ms (per-request keygen would be ~100ms)`);
 });
 
-test("basic gate: 401 challenge → correct credentials → 200", async () => {
+test("basic gate: 401 challenge → correct credentials → 200", async (t) => {
   let r = await req(port, { host: basicHost, path: "/" });
+  if (r.status === 403) {
+    // No nginx on this host: the basic backend cannot start. The gate must
+    // fail CLOSED (403 for every credential), never serve the app.
+    t.diagnostic("nginx unavailable — basic backend fails closed");
+    assert.equal((await req(port, { host: basicHost, path: "/", headers: { authorization: basicAuth } })).status, 403);
+    assert.equal((await req(port, { host: basicHost, path: "/", headers: { authorization: "Basic " + Buffer.from("bu:nope").toString("base64") } })).status, 403);
+    return;
+  }
   assert.equal(r.status, 401);
   assert.match(String(r.headers["www-authenticate"]), /Basic/);
   r = await req(port, { host: basicHost, path: "/", headers: { authorization: basicAuth } });
@@ -119,9 +127,14 @@ test("basic gate: 401 challenge → correct credentials → 200", async () => {
   assert.equal(r.status, 401);
 });
 
-test("token gate: 401 challenge → valid token → revoked token", async () => {
+test("token gate: 401 challenge → valid token → revoked token", async (t) => {
   const [{ token }] = await st.auth.createToken({ provider: "token", site: "t" });
   let r = await req(port, { host: tokenHost, path: "/" });
+  if (r.status === 403) {
+    t.diagnostic("nginx unavailable — token backend fails closed");
+    assert.equal((await req(port, { host: tokenHost, path: "/", headers: { authorization: `Bearer ${token.token}` } })).status, 403);
+    return;
+  }
   assert.equal(r.status, 401);
   assert.match(String(r.headers["www-authenticate"]), /Bearer/);
   r = await req(port, { host: tokenHost, path: "/", headers: { authorization: `Bearer ${token.token}` } });
@@ -131,7 +144,7 @@ test("token gate: 401 challenge → valid token → revoked token", async () => 
   assert.equal(r.status, 401);
 });
 
-test("named sites are isolated: credentials never cross vhosts", async () => {
+test("named sites are isolated: credentials never cross vhosts", async (t) => {
   const login = await req(port, {
     host: portalHost, path: `${portalBase}/login`, method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
@@ -140,11 +153,16 @@ test("named sites are isolated: credentials never cross vhosts", async () => {
   const cookie = [login.headers["set-cookie"]].flat().find((c) => c?.startsWith("st_portal_session="))?.split(";")[0] ?? "";
   assert.ok(cookie);
   assert.equal((await req(port, { host: portalHost, path: "/", headers: { cookie } })).status, 200);
+  if ((await req(port, { host: basicHost, path: "/" })).status === 403) {
+    t.diagnostic("nginx unavailable — the basic site fails closed for every credential");
+    assert.equal((await req(port, { host: basicHost, path: "/", headers: { cookie } })).status, 403);
+    return;
+  }
   assert.equal((await req(port, { host: basicHost, path: "/", headers: { cookie } })).status, 401, "portal cookie is useless on the basic site");
   assert.equal((await req(port, { host: portalHost, path: "/", headers: { authorization: basicAuth } })).status, 302, "basic credentials are useless on the portal site");
 });
 
-test("mode=both: the tunnel carries only the local port (auth stays local)", async () => {
+test("mode=both: the tunnel carries only the local port (auth stays local)", { skip: process.platform === "win32" ? "the fake tunnel is a POSIX shell script" : false }, async () => {
   const fakeBin = join(dir, "bin");
   mkdirSync(fakeBin, { recursive: true });
   const argvLog = join(dir, "tunnel-argv.log");

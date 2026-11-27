@@ -33,7 +33,7 @@ function pidsFor(marker) {
   return out;
 }
 
-test("shutdown() stops the spawned portal helper (no stale loopback auth server)", async () => {
+test("shutdown() stops the spawned portal helper (no stale loopback auth server)", { skip: process.platform === "win32" ? "process listing here needs /proc or ps" : false }, async () => {
   const dir = sandbox("st-sec-cleanup-");
   const st = await makeSt(dir);
   const app = await listenApp("app");

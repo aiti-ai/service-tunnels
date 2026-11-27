@@ -15,6 +15,7 @@ const fakeProbe = (name, log) =>
   `#!/bin/sh\nprintf '%s\\n' '${name}' >> "${log}"\nfor a in "$@"; do printf 'ARG<%s>\\n' "$a" >> "${log}"; done\nprintf 'https://tun.example/%s\\n' '${name}'\nexit 0\n`;
 
 let dir, st, app, fakeBin, argvLog, oldPath;
+const skipWinSh = process.platform === "win32" ? "the fake tool is a POSIX shell script (Windows quoting is covered elsewhere)" : false;
 
 before(async () => {
   dir = sandbox("st-sec-tunnels-");
@@ -39,7 +40,7 @@ after(async () => {
   await app?.close();
 });
 
-test("custom command tunnels: metacharacters are one literal argument at spawn", async () => {
+test("custom command tunnels: metacharacters are one literal argument at spawn", { skip: skipWinSh }, async () => {
   st.tunnels.add({ name: "p1", type: "probe", target: app.port, host: "x; touch /tmp/st-sec-pwned #" });
   writeFileSync(argvLog, "");
   await st.tunnels.start("p1").catch(() => {});
@@ -61,7 +62,7 @@ test("ssh: host/user option injection is rejected at start()", async () => {
   }
 });
 
-test("ssh: extra args land after the destination (never parsed as local options)", async () => {
+test("ssh: extra args land after the destination (never parsed as local options)", { skip: skipWinSh }, async () => {
   st.tunnels.add({
     name: "s-args", type: "ssh", target: app.port, host: "example.com", user: "u", port: 2222, remotePort: 9000,
     args: ["-oProxyCommand=touch /tmp/st-sec-pwned2"],
@@ -83,7 +84,7 @@ test("frpc: the ini keeps metacharacters on one line, rejects newlines and is 06
   const iniPath = join(dir, "cache/tmp/frpc-f1.ini");
   const ini = readFileSync(iniPath, "utf8");
   assert.match(ini, /^token = a"b#c\[d\]e;f$/m, "the token stays one INI value");
-  assert.equal(statSync(iniPath).mode & 0o777, 0o600, "the token-bearing ini is owner-only");
+  if (process.platform !== "win32") assert.equal(statSync(iniPath).mode & 0o777, 0o600, "the token-bearing ini is owner-only");
 
   st.tunnels.add({ name: "f2", type: "frpc", target: app.port, token: "a\n[web]", domain: "demo.example.com" });
   await assert.rejects(() => st.tunnels.start("f2"), /control characters/);
@@ -94,7 +95,7 @@ test("tunnel names cannot traverse paths", async () => {
   await assert.rejects(() => st.tunnels.start("../../evil"), /invalid tunnel name/);
 });
 
-test("daemon IPC: command opt-in, ssh injection, frpc newline (raw JSON-RPC)", async () => {
+test("daemon IPC: command opt-in, ssh injection, frpc newline (raw JSON-RPC)", { skip: process.platform === "win32" ? "unix-socket RPC; Windows uses TCP + secret" : false }, async () => {
   st.daemon.start();
   const status = await waitDaemon(st, 8000);
   assert.ok(status?.ipc, "daemon IPC socket is up");

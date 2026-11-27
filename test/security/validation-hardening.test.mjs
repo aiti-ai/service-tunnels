@@ -59,7 +59,8 @@ test("ssh option injection and protocol whitelist are enforced", async () => {
   assert.doesNotThrow(() => validateTunnelConfig({ ...base, protocol: "http" }));
 });
 
-test("custom tunnel values are shell literals (POSIX) and control chars fail closed", async () => {
+const skipWin = process.platform === "win32" ? "POSIX shell/quote and file-mode mechanics" : false;
+test("custom tunnel values are shell literals (POSIX) and control chars fail closed", { skip: skipWin }, async () => {
   const { resolveCustomCommand, shellQuote } = await import("../../src/tunnels-custom.ts");
   process.env.SERVICE_TUNNELS_TUNNEL_COMMAND_sec = "run {{host}} {{token:x:-}}";
   try {
@@ -82,7 +83,7 @@ test("custom tunnel values are shell literals (POSIX) and control chars fail clo
   }
 });
 
-test("loopback never gets a firewall rule; failures are reported with a manual hint", async () => {
+test("loopback never gets a firewall rule (POSIX fake-ufw failure reporting)", { skip: skipWin }, async () => {
   const fw = await import("../../src/portmap/firewall.ts");
   const lo = await fw.openFirewall("127.0.0.1", 4444);
   assert.equal(lo.ensured, true);
@@ -129,7 +130,7 @@ test("the ipv6 firewall journal keeps a live owner's rules and sweeps dead ones"
   }
 });
 
-test("credential files are 0600, the cache dir 0700, state.json holds no secrets", async () => {
+test("credential files are 0600, the cache dir 0700, state.json holds no secrets", { skip: skipWin }, async () => {
   await st.auth.addUser("dave", "Dave-Pass-1", { provider: "portal" });
   await st.auth.createToken({ provider: "token", description: "seq-1" });
   await st.auth.createToken({ provider: "token", description: "seq-2" });
@@ -154,7 +155,7 @@ test("concurrent credential writes keep every entry (S-04)", async () => {
   assert.equal(Object.keys(JSON.parse(readFileSync(tokens, "utf8"))).length, 7);
 });
 
-test("the config dir is hardened like the cache dir (S-05)", () => {
+test("the config dir is hardened like the cache dir (S-05)", { skip: skipWin }, () => {
   const cfg = process.env.SERVICE_TUNNELS_CONFIG ?? join(dir, "cfg");
   assert.equal(mode(cfg), "700");
 });

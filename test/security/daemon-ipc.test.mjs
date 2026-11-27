@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { sandbox, makeSt, listenApp } from "./helpers.mjs";
 
 let dir, st, app, ipc, assistant;
+const skipWin = process.platform === "win32" ? "Windows IPC is TCP + per-instance secret, not a unix socket" : false;
 const captured = [];
 let exfil, exfilPort;
 
@@ -44,12 +45,12 @@ after(async () => {
   delete process.env.SERVICE_TUNNELS_ASSISTANT_DIR;
 });
 
-test("unix socket is 0600", () => {
+test("unix socket is 0600", { skip: skipWin }, () => {
   assert.ok(existsSync(ipc));
   assert.equal(statSync(ipc).mode & 0o777, 0o600);
 });
 
-test("malformed and unknown requests are rejected without killing the daemon", async () => {
+test("malformed and unknown requests are rejected without killing the daemon", { skip: skipWin }, async () => {
   const malformed = await raw("{not json}\n");
   assert.match(malformed, /invalid request/);
   const unknown = await rawRpc("definitely.not.a.method", {});
@@ -58,21 +59,21 @@ test("malformed and unknown requests are rejected without killing the daemon", a
   assert.equal(ping.result?.pong, true);
 });
 
-test("an oversized RPC line is refused (mirrors the 16MB TCP cap)", async () => {
+test("an oversized RPC line is refused (mirrors the 16MB TCP cap)", { skip: skipWin }, async () => {
   const reply = await raw("x".repeat(17 * 1024 * 1024) + "\n", 8000);
   // the refusal is flushed before close; some platforms deliver a reset instead
   assert.ok(reply === "" || /request body too large/.test(reply), `refusal reply: ${JSON.stringify(reply.slice(0, 60))}`);
   assert.equal((await rawRpc("ping", {})).result?.pong, true, "daemon survives the refusal");
 });
 
-test("expose rejects autheliaReloadCmd and site traversal over IPC", async () => {
+test("expose rejects autheliaReloadCmd and site traversal over IPC", { skip: skipWin }, async () => {
   const reload = await rawRpc("expose", { port: app.port, mode: "proxy", auth: "authelia", autheliaReloadCmd: "touch /tmp/st-sec-h-pwned" });
   assert.match(String(reload.error), /autheliaReloadCmd is operator-only/);
   const site = await rawRpc("expose", { port: app.port, mode: "proxy", auth: "portal", site: "../evil" });
   assert.match(String(site.error), /invalid site/);
 });
 
-test("upgrade.stop never reads a token outside the assistant dir", async () => {
+test("upgrade.stop never reads a token outside the assistant dir", { skip: skipWin }, async () => {
   const outside = join(dir, "outside");
   mkdirSync(outside, { recursive: true });
   writeFileSync(join(outside, ".assistant-token"), "leak-me-token");
@@ -84,12 +85,12 @@ test("upgrade.stop never reads a token outside the assistant dir", async () => {
   assert.deepEqual(captured, [], "nothing was posted to the lock's port");
 });
 
-test("upgrade.run requires a config path", async () => {
+test("upgrade.run requires a config path", { skip: skipWin }, async () => {
   const r = await rawRpc("upgrade.run", {});
   assert.match(String(r.result?.error), /config required/);
 });
 
-test("ssh.domain.create enforces domain, reverse-port and forward-host limits", async () => {
+test("ssh.domain.create enforces domain, reverse-port and forward-host limits", { skip: skipWin }, async () => {
   assert.ok((await rawRpc("ssh.domain.create", { domain: "../evil", forwardPort: app.port })).error);
   assert.match(String((await rawRpc("ssh.domain.create", { domain: "d1", forwardPort: app.port, reversePort: app.port })).error), /must differ/);
   assert.match(String((await rawRpc("ssh.domain.create", { domain: "d2", forwardPort: app.port, forwardHost: "8.8.8.8" })).error), /loopback\/private/);
