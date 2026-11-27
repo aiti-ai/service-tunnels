@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import test, { before, after } from "node:test";
-import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { connect } from "node:net";
 import { join } from "node:path";
@@ -43,6 +43,21 @@ after(async () => {
   try { await Promise.race([st?.shutdown(), new Promise((r) => setTimeout(r, 2000))]); } catch {}
   await app?.close();
   delete process.env.SERVICE_TUNNELS_ASSISTANT_DIR;
+});
+
+test("daemon RPC via the public client works on this platform (unix socket or TCP+secret)", async () => {
+  const pong = await st.daemon.request("ping", {}, 5000);
+  assert.equal(pong?.pong, true, "the client completes a round-trip");
+  if (process.platform === "win32") {
+    // TCP IPC has no filesystem peer gate: a missing secret header must be 403.
+    const state = JSON.parse(readFileSync(join(st.dirs.cacheDir, "state.json"), "utf8"));
+    const port = Number(/:(\d+)$/.exec(String(state.daemon.ipc))?.[1] ?? 0);
+    assert.ok(port > 0, `Windows IPC port parsed from ${state.daemon.ipc}`);
+    const res = await fetch(`http://127.0.0.1:${port}/`, { method: "POST", body: "{}" });
+    assert.equal(res.status, 403, "an unauthenticated TCP IPC call is refused");
+    const wrong = await fetch(`http://127.0.0.1:${port}/`, { method: "POST", headers: { "x-service-tunnels-auth": "nope" }, body: "{}" });
+    assert.equal(wrong.status, 403);
+  }
 });
 
 test("unix socket is 0600", { skip: skipWin }, () => {
