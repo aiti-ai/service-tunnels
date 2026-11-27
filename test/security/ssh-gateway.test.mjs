@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { generateKeyPairSync, parseKey } from "../../src/ssh/vendor.ts";
 import { SshGateway } from "../../src/ssh/gateway.ts";
+import { lockKeyFile } from "./helpers.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const sshAvailable = spawnSync("ssh", ["-V"], { encoding: "utf8" }).status !== undefined;
@@ -68,6 +69,8 @@ before(async () => {
   keyFile = join(base, "id"); wrongFile = join(base, "wrong");
   writeFileSync(keyFile, userKey.private, { mode: 0o600 });
   writeFileSync(wrongFile, wrongKey.private, { mode: 0o600 });
+  lockKeyFile(keyFile);
+  lockKeyFile(wrongFile);
   const knownHosts = join(base, "known_hosts"); writeFileSync(knownHosts, "");
   sshBase = ["-o", "StrictHostKeyChecking=no", "-o", `UserKnownHostsFile=${knownHosts}`, "-o", "ConnectTimeout=6", "-p", String(gwPort)];
 });

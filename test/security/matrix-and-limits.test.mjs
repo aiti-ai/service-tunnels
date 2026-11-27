@@ -14,7 +14,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { sandbox, makeSt, listenApp, req } from "./helpers.mjs";
+import { sandbox, makeSt, listenApp, req, lockKeyFile } from "./helpers.mjs";
 import { SshGateway } from "../../src/ssh/gateway.ts";
 import { generateKeyPairSync, parseKey } from "../../src/ssh/vendor.ts";
 
@@ -78,7 +78,7 @@ test("the SSH gateway refuses connections beyond maxConnections", { skip: sshAva
   const userKey = generateKeyPairSync("ed25519", { comment: "u" });
   const gw = new SshGateway({ forwardPort: target.port, hostKeys: [hostKey], authorizedKeys: [parseKey(userKey.public)], maxConnections: 1, authFailLockout: { failures: 1000, lockoutMs: 1 } });
   const gwPort = await gw.start(0, "127.0.0.1");
-  const keyFile = join(dir, "gwkey"); writeFileSync(keyFile, userKey.private, { mode: 0o600 });
+  const keyFile = join(dir, "gwkey"); writeFileSync(keyFile, userKey.private, { mode: 0o600 }); lockKeyFile(keyFile);
   const knownHosts = join(dir, "gw_known"); writeFileSync(knownHosts, "");
   const args = ["-o", "StrictHostKeyChecking=no", "-o", `UserKnownHostsFile=${knownHosts}`, "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-i", keyFile, "-p", String(gwPort), "t@127.0.0.1"];
   const first = spawn("ssh", [...args, "-N", "-L", "127.0.0.1:0:127.0.0.1:1"], { stdio: ["ignore", "ignore", "pipe"] });

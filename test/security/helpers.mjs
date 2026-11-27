@@ -6,7 +6,9 @@
 import http from "node:http";
 import net from "node:net";
 import { spawn } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { chmodSync, mkdtempSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { userInfo } from "node:os";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -115,6 +117,20 @@ setTimeout(() => process.exit(0), 400);
     midChild.on("error", reject);
     setTimeout(() => reject(new Error("foreign app did not report a port")), 8000);
   });
+}
+
+/** Restrict a private-key file: chmod 0600 on POSIX; Windows OpenSSH refuses
+ *  keys with inherited ACLs, so grant the current user read-only instead. */
+export function lockKeyFile(path) {
+  if (process.platform !== "win32") {
+    chmodSync(path, 0o600);
+    return;
+  }
+  try {
+    spawnSync("icacls", [path, "/inheritance:r", "/grant:r", `${userInfo().username}:R`], { stdio: "ignore" });
+  } catch {
+    // best effort: some sandboxes forbid icacls
+  }
 }
 
 export function killQuietly(pidOrChild) {

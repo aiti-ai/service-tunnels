@@ -49,7 +49,7 @@ test("basic: passwords with control characters are rejected (openssl -stdin hash
   const text = readFileSync(file, "utf8").trim().split("\n").filter(Boolean);
   assert.equal(text.length, 2, "one line per user");
   assert.ok(!text.some((l) => l.includes("Bob:Pass")), "no plaintext password in htpasswd");
-  assert.equal(mode(file), 0o600);
+  if (process.platform !== "win32") assert.equal(mode(file), 0o600);
   assert.equal(verifyHtpasswd("Basic " + Buffer.from("bob:Bob:Pass-with-colon").toString("base64"), file), true);
   assert.equal(verifyHtpasswd("basic " + Buffer.from("bob:Bob:Pass-with-colon").toString("base64"), file), true, "scheme is case-insensitive");
   assert.equal(verifyHtpasswd("Basic " + Buffer.from("bob:nope").toString("base64"), file), false);
