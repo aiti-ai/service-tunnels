@@ -30,6 +30,15 @@ after(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+test("lsof NAME parsing accepts both spellings (macOS regression)", async () => {
+  const { parseLsofAddress } = await import("../../src/discovery.ts");
+  // lsof prints NAME and state as separate columns on Linux/macOS
+  assert.deepEqual(parseLsofAddress("127.0.0.1:54201 (LISTEN)"), { address: "127.0.0.1", port: 54201 });
+  // …and older/other builds merge them: a bare host:port must parse too
+  assert.deepEqual(parseLsofAddress("127.0.0.1:54201"), { address: "127.0.0.1", port: 54201 });
+  assert.deepEqual(parseLsofAddress("[::1]:54201 (LISTEN)"), { address: "::1", port: 54201 });
+});
+
 test("descendant listeners are discovered", () => {
   const ids = st.discovery.discoverPorts({ force: true }).map((p) => p.port);
   assert.ok(ids.includes(plain.port), `plain child ${plain.port} missing from [${ids.join(",")}]`);
