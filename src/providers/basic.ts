@@ -1,7 +1,6 @@
 import { mkdirSync, readFileSync, existsSync } from "fs";
 import * as fsp from "node:fs/promises";
 import { createHash, timingSafeEqual, randomBytes, randomUUID } from "crypto";
-import { execFileSync } from "child_process";
 import { dirname, join } from "path";
 import { validateUserName, validatePassword } from "../validation.ts";
 import type { AuthProvider, AuthPolicy, ProviderContext, AuthProviderStatus, AuthUser, UserManager } from "../auth-provider.ts";
@@ -199,24 +198,14 @@ export class BasicAuthProvider implements AuthProvider, UserManager {
 
   /** APR1 hash via openssl stdin (never in argv); htpasswd crypt fallback. */
   async #hash(password: string): Promise<string> {
-    // A newline would make `openssl passwd -stdin` hash only the first line and
-    // print one hash per line (a wrong credential + junk htpasswd entries).
+    // A newline would truncate any line-oriented hashing channel; reject first.
     validatePassword(password);
-    try {
-      const out = execFileSync(
-        "openssl",
-        ["passwd", "-apr1", "-stdin"],
-        { input: password, encoding: "utf8", stdio: ["pipe", "pipe", "ignore"] },
-      );
-      return out.trim().split(/\r?\n/)[0]!;
-    } catch {
-      const out = execFileSync(
-        "htpasswd",
-        ["-nb", "x", password],
-        { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
-      );
-      return out.trim().split(":")[1] ?? "";
-    }
+    // APR1 (md5-crypt) generated IN-PROCESS: nginx auth_basic accepts it and
+    // the provider no longer needs openssl/htpasswd on PATH (stock Windows
+    // ships neither). md5Crypt is byte-identical to `openssl passwd -apr1`.
+    const alphabet = "./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    const salt = [...randomBytes(8)].map((b) => alphabet[b % alphabet.length]).join("");
+    return md5Crypt(password, salt);
   }
 
   async #readDb(): Promise<Map<string, string>> {

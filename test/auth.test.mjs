@@ -308,7 +308,7 @@ sleep 30
   await assert.rejects(provider.setUserPassword("nobody", "x"), /not registered/);
 });
 
-test("basic user management via htpasswd (openssl apr1)", { timeout: 30_000 }, async () => {
+test("basic user management via htpasswd (APR1, in-process md5-crypt)", { timeout: 30_000 }, async () => {
   const { BasicAuthProvider } = await import("../src/providers/basic.ts");
   const { cacheDir, configDir } = tempDirs();
   const provider = new BasicAuthProvider(
