@@ -149,10 +149,14 @@ test("credential files are 0600, the cache dir 0700, state.json holds no secrets
 // The credential writers are read-modify-write: the per-file queue must keep
 // every concurrent entry (lost updates were silent because the file stayed valid).
 test("concurrent credential writes keep every entry (S-04)", async () => {
+  const tokensPath = join(process.env.SERVICE_TUNNELS_CACHE ?? join(dir, "cache"), "tmp/token/tokens.json");
+  const count = () => Object.keys(JSON.parse(readFileSync(tokensPath, "utf8"))).length;
+  await st.auth.createToken({ provider: "token", description: "seq-a" });
+  await st.auth.createToken({ provider: "token", description: "seq-b" });
+  const before = count();
   const created = (await Promise.all(Array.from({ length: 5 }, (_, i) => st.auth.createToken({ provider: "token", description: `par-${i}` })))).flat();
   assert.equal(created.length, 5);
-  const tokens = join(process.env.SERVICE_TUNNELS_CACHE ?? join(dir, "cache"), "tmp/token/tokens.json");
-  assert.equal(Object.keys(JSON.parse(readFileSync(tokens, "utf8"))).length, 7);
+  assert.equal(count(), before + 5, "no concurrent write may be lost");
 });
 
 test("the config dir is hardened like the cache dir (S-05)", { skip: skipWin }, () => {

@@ -77,7 +77,7 @@ test("ssh: extra args land after the destination (never parsed as local options)
   assert.ok(!existsSync("/tmp/st-sec-pwned2"));
 });
 
-test("frpc: the ini keeps metacharacters on one line, rejects newlines and is 0600", async () => {
+test("frpc: the ini keeps metacharacters on one line, rejects newlines and is 0600", { skip: process.platform === "win32" ? "needs the fake frpc binary (POSIX script); the newline gate is covered by validation tests" : false }, async () => {
   st.tunnels.add({ name: "f1", type: "frpc", target: app.port, token: 'a"b#c[d]e;f', domain: "demo.example.com", server: "frp.example.com:7000" });
   await st.tunnels.start("f1").catch(() => {});
   await new Promise((r) => setTimeout(r, 500)); // the ini is written before spawn
