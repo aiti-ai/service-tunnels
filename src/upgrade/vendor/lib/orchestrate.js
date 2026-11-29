@@ -1,7 +1,8 @@
 // lib/orchestrate.js - nine-step orchestration state machine (plan §3.5).
 //
-//   PREPARE -> SWAP_ASS -> SHOW_ACCESS -> STOP_PARENT -> UPGRADE -> RESTART_PARENT
-//   -> VERIFY -> DONE -> STOP_ASS      (failure -> ROLLBACK -> verify again -> FAILED?)
+//   PREPARE -> PREFETCH -> SWAP_ASS -> SHOW_ACCESS -> STOP_PARENT -> UPGRADE
+//   -> RESTART_PARENT -> VERIFY -> DONE -> STOP_ASS
+//   (failure -> ROLLBACK -> verify again -> FAILED?)
 //
 // The assistant is on stage BEFORE the parent stops (SWAP_ASS/SHOW_ACCESS touch nothing
 // of the parent); upgrade commands run inside the downtime window.
@@ -12,7 +13,7 @@ const { switchPointer, currentTarget } = require("./swap");
 const { parseDuration, sleep, isAlive, findPidByPort, ts } = require("./util");
 const { writeLock, clearLock, writeHistory } = require("./state-files");
 
-const PHASES = ["PREPARE", "SWAP_ASS", "SHOW_ACCESS", "STOP_PARENT", "UPGRADE", "RESTART_PARENT", "VERIFY", "DONE", "STOP_ASS"];
+const PHASES = ["PREPARE", "PREFETCH", "SWAP_ASS", "SHOW_ACCESS", "STOP_PARENT", "UPGRADE", "RESTART_PARENT", "VERIFY", "DONE", "STOP_ASS"];
 
 class ApiError extends Error {
   constructor(status, msg) { super(msg); this.status = status; }
@@ -643,6 +644,46 @@ function createOrchestrator(deps) {
     orch.error = null;
     log.log("info", `upgrade triggered (target ${cfg.upgrade.target}, mode=${dirMode ? "dir-swap" : "in-place"}${orch.resumeIdx >= 0 ? ", resuming" : ""})`);
     try {
+      // Phase A runs while the parent still serves: download / install / build.
+      // A failure here must never reach the rollback path (nothing was stopped),
+      // so it is caught, reported and the assistant stays up for observation.
+      const prefetchCommands = cfg.upgrade.prefetchCommands || [];
+      if (prefetchCommands.length > 0) {
+        try {
+          await step("PREFETCH", async () => {
+            onConsole("assistant", "── prefetch: download/build while the parent keeps serving ──");
+            for (const c of prefetchCommands) {
+              if (orch.abortRequested) throw new AbortError();
+              onConsole("assistant", `$ ${c.cmd} ${(c.args || []).join(" ")}`);
+              const r = await runCommand({ cmd: c.cmd, args: c.args, cwd: c.cwd, env: c.env, pty: c.pty, ptyModule: deps.ptyModule }, onConsole);
+              if (r.timedOut) throw new Error(`prefetchCommand timed out: ${c.cmd}`);
+              if (r.code !== 0) {
+                throw new Error(`prefetchCommand failed: ${c.cmd} (exit=${r.code}${c.cwd ? `, cwd=${c.cwd}` : ""})`);
+              }
+            }
+            return `${prefetchCommands.length} command(s)`;
+          });
+        } catch (prefetchError) {
+          if (prefetchError instanceof AbortError) {
+            orch.finalState = "ABORTED";
+            orch.phase = "PREFETCH";
+            log.log("warn", "prefetch aborted by user - parent untouched");
+            orch.running = false;
+            await stopSelf({ finalState: "ABORTED" });
+            return;
+          }
+          orch.error = prefetchError.message;
+          orch.finalState = "FAILED";
+          orch.phase = "PREFETCH";
+          orch.running = false;
+          log.log("err", `prefetch failed BEFORE the stop window - the parent was never touched: ${prefetchError.message}`);
+          // Observation page stays up (the user sees what failed); max-runtime
+          // still bounds it and ✕ closes it.
+          orch.selfStopAt = Date.now() + cfg.assistant.selfStopDelayMs;
+          return;
+        }
+      }
+
       await step("STOP_PARENT", async () => {
         onConsole("assistant", `── stopping parent (form=${manualForm ? "manual" : `service:${deps.manager.id}`}) ──`);
         await stopParentNow();

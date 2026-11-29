@@ -245,6 +245,8 @@ const I18N_EN = {
   "SUB.PREPARE": "config read - self-host copied to run-<ts>",
   "SUB.SWAP_ASS": "random port - expose",
   "SUB.SHOW_ACCESS": "access URLs shown",
+  "STEP.PREFETCH": "Prefetch",
+  "SUB.PREFETCH": "download / build while the parent keeps serving",
   "SUB.STOP_PARENT": "stop {name} (service plugin / byPort)",
   "SUB.REGISTER": "register {name} via the platform service manager",
   "SUB.UNREGISTER": "disable --now + remove the unit",
@@ -327,6 +329,8 @@ const I18N = {
     "SUB.PREPARE": "配置读取 · 自宿主拷贝到 run-<ts>",
     "SUB.SWAP_ASS": "随机端口 · 地址暴露",
     "SUB.SHOW_ACCESS": "访问地址已展示",
+    "STEP.PREFETCH": "预下载",
+    "SUB.PREFETCH": "服务照常运行，先下载/构建",
     "SUB.STOP_PARENT": "停止 {name}（服务插件 / 端口）",
     "SUB.REGISTER": "通过平台服务管理器注册 {name}",
     "SUB.UNREGISTER": "disable --now + 删除单元",
@@ -399,7 +403,7 @@ function applyI18n(){
 }
 // (lang-switch wiring runs at boot, after the $ helper is defined)
 
-const STEPS_UPGRADE = ["PREPARE","SWAP_ASS","SHOW_ACCESS","STOP_PARENT","UPGRADE","RESTART_PARENT","VERIFY","DONE","STOP_ASS"];
+const STEPS_UPGRADE = ["PREPARE","PREFETCH","SWAP_ASS","SHOW_ACCESS","STOP_PARENT","UPGRADE","RESTART_PARENT","VERIFY","DONE","STOP_ASS"];
 const STEPS_REGISTER = ["PREPARE","SWAP_ASS","SHOW_ACCESS","REGISTER","STOP_PARENT","START_SERVICE","VERIFY","DONE","STOP_ASS"];
 const STEPS_STOP = ["PREPARE","SWAP_ASS","SHOW_ACCESS","STOP_PARENT","VERIFY_STOPPED","DONE","STOP_ASS"];
 const STEPS_UNREG = ["PREPARE","SWAP_ASS","SHOW_ACCESS","UNREGISTER","STOP_PARENT","VERIFY_STOPPED","DONE","STOP_ASS"];

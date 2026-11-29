@@ -348,7 +348,16 @@ async function main(argv, opts = {}) {
   }
 }
 
-module.exports = { main, VERSION };
+// Standalone prefetch stage (`st upgrade prefetch`): phase A of the two-phase
+// upgrade, runnable without the assistant/HTTP page. Implemented in its own
+// module so the boot path above stays untouched.
+async function prefetchOnly(argv, opts = {}) {
+  // eslint-disable-next-line global-require
+  const { runPrefetch } = require("./lib/prefetch");
+  return runPrefetch(argv, { stEntry: opts.stEntry });
+}
+
+module.exports = { main, prefetchOnly, VERSION };
 
 if (require.main === module) {
   const selfArgv = process.argv.slice(2);

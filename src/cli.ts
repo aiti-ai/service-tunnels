@@ -10,7 +10,7 @@ import { readEnvToolPaths } from "./tools.ts";
 import { TUNNEL_PARAM_SCHEMAS, tunnelParamSchema, applyParamSets, coerceParam, type TunnelType, type ParamSpec } from "./tunnels.ts";
 import { validateTunnelConfig } from "./validation.ts";
 import { translate, resolveLang, type Lang } from "./i18n.ts";
-import { upgradeRun, upgradeStatus, serviceAction, upgradeVersion, servicePipelineRun, servicePipelineStatus } from "./upgrade/facade.ts";
+import { upgradeRun, upgradeStatus, upgradePrefetch, serviceAction, upgradeVersion, servicePipelineRun, servicePipelineStatus } from "./upgrade/facade.ts";
 import { readFileSync } from "fs";
 import * as nodePath from "path";
 import { basename, join } from "path";
@@ -52,6 +52,8 @@ function usage(lang: Lang = "en"): void {
            | stop | status [--site <s>]
   upgrade run --config <upgrade.json> [--yes] [--manager <id>] [--no-expose] [--expose <mode>] [--port <p>]
        [--max-runtime <t>] [--resume|--abort] [--cleanup-config]   # upgrade assistant (self-isolating; --yes is the production gate)
+  upgrade prefetch --config <cf> [--detach] [--json]  # phase A: download/build while serving
+  upgrade prefetch status [--json]              # prefetch state (phase A progress)
   upgrade status [--json]                       # live run / lock / last report
   service install|uninstall|start|stop|restart|status|logs|enable|disable --config <upgrade.json>
        [--manager <id>] [--tail <n>]            # service-form verbs via the manager plugin chain
@@ -178,6 +180,8 @@ interface CliArgs {
   policy?: string;
   /** ui --ui-host <h>: additionally allowed Host for remote access (POST gate). */
   uiHost?: string;
+  /** upgrade prefetch --detach: background prefetch (no assistant window). */
+  detach?: boolean;
   /** ui --daemonize: detached re-spawn (survives shell session). */
   daemonize?: boolean;
   /** --proxy-port <p>: proxy transport port (mode proxy/both). */
@@ -490,6 +494,9 @@ function parseArgs(argv: string[]): { cmd: string[]; args: CliArgs } {
         break;
       case "--daemonize":
         args.daemonize = true;
+        break;
+      case "--detach":
+        args.detach = true;
         break;
       case "--lang":
         args.lang = argv[++i];
@@ -865,11 +872,25 @@ async function main(): Promise<void> {
         // reports via its status page / `st upgrade status` / history reports
         return;
       }
+      if (op === "prefetch") {
+        // Phase A (two-phase upgrade): download/build while the parent serves.
+        // The vendored module takes its own flags, so rebuild them from the
+        // parsed argv (`cmd` only carries positional tokens).
+        const prefetchArgv: string[] = [];
+        if (cmd[2] === "status") prefetchArgv.push("status");
+        if (args.upgradeConfig) prefetchArgv.push("--config", args.upgradeConfig);
+        if (args.detach) prefetchArgv.push("--detach");
+        if (args.json) prefetchArgv.push("--json");
+        const stEntry = process.argv[1] && basename(process.argv[1]) === "cli.js" ? process.argv[1] : undefined;
+        const code = await upgradePrefetch(prefetchArgv, { stEntry });
+        if (code !== 0) process.exitCode = code;
+        return;
+      }
       if (op === "status") {
         jsonOut(await upgradeStatus());
         return;
       }
-      console.error(`upgrade ${op} not supported (run|status)`);
+      console.error(`upgrade ${op} not supported (run|prefetch|status)`);
       process.exit(2);
     }
 
@@ -1963,11 +1984,25 @@ async function main(): Promise<void> {
         // reports via its status page / `st upgrade status` / history reports
         return;
       }
+      if (op === "prefetch") {
+        // Phase A (two-phase upgrade): download/build while the parent serves.
+        // The vendored module takes its own flags, so rebuild them from the
+        // parsed argv (`cmd` only carries positional tokens).
+        const prefetchArgv: string[] = [];
+        if (cmd[2] === "status") prefetchArgv.push("status");
+        if (args.upgradeConfig) prefetchArgv.push("--config", args.upgradeConfig);
+        if (args.detach) prefetchArgv.push("--detach");
+        if (args.json) prefetchArgv.push("--json");
+        const stEntry = process.argv[1] && basename(process.argv[1]) === "cli.js" ? process.argv[1] : undefined;
+        const code = await upgradePrefetch(prefetchArgv, { stEntry });
+        if (code !== 0) process.exitCode = code;
+        return;
+      }
       if (op === "status") {
         jsonOut(await upgradeStatus());
         return;
       }
-      console.error(`upgrade ${op} not supported (run|status)`);
+      console.error(`upgrade ${op} not supported (run|prefetch|status)`);
       process.exit(2);
     }
 

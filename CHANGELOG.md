@@ -1,5 +1,12 @@
 ## Unreleased
 
+**Two-phase upgrades (`st upgrade prefetch`)**: download/build now runs while the service keeps serving.
+
+- **upgrade**: new `upgrade.prefetchCommands` (validated like `preCommands`) and a `PREFETCH` phase that runs before `STOP_PARENT`; a prefetch failure never touches the parent and the assistant stays up for observation.
+- **cli**: `st upgrade prefetch --config <upgrade.json> [--detach] [--json]` runs phase A without the assistant (own lock, `~/.svc-assistant/prefetch.json`, `prefetch.log`); `st upgrade prefetch status` reports progress.
+- **status page**: the stepper shows the prefetch step (en/zh labels).
+- **tests**: prefetch command validation and "prefetch failure never stops the parent" drills.
+
 Language and i18n cleanup (English-first public surface; Chinese stays the working language for design docs):
 
 - **docs**: `README.md` and `SECURITY.md` are now English primary, with `README.zh-CN.md` / `SECURITY.zh-CN.md` as Chinese translations (both shipped in the npm package).

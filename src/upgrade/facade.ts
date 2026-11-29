@@ -10,7 +10,11 @@ import path from "path";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const requireCjs = createRequire(import.meta.url);
 
-type VendorCore = { main: (argv: string[], opts?: { stEntry?: string }) => Promise<void>; VERSION: string };
+type VendorCore = {
+  main: (argv: string[], opts?: { stEntry?: string }) => Promise<void>;
+  prefetchOnly?: (argv: string[], opts?: { stEntry?: string }) => Promise<number>;
+  VERSION: string;
+};
 type VendorService = {
   serviceAction: (verb: string, configPath: string, opts?: object) => Promise<unknown>;
   restartPipeline: (configPath: string, opts?: { runId?: string }) => Promise<{ final: string; runDir: string }>;
@@ -33,6 +37,16 @@ export async function upgradeRun(
   opts?: { stEntry?: string },
 ): Promise<void> {
   await vendorCore().main(argv, opts);
+}
+
+/** `st upgrade prefetch`: run the config's prefetchCommands without the assistant
+ *  (download/build while the parent keeps serving); `status` reads the state file. */
+export async function upgradePrefetch(argv: string[], opts?: { stEntry?: string }): Promise<number> {
+  const core = vendorCore();
+  if (typeof core.prefetchOnly !== "function") {
+    throw new Error("this service-tunnels build does not ship the prefetch stage");
+  }
+  return core.prefetchOnly(argv, opts);
 }
 
 /** `st service <verb>`: service-form verbs via the matrix-calibrated manager chain. */

@@ -206,7 +206,9 @@ function resolveConfig(cfg, base, problems) {
         }
       }
     }
-    for (const k of ["preCommands", "rollbackCommands"]) {
+    // prefetchCommands run BEFORE the stop window (download / npm ci / build);
+    // they share the command shape so validation and the orchestrator stay one path.
+    for (const k of ["prefetchCommands", "preCommands", "rollbackCommands"]) {
       if (up[k]) {
         up[k].forEach((c, i) => {
           if (!c.cmd) problems.push(`"upgrade.${k}[${i}].cmd" is required`);

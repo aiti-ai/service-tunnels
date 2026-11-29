@@ -289,6 +289,9 @@ test("register-service drill: bare process -> switch -> DONE (manual manager, no
     const runDir = path.join(dir, "run");
     fs.mkdirSync(runDir, { recursive: true });
     const cfg = loadConfig(cfgFile).cfg;
+    const { createLog } = require(path.join(vendor, "lib", "log.js"));
+    const { createPlugins } = require(path.join(vendor, "lib", "plugins", "index.js"));
+    const { createOrchestrator } = require(path.join(vendor, "lib", "orchestrate.js"));
     const log = createLog(runDir);
     const plugins = createPlugins({ log: { log() {} }, assistantRoot: vendor, onConsole: () => {}, ptyModule: null });
     const manager = plugins.byId.manual; // platform-chain tail: register is a no-op skip
@@ -345,6 +348,9 @@ test("register-service rollback: verify failure -> unregister + bare process res
     const runDir = path.join(dir, "run");
     fs.mkdirSync(runDir, { recursive: true });
     const cfg = loadConfig(cfgFile).cfg;
+    const { createLog } = require(path.join(vendor, "lib", "log.js"));
+    const { createPlugins } = require(path.join(vendor, "lib", "plugins", "index.js"));
+    const { createOrchestrator } = require(path.join(vendor, "lib", "orchestrate.js"));
     const log = createLog(runDir);
     const plugins = createPlugins({ log: { log() {} }, assistantRoot: vendor, onConsole: () => {}, ptyModule: null });
     const manager = plugins.byId.manual;
@@ -424,6 +430,9 @@ test("stop-service drill: bare process stopped, VERIFY_STOPPED passes, assistant
     const runDir = path.join(dir, "run");
     fs.mkdirSync(runDir, { recursive: true });
     const cfg = loadConfig(cfgFile).cfg;
+    const { createLog } = require(path.join(vendor, "lib", "log.js"));
+    const { createPlugins } = require(path.join(vendor, "lib", "plugins", "index.js"));
+    const { createOrchestrator } = require(path.join(vendor, "lib", "orchestrate.js"));
     const log = createLog(runDir);
     const plugins = createPlugins({ log: { log() {} }, assistantRoot: vendor, onConsole: () => {}, ptyModule: null });
     const orch = createOrchestrator({ exit: () => {}, cfg, log, manager: plugins.byId.manual, plugins, availability: {}, runDir, ptyModule: null, urls: [], exposeCleanup: null, assistantMeta: {} });
@@ -467,6 +476,9 @@ test("unregister-service drill: manual manager (no-op uninstall) — parent stop
     const runDir = path.join(dir, "run");
     fs.mkdirSync(runDir, { recursive: true });
     const cfg = loadConfig(cfgFile).cfg;
+    const { createLog } = require(path.join(vendor, "lib", "log.js"));
+    const { createPlugins } = require(path.join(vendor, "lib", "plugins", "index.js"));
+    const { createOrchestrator } = require(path.join(vendor, "lib", "orchestrate.js"));
     const log = createLog(runDir);
     const plugins = createPlugins({ log: { log() {} }, assistantRoot: vendor, onConsole: () => {}, ptyModule: null });
     const orch = createOrchestrator({ exit: () => {}, cfg, log, manager: plugins.byId.manual, plugins, availability: {}, runDir, ptyModule: null, urls: [], exposeCleanup: null, assistantMeta: {} });
@@ -494,4 +506,80 @@ test("status page: quote-safe esc + no inline JS URL interpolation", () => {
   assert.ok(!/onclick="[^"]*\$\{/.test(html), "no data interpolation inside inline onclick");
   assert.match(html, /data-copy="\$\{esc\(u\.url\)\}"/);
   assert.match(html, /data-open="\$\{esc\(safe\)\}"/);
+});
+
+// ---- two-phase upgrade: PREFETCH runs before the stop window --------------
+
+test("config: prefetchCommands are validated like preCommands (cwd must exist)", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ua-prefetch-cfg-"));
+  try {
+    const cfgFile = path.join(dir, "upgrade.json");
+    const base = {
+      plan: "upgrade",
+      parent: { port: 39099 },
+      service: { name: "mock-svc", manager: "manual" },
+      upgrade: { target: "1.0.1", prefetchCommands: [{ cmd: "echo", args: ["hi"] }], verify: { url: "http://127.0.0.1:39099/", type: "status" } },
+    };
+    fs.writeFileSync(cfgFile, JSON.stringify(base));
+    assert.equal(loadConfig(cfgFile).cfg.upgrade.prefetchCommands.length, 1);
+
+    base.upgrade.prefetchCommands = [{ cmd: "echo", cwd: path.join(dir, "missing") }];
+    fs.writeFileSync(cfgFile, JSON.stringify(base));
+    assert.throws(() => loadConfig(cfgFile), /prefetchCommands\[0\]\.cwd.*does not exist/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("prefetch failure never touches the parent (no STOP_PARENT, FAILED with a clear message)", { timeout: 30_000 }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ua-prefetch-fail-"));
+  try {
+    const cfgFile = path.join(dir, "upgrade.json");
+    fs.writeFileSync(cfgFile, JSON.stringify({
+      plan: "upgrade",
+      parent: { port: 39111 },
+      service: { name: "mock-svc", manager: "manual" },
+      upgrade: {
+        target: "1.0.1",
+        prefetchCommands: [{ cmd: process.execPath, args: ["-e", "process.exit(7)"] }],
+        verify: { url: "http://127.0.0.1:39111/", type: "status", timeout: "5s", interval: "300ms" },
+      },
+      assistant: { selfStopDelay: "1s" },
+    }));
+    const runDir = path.join(dir, "run");
+    fs.mkdirSync(runDir, { recursive: true });
+    const cfg = loadConfig(cfgFile).cfg;
+    const { createLog } = require(path.join(vendor, "lib", "log.js"));
+    const { createPlugins } = require(path.join(vendor, "lib", "plugins", "index.js"));
+    const { createOrchestrator } = require(path.join(vendor, "lib", "orchestrate.js"));
+    const log = createLog(runDir);
+    const plugins = createPlugins({ log: { log() {} }, assistantRoot: vendor, onConsole: () => {}, ptyModule: null });
+    const stopped = [];
+    const manager = {
+      id: "manual",
+      stop: async (name) => { stopped.push(name); },
+      start: async () => ({ pid: process.pid }),
+      status: async () => "running",
+      logs: async () => "",
+      updateEnv: async () => ({}),
+      install: async () => ({}),
+      uninstall: async () => ({}),
+      enable: async () => ({}),
+      disable: async () => ({}),
+    };
+    const orch = createOrchestrator({
+      exit: () => {},
+      cfg, log, manager, plugins, availability: {}, runDir, ptyModule: null,
+      urls: [], exposeCleanup: null, assistantMeta: {},
+    });
+    await orch.runUpgrade();
+    assert.equal(orch.orch.finalState, "FAILED");
+    assert.match(String(orch.orch.error), /prefetchCommand failed/);
+    assert.deepEqual(stopped, [], "the parent must not be stopped when the prefetch fails");
+    const phases = log.rings.phases.map((p) => p.phase);
+    assert.ok(phases.includes("PREFETCH"), `phases=${phases.join(",")}`);
+    assert.ok(!phases.includes("STOP_PARENT"), "stop window must never open after a failed prefetch");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
