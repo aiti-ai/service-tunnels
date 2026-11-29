@@ -1,6 +1,6 @@
 // lib/binfetch.js - external bin acquisition chain (plan §3.7):
 //   PATH probe -> state cache (~/.svc-assistant/bin/) -> manifest sources:
-//     1. tarball  : npm-mirror tarball (registry.npmjs.org - reachable on all machines)
+//     1. tarball  : npm registry tarball (works when the host can reach that registry)
 //                   with an in-archive member extracted to the cache
 //     2. justget  : multi-source racing downloader (China mirror + intelligent
 //                   source switching + --checksum) for direct URLs

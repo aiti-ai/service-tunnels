@@ -152,7 +152,7 @@ export class SshRouterBackend {
         const out = await runSsh(this.opts, cmd, 8000);
         const m = /(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})/.exec(out);
         const ip = m?.[1];
-        if (ip && !ip.startsWith("10.203.10.") && !ip.startsWith("10.") && !ip.startsWith("172.")) return ip;
+        if (ip && !ip.startsWith("10.") && !ip.startsWith("172.")) return ip;
       } catch (e) {
         lastErr = e;
       }

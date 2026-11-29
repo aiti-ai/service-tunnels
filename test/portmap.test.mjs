@@ -724,11 +724,11 @@ exit 0`);
     await waitFor(async () => {
       try {
         const log = await import("node:fs").then((f) => f.readFileSync(join(dir, "calls.log"), "utf8"));
-        return /allow in to 192\.168\.1\.50 port 4180 proto tcp/.test(log);
+        return /allow in to 10\.203\.10\.50 port 4180 proto tcp/.test(log);
       } catch { return false; }
     }, "ufw allow dispatched");
     const log = await import("node:fs").then((f) => f.readFileSync(join(dir, "calls.log"), "utf8"));
-    assert.match(log, /allow in to 192\.168\.1\.50 port 4180 proto tcp/);
+    assert.match(log, /allow in to 10\.203\.10\.50 port 4180 proto tcp/);
   } finally {
     process.env.PATH = oldPath;
     rmSync(dir, { recursive: true, force: true });
@@ -903,7 +903,7 @@ test("firewall: removeFirewall deletes the rule opened this round (ufw delete)",
   try {
     await removeFirewall("10.203.10.50", 4180, "ufw");
     const log = await import("node:fs").then((f) => f.readFileSync(join(dir, "calls.log"), "utf8"));
-    assert.match(log, /delete allow in to 192\.168\.1\.50 port 4180 proto tcp/);
+    assert.match(log, /delete allow in to 10\.203\.10\.50 port 4180 proto tcp/);
   } finally {
     process.env.PATH = oldPath;
     rmSync(dir, { recursive: true, force: true });
@@ -949,7 +949,7 @@ test("SshRouterBackend openwrt preset: add/remove with tag, idempotent", async (
   assert.equal(m.backend, "ssh-router");
   assert.equal(m.externalPort, 62034);
   // add command: -C check first, then -A with comment tag (full rule incl. -m)
-  assert.match(cmds[0], /iptables -t nat -C MINIUPNPD -p tcp -m tcp --dport 62034 -j DNAT --to-destination 192\.168\.122\.48:4180 -m comment --comment "service-tunnels:smoke"/);
+  assert.match(cmds[0], /iptables -t nat -C MINIUPNPD -p tcp -m tcp --dport 62034 -j DNAT --to-destination 10\.203\.10\.48:4180 -m comment --comment "service-tunnels:smoke"/);
   assert.match(cmds[0], /iptables -t nat -A MINIUPNPD .*--comment "service-tunnels:smoke"/);
   await be.remove(62034, "tcp", "smoke", { internalIp: "10.203.10.48", internalPort: 4180 });
   assert.match(cmds[1], /iptables -t nat -D MINIUPNPD -p tcp -m tcp --dport 62034 .*--comment "service-tunnels:smoke"/);

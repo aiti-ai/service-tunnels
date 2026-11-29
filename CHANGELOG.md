@@ -20,12 +20,10 @@ Language and i18n cleanup (English-first public surface; Chinese stays the worki
 
 ## 0.3.82 (2026-11-14)
 
-- **chore: CHANGELOG 措辞修正**——0.3.81 条目中提及的内部 registry 域名字样替换为通用表述（发布内容隐私卫生，代码无变化）。
+- **chore: CHANGELOG wording** — the 0.3.81 entry now uses neutral wording (no code changes).
 - **chore: remove the `alias/` sub-package** — the scoped alias became redundant; `service-tunnels` itself is the official entry point.
 
 ## 0.3.81 (2026-11-14)
-
-
 
 - **feat(alias): official scoped alias package `@aiti-ai/service-tunnels`** — a thin re-export shell that pins the official registry at publish time.
 - **feat(deps): ddns 依赖迁入 @aiti-ai 命名空间**——`@aiti-ti/ddns` → `@aiti-ai/ddns ^0.2.0`（bundle）、`@aiti-ti/ddns-mocks` → `@aiti-ai/ddns-mocks ^0.1.0`（dev），全部 import/文档同步改名。
