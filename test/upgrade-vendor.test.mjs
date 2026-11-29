@@ -163,6 +163,9 @@ test("verify rejects 503 slow-start bodies (jsonPath also requires 2xx)", { time
       exit: () => {},
       cfg, log, manager, plugins, availability: {}, runDir, ptyModule: null,
       urls: [], exposeCleanup: null, assistantMeta: {},
+      // PRECHECK probe stub: a CI runner's own cgroup is a persistent unit,
+      // so the real probe would (correctly) refuse to take over its own child.
+      portOwner: async () => ({ pid: process.pid, verdict: "bare", detail: "drill stub" }),
     });
     orch.armMaxRuntime && orch.armMaxRuntime(120000);
     await orch.runUpgrade();
@@ -299,6 +302,9 @@ test("register-service drill: bare process -> switch -> DONE (manual manager, no
       exit: () => {},
       cfg, log, manager, plugins, availability: {}, runDir, ptyModule: null,
       urls: [], exposeCleanup: null, assistantMeta: {},
+      // PRECHECK probe stub: a CI runner's own cgroup is a persistent unit,
+      // so the real probe would (correctly) refuse to take over its own child.
+      portOwner: async () => ({ pid: process.pid, verdict: "bare", detail: "drill stub" }),
     });
     await orch.runUpgrade();
     assert.equal(orch.orch.finalState, "DONE", `finalState=${orch.orch.finalState} err=${orch.orch.error}`);
@@ -358,6 +364,9 @@ test("register-service rollback: verify failure -> unregister + bare process res
       exit: () => {},
       cfg, log, manager, plugins, availability: {}, runDir, ptyModule: null,
       urls: [], exposeCleanup: null, assistantMeta: {},
+      // PRECHECK probe stub: a CI runner's own cgroup is a persistent unit,
+      // so the real probe would (correctly) refuse to take over its own child.
+      portOwner: async () => ({ pid: process.pid, verdict: "bare", detail: "drill stub" }),
     });
     await orch.runUpgrade();
     assert.equal(orch.orch.finalState, "ROLLBACK", `finalState=${orch.orch.finalState} err=${orch.orch.error}`);
@@ -571,6 +580,9 @@ test("prefetch failure never touches the parent (no STOP_PARENT, FAILED with a c
       exit: () => {},
       cfg, log, manager, plugins, availability: {}, runDir, ptyModule: null,
       urls: [], exposeCleanup: null, assistantMeta: {},
+      // PRECHECK probe stub: a CI runner's own cgroup is a persistent unit,
+      // so the real probe would (correctly) refuse to take over its own child.
+      portOwner: async () => ({ pid: process.pid, verdict: "bare", detail: "drill stub" }),
     });
     await orch.runUpgrade();
     assert.equal(orch.orch.finalState, "FAILED");
@@ -582,4 +594,27 @@ test("prefetch failure never touches the parent (no STOP_PARENT, FAILED with a c
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("classifyOccupier: the register PRECHECK decision matrix is pure and total", () => {
+  const { classifyOccupier } = require(path.join(vendor, "lib", "orchestrate.js"));
+  assert.equal(classifyOccupier({ cgroup: "0::/user.slice/session-3.scope" }).verdict, "bare");
+  assert.equal(classifyOccupier({ cgroup: "" }).verdict, "bare");
+  assert.equal(classifyOccupier({ cgroup: "0::/system.slice/github-runner.service", unitFileState: "" }).verdict, "bare");
+  assert.equal(classifyOccupier({ cgroup: "0::/system.slice/pi-web.service", unitFileState: "UnitFileState=enabled", targetName: "pi-web" }).verdict, "target");
+  assert.equal(classifyOccupier({ cgroup: "0::/system.slice/other.service", unitFileState: "UnitFileState=enabled", replace: true }).verdict, "replace");
+  const conflict = classifyOccupier({ cgroup: "0::/system.slice/other.service", unitFileState: "UnitFileState=enabled" });
+  assert.equal(conflict.verdict, "conflict");
+  assert.equal(conflict.unit, "other.service");
+});
+
+test("defaultPortOwner: a closed port reports free (no /proc or systemd needed)", { timeout: 10_000 }, async () => {
+  const { defaultPortOwner } = require(path.join(vendor, "lib", "orchestrate.js"));
+  const port = await new Promise((resolve) => {
+    const s = require("node:http").createServer();
+    s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => resolve(p)); });
+  });
+  const owner = await defaultPortOwner(port);
+  assert.equal(owner.verdict, "free");
+  assert.equal(owner.pid, null);
 });

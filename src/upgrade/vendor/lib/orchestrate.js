@@ -22,6 +22,57 @@ class AbortError extends Error {
   constructor() { super("abort requested"); this.aborted = true; }
 }
 
+
+// ---- port-owner classification (register-service PRECHECK) ----------------
+//
+// Pure decision matrix: who holds the port we are about to take over?
+//   bare      no persistent unit (session scope / transient unit / no unit)
+//   target    the very unit we are about to (re)register
+//   replace   a foreign persistent unit, but service.replace=true was passed
+//   conflict  a foreign persistent unit and no explicit replace
+// Kept pure so the rule set is unit-testable without /proc, systemd or a
+// particular host layout (CI runners live inside their own service unit).
+function classifyOccupier({ cgroup = "", unitFileState = "", targetName = "", replace = false } = {}) {
+  const last = String(cgroup).trim().split("/").pop() || "";
+  const target = String(targetName || "").replace(/\.service$/, "");
+  if (!last.endsWith(".service") || last.startsWith("session-")) {
+    return { verdict: "bare", detail: "bare/transient process — safe to take over" };
+  }
+  // transient units (pi sessions, systemd-run) have NO UnitFileState — they are
+  // not hosting, they are just how this particular process happened to start.
+  if (!String(unitFileState || "").match(/UnitFileState=(\S+)/)) {
+    return { verdict: "bare", detail: `transient unit ${last} — treated as bare process` };
+  }
+  if (last.replace(/\.service$/, "") === target) {
+    return { verdict: "target", detail: `the target unit itself (${last}) — replace path` };
+  }
+  if (replace === true) return { verdict: "replace", unit: last, detail: `replace=true — will displace foreign unit ${last}` };
+  return { verdict: "conflict", unit: last, detail: `held by a DIFFERENT persistent unit "${last}"` };
+}
+
+// Real probe: /proc cgroup + `systemctl show UnitFileState`, with the double
+// sample the drill relies on (a single ss sample occasionally misses the
+// listener). Injectable via deps.portOwner for tests.
+async function defaultPortOwner(port) {
+  let pid = await findPidByPort(port);
+  if (!pid) {
+    await sleep(500);
+    pid = await findPidByPort(port);
+  }
+  if (!pid) return { verdict: "free", pid: null, detail: "port already free (double-checked)" };
+  const cg = await new Promise((resolve) => {
+    require("fs").readFile(`/proc/${pid}/cgroup`, "utf8", (err, d) => resolve(err ? "" : String(d).trim()));
+  });
+  const last = cg.split("/").pop() || "";
+  let unitFileState = "";
+  if (last.endsWith(".service") && !last.startsWith("session-")) {
+    unitFileState = await new Promise((resolve) => {
+      require("child_process").execFile("systemctl", ["show", last, "--property=UnitFileState", "--no-pager"], { timeout: 5000 }, (err, stdout) => resolve(String(stdout || "")));
+    });
+  }
+  return { pid, ...classifyOccupier({ cgroup: cg, unitFileState }) };
+}
+
 function createOrchestrator(deps) {
   // deps: { cfg, log, manager, plugins, availability, runDir, ptyModule, urls, exposeCleanup, assistantMeta }
   const { cfg, log } = deps;
@@ -506,35 +557,16 @@ function createOrchestrator(deps) {
     log.log("info", `register-service triggered (service ${cfg.service.name}, manager=${deps.manager.id}, mode=${manualForm ? "manual" : "plugin"})`);
     try {
       await step("PRECHECK", async () => {
-        // conflict guard: if the port is held by a persistent unit with a
-        // DIFFERENT name, refuse unless replace=true (never silently kill
-        // someone else's service)
-        // double-check the occupier probe: a single ss sample occasionally
-        // misses the listener (timing) — two misses 500ms apart count as free
-        let pid = await findPidByPort(cfg.parent.port);
-        if (!pid) {
-          await sleep(500);
-          pid = await findPidByPort(cfg.parent.port);
+        // conflict guard: never silently kill someone else's service. The
+        // decision matrix lives in classifyOccupier (unit-tested); the probe is
+        // injectable so drills are not at the mercy of the host's own cgroup.
+        const probe = deps.portOwner || defaultPortOwner;
+        const owner = await probe(cfg.parent.port);
+        if (owner.verdict === "free") return owner.detail;
+        if (owner.verdict === "conflict") {
+          throw new Error(`port ${cfg.parent.port} is ${owner.detail} (pid ${owner.pid}) — pass service.replace:true to displace it`);
         }
-        if (!pid) return "port already free (double-checked)";
-        const cg = (await new Promise((resolve) => {
-          require("fs").readFile(`/proc/${pid}/cgroup`, "utf8", (err, d) => resolve(err ? "" : String(d).trim()));
-        }));
-        const last = cg.split("/").pop() || "";
-        if (!last.endsWith(".service") || last.startsWith("session-")) return `occupier pid ${pid} is a bare/transient process — safe to take over`;
-        const unitBase = last.replace(/\.service$/, "");
-        // transient units (pi sessions, systemd-run) have NO UnitFileState —
-        // they are not hosting, they are just how this particular bare process
-        // happened to be launched. Same rule as the runform detection.
-        const show = await new Promise((resolve) => {
-          require("child_process").execFile("systemctl", ["show", last, "--property=UnitFileState", "--no-pager"], { timeout: 5000 }, (err, stdout) => resolve(String(stdout || "")));
-        });
-        const persistent = !!String(show).match(/UnitFileState=(\S+)/);
-        if (!persistent) return `occupier pid ${pid} runs under transient unit ${last} — treated as bare process, safe to take over`;
-        const target = cfg.service.name.replace(/\.service$/, "");
-        if (unitBase === target) return `occupier is the target unit itself (${last}) — replace path`;
-        if (cfg.service.replace === true) return `replace=true — will displace foreign unit ${last}`;
-        throw new Error(`port ${cfg.parent.port} is held by a DIFFERENT persistent unit "${last}" (pid ${pid}) — pass service.replace:true to displace it`);
+        return `pid ${owner.pid}: ${owner.detail}`;
       });
 
       await step("REGISTER", async () => {
@@ -914,4 +946,4 @@ function createOrchestrator(deps) {
   };
 }
 
-module.exports = { createOrchestrator, PHASES, ApiError };
+module.exports = { createOrchestrator, classifyOccupier, defaultPortOwner, PHASES, ApiError };
