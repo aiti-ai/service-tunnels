@@ -1,4 +1,4 @@
-## Unreleased
+## 0.3.83 (2026-11-29)
 
 **Two-phase upgrades (`st upgrade prefetch`)**: download/build now runs while the service keeps serving.
 
