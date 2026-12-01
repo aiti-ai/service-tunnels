@@ -1,3 +1,11 @@
+## Unreleased
+
+**Windows service-hosted upgrades (`st upgrade run` under SYSTEM)**: the self-host handoff now survives service contexts.
+
+- **upgrade**: the win32 handoff task is created with `/RU SYSTEM` when the caller is LocalSystem (SID S-1-5-18; `schtasks /Create` cannot implicitly map service principals and used to fail with `(16,8):UserId`, exiting 1 after materializing `run-<ts>/` with the isolated copy never booting). Other non-mappable principals get one automatic `/RU SYSTEM` retry when the create reports the mapping failure.
+- **upgrade**: handoff tasks created as SYSTEM carry the caller's environment through a set-lines bat (the win-task plugin pattern), so `SERVICE_TUNNELS_ASSISTANT_DIR` and the homedir/BASE_DIR family keep resolving to the caller's roots instead of the SYSTEM profile.
+- **tests**: SID-probe parsing, mapping-error detection and the handoff bat builder.
+
 ## 0.3.83 (2026-11-29)
 
 **Two-phase upgrades (`st upgrade prefetch`)**: download/build now runs while the service keeps serving.

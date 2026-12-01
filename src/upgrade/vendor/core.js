@@ -21,7 +21,7 @@ const { createHttpd } = require("./lib/httpd");
 const { tryLoadPty } = require("./lib/proc");
 const { copyAssistant, pruneRunDirs } = require("./lib/selfcopy");
 const { BASE_DIR, readLock, writeLock, clearLock, lockIsStale } = require("./lib/state-files");
-const { runCapture, sleep, ts, writeAtomic } = require("./lib/util");
+const { runCapture, sleep, ts, writeAtomic, isLocalSystem, isAccountMappingError, batHandoffContent } = require("./lib/util");
 
 const VERSION = "0.1.0-st";
 const ASSISTANT_ROOT = __dirname;
@@ -177,7 +177,32 @@ async function main(argv, opts = {}) {
       const tr = `${esc(process.execPath)} ${esc(childJs)} ${carry.map(esc).join(" ")}`;
       const taskName = `svc-assistant-run-${Date.now()}`;
       const run = (args) => runCapture("schtasks.exe", args, { timeoutMs: 15000 });
-      const mk = await run(["/Create", "/TN", taskName, "/TR", tr, "/SC", "ONCE", "/ST", "23:59", "/RL", "HIGHEST", "/F"]);
+      // LocalSystem callers (SID S-1-5-18 - USERDOMAIN is the machine name on
+      // WORKGROUP hosts, so the SID is the only reliable test) cannot be implicitly
+      // mapped by schtasks: /Create dies with "(16,8):UserId" unless /RU SYSTEM is
+      // given. A SYSTEM task also boots with a machine-default env
+      // (USERPROFILE=systemprofile), so the caller's env - SERVICE_TUNNELS_ASSISTANT_DIR
+      // et al., which BASE_DIR resolution depends on - is carried through a
+      // set-lines bat (the win-task plugin pattern); schtasks itself cannot hold env.
+      const bat = path.join(runDir, "handoff.bat");
+      const createArgs = (asSystem) => {
+        const args = ["/Create", "/TN", taskName];
+        if (asSystem) {
+          writeAtomic(bat, batHandoffContent(process.env, runDir, tr, path.join(runDir, "boot.log")));
+          args.push("/TR", `"${bat}"`);
+        } else {
+          args.push("/TR", tr);
+        }
+        return [...args, "/SC", "ONCE", "/ST", "23:59", "/RL", "HIGHEST", ...(asSystem ? ["/RU", "SYSTEM"] : []), "/F"];
+      };
+      let asSystem = await isLocalSystem();
+      let mk = await run(createArgs(asSystem));
+      if (mk.code !== 0 && !asSystem && isAccountMappingError(`${mk.stderr || ""}\n${mk.stdout || ""}`)) {
+        // some other service principals (virtual accounts, gMSA) are not implicitly
+        // mappable either - one retry as SYSTEM, the field-proven workaround
+        asSystem = true;
+        mk = await run(createArgs(true));
+      }
       if (mk.code !== 0) {
         console.error(`[assistant] handoff task create failed: ${(mk.stderr || mk.stdout || "").trim().slice(0, 200)}`);
         process.exit(1);

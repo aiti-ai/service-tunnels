@@ -140,9 +140,53 @@ function assistantBaseDir() {
   return v && v.trim() ? v.trim() : require("path").join(require("os").homedir(), ".svc-assistant");
 }
 
+/** Parse `whoami /user /fo csv /nh` output: true only when the row's SID column is
+ *  S-1-5-18 (LocalSystem). USERNAME/USERDOMAIN are not reliable tests - on WORKGROUP
+ *  hosts the domain part is just the machine name - so the SID is authoritative. */
+function isLocalSystemFromWhoami(text) {
+  for (const line of String(text || "").split(/\r?\n/)) {
+    const m = /"((?:[^"]|"")*)"\s*,\s*"((?:[^"]|"")*)"/.exec(line);
+    if (m && /^S-1-5-18$/i.test(m[2].replace(/""/g, '"').trim())) return true;
+  }
+  return false;
+}
+
+async function isLocalSystem() {
+  if (!IS_WIN) return false;
+  const r = await runCapture("whoami", ["/user", "/fo", "csv", "/nh"], { timeoutMs: 8000 });
+  return isLocalSystemFromWhoami(r.stdout);
+}
+
+/** schtasks /Create failure caused by the caller's principal not being implicitly
+ *  mappable (LocalSystem, service virtual accounts, gMSA): the locale-proof marker
+ *  is the SCM-style "(16,8):UserId" column tag; the English phrase is a fallback. */
+function isAccountMappingError(text) {
+  const s = String(text || "");
+  return /\(\d+,\d+\)\s*:\s*UserId/i.test(s) || /no mapping between account names/i.test(s);
+}
+
+/** cmd bat wrapper for scheduled-task handoffs (the win-task plugin set-lines
+ *  pattern): schtasks cannot hold env, and a task boots with a machine-default
+ *  environment - the set lines carry the caller's env into the task so homedir/
+ *  BASE_DIR-dependent code keeps resolving the same roots. Output appends to
+ *  logFile to catch node-level failures before the child reroutes its own output. */
+function batHandoffContent(env, cwd, cmd, logFile) {
+  const sets = Object.entries(env || {}).map(([k, v]) => `set "${k}=${v}"`).join("\r\n");
+  return [
+    "@echo off",
+    sets,
+    cwd ? `cd /d "${cwd}"` : null,
+    `${cmd} >> "${logFile}" 2>&1`,
+  ].filter(Boolean).join("\r\n") + "\r\n";
+}
+
 module.exports = {
   IS_WIN,
   assistantBaseDir,
+  isLocalSystem,
+  isLocalSystemFromWhoami,
+  isAccountMappingError,
+  batHandoffContent,
   parseDuration,
   sleep,
   isAlive,

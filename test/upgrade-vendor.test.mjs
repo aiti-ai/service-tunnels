@@ -618,3 +618,49 @@ test("defaultPortOwner: a closed port reports free (no /proc or systemd needed)"
   assert.equal(owner.verdict, "free");
   assert.equal(owner.pid, null);
 });
+
+// ---- win32 handoff under service principals: schtasks /Create needs /RU SYSTEM ----
+
+// Under LocalSystem callers `schtasks /Create ... /RL HIGHEST /F` without /RU fails
+// with "No mapping between account names and security IDs was done. (16,8):UserId"
+// - the handoff task never runs and the CLI exits 1 after materializing run-<ts>/.
+
+const utilPath = path.join(vendor, "lib", "util.js");
+
+test("isLocalSystemFromWhoami: SID S-1-5-18 is the authoritative test", () => {
+  const { isLocalSystemFromWhoami } = require(utilPath);
+  assert.equal(isLocalSystemFromWhoami('"nt authority\\system","S-1-5-18"'), true);
+  // WORKGROUP host: USERDOMAIN is the machine name - a name-based check would lie
+  assert.equal(isLocalSystemFromWhoami('"MACHINE-NAME\\SYSTEM","S-1-5-18"'), true);
+  assert.equal(isLocalSystemFromWhoami('"MACHINE\\wind","S-1-5-21-1004336348-117609710-682003330-1001"'), false);
+  // a SID that merely ends in -518 must not match (full-row equality, not substring)
+  assert.equal(isLocalSystemFromWhoami('"MACHINE\\svc","S-1-5-21-1-2-518"'), false);
+  assert.equal(isLocalSystemFromWhoami(""), false);
+  assert.equal(isLocalSystemFromWhoami("garbage without csv rows"), false);
+});
+
+test("isAccountMappingError: detects the schtasks implicit-account failure (locale-proof)", () => {
+  const { isAccountMappingError } = require(utilPath);
+  assert.equal(isAccountMappingError(
+    'ERROR: No mapping between account names and security IDs was done.\r\n(16,8):UserId:'), true);
+  assert.equal(isAccountMappingError("schtasks: some localized text (16,8):UserId:"), true);
+  assert.equal(isAccountMappingError("ERROR: The task name already exists (43,4):CreateTask:"), false);
+  assert.equal(isAccountMappingError(""), false);
+});
+
+test("batHandoffContent: set lines carry the caller env (BASE_DIR survives SYSTEM tasks)", () => {
+  const { batHandoffContent } = require(utilPath);
+  const bat = batHandoffContent(
+    { SERVICE_TUNNELS_ASSISTANT_DIR: "C:\\ops\\.svc-assistant", USERPROFILE: "C:\\Users\\wind" },
+    "C:\\ops\\.svc-assistant\\run-1",
+    '"C:\\Program Files\\nodejs\\node.exe" "C:\\ops\\.svc-assistant\\run-1\\core.js" --isolated',
+    "C:\\ops\\.svc-assistant\\run-1\\boot.log",
+  );
+  assert.ok(bat.startsWith("@echo off\r\n"));
+  assert.ok(bat.includes('set "SERVICE_TUNNELS_ASSISTANT_DIR=C:\\ops\\.svc-assistant"'), bat);
+  assert.ok(bat.includes('set "USERPROFILE=C:\\Users\\wind"'), bat);
+  assert.ok(bat.includes('cd /d "C:\\ops\\.svc-assistant\\run-1"'), bat);
+  assert.ok(bat.includes('2>&1'));
+  assert.ok(bat.includes('>> "C:\\ops\\.svc-assistant\\run-1\\boot.log" 2>&1'), bat);
+  assert.ok(bat.endsWith("\r\n"));
+});
