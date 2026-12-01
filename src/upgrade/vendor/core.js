@@ -71,7 +71,15 @@ async function runExpose(port, cfg, log, stEntry, mode, targetUrls) {
       // operator invocation.
       cmd = process.execPath;
       baseArgs = [stEntry, "expose"];
-    } else {
+    } else if (process.env.PI_WEB_PKG_DIR) {
+      // Service/task-launched hosts (SYSTEM, scrubbed PATH): the running install
+      // may carry service-tunnels as a plain dependency, and the handoff bat's
+      // env carry delivers PI_WEB_PKG_DIR to us - probe the install's own tree
+      // before falling back to PATH/checkout guesses that never match here.
+      const cand = path.join(process.env.PI_WEB_PKG_DIR, "node_modules", "service-tunnels", "dist", "cli.js");
+      if (fs.existsSync(cand)) { cmd = process.execPath; baseArgs = [cand, "expose"]; }
+    }
+    if (!cmd) {
       let probe = await runCapture("which", ["st"], { timeoutMs: 4000 });
       if (probe.code === 0 && probe.stdout.trim()) {
         cmd = "st";
