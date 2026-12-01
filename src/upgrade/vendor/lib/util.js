@@ -165,6 +165,19 @@ function isAccountMappingError(text) {
   return /\(\d+,\d+\)\s*:\s*UserId/i.test(s) || /no mapping between account names/i.test(s);
 }
 
+/** schtasks /Create failures that a different create shape can survive:
+ *  - implicit-account mapping (service principals): retry with /RU SYSTEM
+ *  - access denied on /RL HIGHEST (non-elevated caller): retry without it */
+function isHighestLevelDenied(text) {
+  const s = String(text || "");
+  // locale-proof: schtasks reports the failing column as (N,N):RunLevel or
+  // (N,N):CreateTask; the English phrase is a fallback. A localized "access
+  // denied" (e.g. 拒绝访问) carries no ASCII anchor, so the caller's own probe
+  // ("can I ask for HIGHEST at all") is the only portable signal there.
+  return /\(\d+,\d+\)\s*:\s*(?:RunLevel|CreateTask)/i.test(s) || /access is denied/i.test(s)
+    || /拒绝访问/.test(s);
+}
+
 /** cmd bat wrapper for scheduled-task handoffs (the win-task plugin set-lines
  *  pattern): schtasks cannot hold env, and a task boots with a machine-default
  *  environment - the set lines carry the caller's env into the task so homedir/
@@ -189,6 +202,7 @@ module.exports = {
   isLocalSystem,
   isLocalSystemFromWhoami,
   isAccountMappingError,
+  isHighestLevelDenied,
   batHandoffContent,
   parseDuration,
   sleep,

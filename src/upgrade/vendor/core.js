@@ -185,7 +185,9 @@ async function main(argv, opts = {}) {
       // et al., which BASE_DIR resolution depends on - is carried through a
       // set-lines bat (the win-task plugin pattern); schtasks itself cannot hold env.
       const bat = path.join(runDir, "handoff.bat");
-      const createArgs = (asSystem) => {
+      // hostowner supplies /RL HIGHEST only when the caller can request it: a
+      // non-elevated caller gets "access is denied" on /RL HIGHEST alone.
+      const createArgs = (asSystem, highest) => {
         const args = ["/Create", "/TN", taskName];
         if (asSystem) {
           writeAtomic(bat, batHandoffContent(process.env, runDir, tr, path.join(runDir, "boot-task.log")));
@@ -193,15 +195,24 @@ async function main(argv, opts = {}) {
         } else {
           args.push("/TR", tr);
         }
-        return [...args, "/SC", "ONCE", "/ST", "23:59", "/RL", "HIGHEST", ...(asSystem ? ["/RU", "SYSTEM"] : []), "/F"];
+        args.push("/SC", "ONCE", "/ST", "23:59");
+        if (highest) args.push("/RL", "HIGHEST");
+        if (asSystem) args.push("/RU", "SYSTEM");
+        return [...args, "/F"];
       };
+      const out = (r) => `${r.stderr || ""}\n${r.stdout || ""}`;
       let asSystem = await isLocalSystem();
-      let mk = await run(createArgs(asSystem));
-      if (mk.code !== 0 && !asSystem && isAccountMappingError(`${mk.stderr || ""}\n${mk.stdout || ""}`)) {
+      let mk = await run(createArgs(asSystem, true));
+      if (mk.code !== 0 && !asSystem && isAccountMappingError(out(mk))) {
         // some other service principals (virtual accounts, gMSA) are not implicitly
         // mappable either - one retry as SYSTEM, the field-proven workaround
         asSystem = true;
-        mk = await run(createArgs(true));
+        mk = await run(createArgs(true, true));
+      }
+      if (mk.code !== 0 && !asSystem && isHighestLevelDenied(out(mk))) {
+        // non-elevated host owner: HIGHEST needs admin rights, the handoff itself
+        // does not - degrade instead of exiting after materializing run-<ts>/
+        mk = await run(createArgs(false, false));
       }
       if (mk.code !== 0) {
         console.error(`[assistant] handoff task create failed: ${(mk.stderr || mk.stdout || "").trim().slice(0, 200)}`);

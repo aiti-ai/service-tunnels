@@ -648,6 +648,15 @@ test("isAccountMappingError: detects the schtasks implicit-account failure (loca
   assert.equal(isAccountMappingError(""), false);
 });
 
+test("isHighestLevelDenied: the non-elevated /RL HIGHEST refusal is recognized", () => {
+  const { isHighestLevelDenied } = require(utilPath);
+  assert.equal(isHighestLevelDenied("错误: 拒绝访问。"), true);
+  assert.equal(isHighestLevelDenied("ERROR: Access is denied."), true);
+  assert.equal(isHighestLevelDenied("x (58,4):RunLevel:"), true);
+  assert.equal(isHighestLevelDenied('ERROR: No mapping between account names and security IDs was done.\r\n(16,8):UserId:'), false);
+  assert.equal(isHighestLevelDenied(""), false);
+});
+
 test("batHandoffContent: set lines carry the caller env (BASE_DIR survives SYSTEM tasks)", () => {
   const { batHandoffContent } = require(utilPath);
   const bat = batHandoffContent(
