@@ -654,13 +654,17 @@ test("batHandoffContent: set lines carry the caller env (BASE_DIR survives SYSTE
     { SERVICE_TUNNELS_ASSISTANT_DIR: "C:\\ops\\.svc-assistant", USERPROFILE: "C:\\Users\\wind" },
     "C:\\ops\\.svc-assistant\\run-1",
     '"C:\\Program Files\\nodejs\\node.exe" "C:\\ops\\.svc-assistant\\run-1\\core.js" --isolated',
-    "C:\\ops\\.svc-assistant\\run-1\\boot.log",
+    "C:\\ops\\.svc-assistant\\run-1\\boot-task.log",
   );
   assert.ok(bat.startsWith("@echo off\r\n"));
   assert.ok(bat.includes('set "SERVICE_TUNNELS_ASSISTANT_DIR=C:\\ops\\.svc-assistant"'), bat);
   assert.ok(bat.includes('set "USERPROFILE=C:\\Users\\wind"'), bat);
   assert.ok(bat.includes('cd /d "C:\\ops\\.svc-assistant\\run-1"'), bat);
   assert.ok(bat.includes('2>&1'));
-  assert.ok(bat.includes('>> "C:\\ops\\.svc-assistant\\run-1\\boot.log" 2>&1'), bat);
+  assert.ok(bat.includes('>> "C:\\ops\\.svc-assistant\\run-1\\boot-task.log" 2>&1'), bat);
   assert.ok(bat.endsWith("\r\n"));
+  // The redirect target must differ from the child's own boot.log: cmd keeps it
+  // open for the child's lifetime and Windows answers the child's append with
+  // EBUSY, which used to kill the isolated boot outright (2026-12-01).
+  assert.ok(!/>> "[^"]*boot\.log"/.test(bat), "bat redirection must not target boot.log");
 });

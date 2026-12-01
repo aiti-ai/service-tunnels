@@ -169,7 +169,10 @@ function isAccountMappingError(text) {
  *  pattern): schtasks cannot hold env, and a task boots with a machine-default
  *  environment - the set lines carry the caller's env into the task so homedir/
  *  BASE_DIR-dependent code keeps resolving the same roots. Output appends to
- *  logFile to catch node-level failures before the child reroutes its own output. */
+ *  logFile to catch node-level failures before the child reroutes its own output;
+ *  this must NOT be the child's own boot.log - cmd keeps the redirect target open
+ *  for the child's whole lifetime and Windows answers the child's append with
+ *  EBUSY (see the boot.log degrade in core.js). */
 function batHandoffContent(env, cwd, cmd, logFile) {
   const sets = Object.entries(env || {}).map(([k, v]) => `set "${k}=${v}"`).join("\r\n");
   return [

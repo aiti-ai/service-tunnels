@@ -188,7 +188,7 @@ async function main(argv, opts = {}) {
       const createArgs = (asSystem) => {
         const args = ["/Create", "/TN", taskName];
         if (asSystem) {
-          writeAtomic(bat, batHandoffContent(process.env, runDir, tr, path.join(runDir, "boot.log")));
+          writeAtomic(bat, batHandoffContent(process.env, runDir, tr, path.join(runDir, "boot-task.log")));
           args.push("/TR", `"${bat}"`);
         } else {
           args.push("/TR", tr);
@@ -232,9 +232,24 @@ async function main(argv, opts = {}) {
 
   // ================= isolated copy continues here =================
   const runDir = __dirname;
-  // route all boot output into boot.log ourselves (the handoff spawn used stdio ignore)
-  const bootFd = fs.openSync(path.join(runDir, "boot.log"), "a");
-  const writeBoot = (s) => { try { fs.writeSync(bootFd, String(s)); } catch (_) { /* ignore */ } };
+  // Route all boot output into boot.log ourselves (the handoff spawn used stdio
+  // ignore). A bat-based handoff (`cmd /c ... >> boot.log`) still holds the same
+  // file open for its duration, and Windows refuses a second handle with EBUSY -
+  // that must degrade to stderr, never kill the isolated boot (2026-12-01: a
+  // SYSTEM handoff died here and the assistant never came up).
+  let bootFd = null;
+  try {
+    bootFd = fs.openSync(path.join(runDir, "boot.log"), "a");
+  } catch (_) {
+    bootFd = null; // locked by the parent's redirection - keep running
+  }
+  const writeBoot = (s) => {
+    if (bootFd === null) {
+      try { process.stderr.write(String(s)); } catch (_) { /* ignore */ }
+      return;
+    }
+    try { fs.writeSync(bootFd, String(s)); } catch (_) { /* ignore */ }
+  };
   process.stderr.write = writeBoot;
   console.log = writeBoot;
   console.error = writeBoot;
