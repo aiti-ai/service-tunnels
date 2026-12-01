@@ -4,7 +4,10 @@
 
 - **upgrade**: the win32 handoff task is created with `/RU SYSTEM` when the caller is LocalSystem (SID S-1-5-18; `schtasks /Create` cannot implicitly map service principals and used to fail with `(16,8):UserId`, exiting 1 after materializing `run-<ts>/` with the isolated copy never booting). Other non-mappable principals get one automatic `/RU SYSTEM` retry when the create reports the mapping failure.
 - **upgrade**: handoff tasks created as SYSTEM carry the caller's environment through a set-lines bat (the win-task plugin pattern), so `SERVICE_TUNNELS_ASSISTANT_DIR` and the homedir/BASE_DIR family keep resolving to the caller's roots instead of the SYSTEM profile.
-- **tests**: SID-probe parsing, mapping-error detection and the handoff bat builder.
+- **upgrade**: a locked `boot.log` no longer kills the isolated boot — when the handoff bat's own redirection holds the file, the child degrades to stderr instead of dying with `EBUSY`, and the bat logs to a separate `boot-task.log` so the two writers never contend.
+- **upgrade**: `/RL HIGHEST` is no longer required for the handoff — a non-elevated host owner used to lose the whole upgrade to "access denied" at the task create; the create now retries without the run level (detected via the `(N,N):RunLevel` column tag or the English/zh-CN refusal wording).
+- **upgrade**: the assistant's expose picker works on service-launched hosts — `PI_WEB_PKG_DIR` (delivered by the handoff env carry) is probed for a bundled `service-tunnels` CLI before the PATH/checkout guesses that never match there.
+- **tests**: SID-probe parsing, mapping-error and run-level-refusal detection, the handoff bat builder (redirect target must not be `boot.log`).
 
 ## 0.3.83 (2026-11-29)
 
