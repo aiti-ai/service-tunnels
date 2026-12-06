@@ -80,23 +80,51 @@ function createLaunchdPlugin(ctx) {
     },
 
     async start(name) {
-      const r = await runCapture("launchctl", ["start", name], { timeoutMs: 10000 });
-      if (r.code !== 0) throw new Error(`launchctl start failed: ${(r.stderr || "").trim()}`);
+      // if the job is loaded, kickstart (re-executes ProgramArguments — picks up
+      // the swapped pointer dir); if bootout-ed, bootstrap the (possibly updated)
+      // plist back; legacy load -w as the last resort.
+      const uid = (await runCapture("id", ["-u"], { timeoutMs: 4000 })).stdout.trim();
+      const file = plistPath(name);
+      const loaded = await runCapture("launchctl", ["print", `gui/${uid}/${name}`], { timeoutMs: 8000 });
+      if (loaded.code !== 0) {
+        let b = await runCapture("launchctl", ["bootstrap", `gui/${uid}`, file], { timeoutMs: 10000 });
+        if (b.code !== 0) b = await runCapture("launchctl", ["load", "-w", file], { timeoutMs: 10000 });
+        if (b.code !== 0) throw new Error(`launchctl bootstrap failed: ${(b.stderr || "").trim()}`);
+        return true;
+      }
+      const r = await runCapture("launchctl", ["kickstart", `gui/${uid}/${name}`], { timeoutMs: 15000 });
+      if (r.code !== 0) throw new Error(`launchctl kickstart failed: ${(r.stderr || "").trim()}`);
       return true;
     },
 
     async stop(name) {
-      const r = await runCapture("launchctl", ["stop", name], { timeoutMs: 10000 });
-      if (r.code !== 0) throw new Error(`launchctl stop failed: ${(r.stderr || "").trim()}`);
+      // KeepAlive agents respawn INSTANTLY after a plain `launchctl stop` —
+      // during an upgrade that respawn keeps serving the OLD version and the
+      // subsequent start becomes a no-op (the upgrade never takes effect —
+      // caught by the demo upgrade matrix). bootout removes the job definition:
+      // nothing respawns until `start` bootstraps the plist back.
+      const uid = (await runCapture("id", ["-u"], { timeoutMs: 4000 })).stdout.trim();
+      const r = await runCapture("launchctl", ["bootout", `gui/${uid}/${name}`], { timeoutMs: 10000 });
+      if (r.code !== 0) {
+        const s = await runCapture("launchctl", ["stop", name], { timeoutMs: 10000 });
+        if (s.code !== 0) throw new Error(`launchctl bootout/stop failed: ${(s.stderr || "").trim()}`);
+      }
       return true;
     },
 
-    // legacy start/stop do NOT re-read the plist from disk: a restart must
-    // bootout (unload the loaded definition) and bootstrap the current file,
-    // waiting for the label to be released (bootout returns before release)
+    // restart: prefer `launchctl kickstart -k` (atomic kill + relaunch that
+    // re-reads the plist from disk). KeepAlive agents respawn instantly after
+    // bootout, so the legacy bootout -> wait-for-release -> bootstrap dance hit
+    // "already bootstrapped" within its 3.6s wait and the restart returned
+    // success while the OLD process kept serving (caught by the demo upgrade
+    // matrix on a KeepAlive agent: verify saw the old version for 60s straight).
     async restart(name) {
       const uid = (await runCapture("id", ["-u"], { timeoutMs: 4000 })).stdout.trim();
+      const k = await runCapture("launchctl", ["kickstart", "-k", `gui/${uid}/${name}`], { timeoutMs: 15000 });
+      if (k.code === 0) return true;
       const file = plistPath(name);
+      // legacy fallback: bootout (unload) -> wait for the label to be released
+      // (bootout returns before release) -> bootstrap the current file
       await runCapture("launchctl", ["bootout", `gui/${uid}/${name}`], { timeoutMs: 10000 });
       for (let i = 0; i < 12; i++) {
         const r = await runCapture("launchctl", ["print", `gui/${uid}/${name}`], { timeoutMs: 8000 });
@@ -105,6 +133,7 @@ function createLaunchdPlugin(ctx) {
       }
       let b = await runCapture("launchctl", ["bootstrap", `gui/${uid}`, file], { timeoutMs: 10000 });
       if (b.code !== 0) b = await runCapture("launchctl", ["load", "-w", file], { timeoutMs: 10000 });
+      if (b.code !== 0) throw new Error(`launchctl restart failed: ${(b.stderr || "").trim() || `exit ${b.code}`}`);
       if (b.code !== 0) throw new Error(`launchctl bootstrap failed: ${(b.stderr || "").trim()}`);
       return true;
     },
