@@ -174,11 +174,24 @@ function createWinServicePlugin(ctx) {
     // and applied by a restart (the orchestrator's later start tolerates already-running)
     async updateEnv(name, env, spec) {
       if (nssmPath) {
-        for (const [k, v] of Object.entries(env)) {
-          await runCapture(nssmPath, ["set", name, "AppEnvironmentExtra", `${k}=${v}`], { timeoutMs: 8000 });
+        // nssm REPLACES the whole AppEnvironmentExtra block on every `set` — a
+        // per-key loop keeps only the LAST pair and silently drops the rest
+        // (live: PORT vanished, the mock fell back to its default port, health
+        // probes went dark). Read the current block, merge, write it back once.
+        const cur = await runCapture(nssmPath, ["get", name, "AppEnvironmentExtra"], { timeoutMs: 8000 });
+        const merged = new Map();
+        for (const line of String(cur.stdout || "").split(/\r?\n/)) {
+          // nssm emits UTF-16LE-ish spaced text on some builds — normalize NULs/spaces
+          const text = line.replace(/\u0000/g, "").replace(/\s+/g, " ").trim();
+          const m = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(text);
+          if (m) merged.set(m[1], m[2]);
         }
+        for (const [k, v] of Object.entries(env)) merged.set(k, String(v));
+        const pairs = [...merged.entries()].map(([k, v]) => `${k}=${v}`);
+        const w = await runCapture(nssmPath, ["set", name, "AppEnvironmentExtra", ...pairs], { timeoutMs: 15000 });
+        if (w.code !== 0) throw new Error(`nssm set AppEnvironmentExtra failed: ${(w.stderr || w.stdout || "").trim().slice(0, 200)}`);
         await this.restart(name, spec);
-        return { manager: "nssm" };
+        return { manager: "nssm", applied: Object.keys(env) };
       }
       if (!spec) throw new Error("win-service updateEnv needs the install spec (rewrite spec json)");
       let cur = {};
