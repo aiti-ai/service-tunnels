@@ -1,0 +1,17 @@
+{
+  "name": "st-demo-service",
+  "version": "0.0.1",
+  "description": "Minimal demo service for service-tunnels lifecycle demos (register / status / stop / start / updateenv / upgrade / rollback)",
+  "type": "module",
+  "bin": {
+    "st-demo-service": "bin/st-demo-service.mjs"
+  },
+  "files": [
+    "service.mjs",
+    "bin/"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT"
+}
