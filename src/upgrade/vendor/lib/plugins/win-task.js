@@ -10,6 +10,26 @@ const path = require("path");
 
 const { runCapture, writeAtomic, sleep, IS_WIN, assistantBaseDir } = require("../util");
 
+/** pids of this process and its ancestor chain — port-marker matching must not
+ *  select the very process that requested the operation (the lifecycle e2e
+ *  carries `--port <n>` on its own command line, so it matches the marker). */
+async function ancestorPids() {
+  const guarded = new Set([process.pid]);
+  try {
+    let cur = process.pid;
+    for (let i = 0; i < 8 && cur > 1; i++) {
+      const p = await runCapture("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+        `$p = Get-CimInstance Win32_Process -Filter "ProcessId=${cur}" | Select-Object -First 1; ` +
+        `if ($p) { [string]$p.ParentProcessId }`], { timeoutMs: 6000 });
+      const ppid = parseInt(String(p.stdout || "").trim(), 10);
+      if (!Number.isInteger(ppid) || ppid <= 1 || guarded.has(ppid)) break;
+      guarded.add(ppid);
+      cur = ppid;
+    }
+  } catch { /* best-effort: excluding the self pid already covers the e2e case */ }
+  return guarded;
+}
+
 const TASKS_DIR = () => path.join(assistantBaseDir(), "win-tasks");
 
 function batPath(name) { return path.join(TASKS_DIR(), `${name}.bat`); }
@@ -72,11 +92,16 @@ function createWinTaskPlugin(ctx) {
     // right after /End (the orphan's LISTENING row can lag), the process table is not
     async findServicePids(port) {
       const marker = `--port ${port}`;
+      // The marker also matches OUR OWN invocation when the caller carries the
+      // port on its command line (the lifecycle e2e runs as
+      // `demo-e2e.mjs --port 30197`): matching self and then killPid(tree) ends
+      // the very process that requested the restart — exclude the ancestor chain.
+      const selfChain = await ancestorPids();
       const r = await runCapture("powershell", ["-NoProfile", "-NonInteractive", "-Command",
         `Get-CimInstance Win32_Process -Filter "Name='node.exe'" | ` +
         `Where-Object { $_.CommandLine -and $_.CommandLine.Contains('${marker}') } | ` +
         `Select-Object -ExpandProperty ProcessId`], { timeoutMs: 15000 });
-      return (r.stdout || "").split(/\r?\n/).map((s) => parseInt(s.trim(), 10)).filter((n) => n > 0);
+      return (r.stdout || "").split(/\r?\n/).map((s) => parseInt(s.trim(), 10)).filter((n) => n > 0 && !selfChain.has(n));
     },
 
     async stop(name, spec) {
