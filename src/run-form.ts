@@ -358,6 +358,9 @@ export interface RunFormDeps {
   launch?: { cmd: string; args: string[]; cwd: string } | null;
   /** the demo/service port (win-task action matching key) */
   port?: number | null;
+  /** win32: process creation time (ms epoch) — discriminates candidate tasks
+   *  by LastRunTime proximity when several actions statically embed the port */
+  processStartTimeMs?: number | null;
   /** linux: read /proc/<pid>/cgroup content; null when unreadable */
   readCgroup?: (pid: number) => string | null;
   /** marker files (.dockerenv, /run/.containerenv) + win32 action file contents */
@@ -370,12 +373,14 @@ export interface RunFormDeps {
   supervisorStatus?: () => Array<{ program: string; pid: number }> | null;
   /** pm2 jlist parsed: name/pid pairs; null when unusable */
   pm2List?: () => Array<{ name: string; pid: number }> | null;
-  /** darwin: plists from /Library/LaunchDaemons + ~/Library/LaunchAgents */
-  launchdPlists?: () => Array<{ label: string; programArguments: string[]; domain: "agent" | "daemon" }> | null;
+  /** darwin: plists from /Library/LaunchDaemons + ~/Library/LaunchAgents.
+   *  `raw` (plist file content) enables the port-content fallback match for
+   *  processes that renamed themselves (next-server) and lost their argv. */
+  launchdPlists?: () => Array<{ label: string; programArguments: string[]; domain: "agent" | "daemon"; raw?: string }> | null;
   /** darwin: raw launchctl procinfo output for a pid (label extraction) */
   launchctlProcInfo?: (pid: number) => string | null;
   /** win32: scheduled task enumeration (user/root folder tasks only) */
-  scheduledTasks?: () => Array<{ task: string; action: string; actionFile?: string }> | null;
+  scheduledTasks?: () => Array<{ task: string; action: string; actionFile?: string; lastRunTimeMs?: number }> | null;
   /** file existence probe for control-command PATH resolution (default: real
    *  fs stat — inject a per-platform fake in cross-platform tests) */
   isFile?: (path: string) => boolean;
@@ -499,7 +504,7 @@ async function detectLinux(deps: RunFormDeps, form: SelfRunForm, cgroupText: str
       // supervisord wraps us: supervisorctl (if usable) turns report-only into
       // full orchestration; systemd never owns US, it owns supervisord — never
       // offer the supervisord unit for control (stop = kills every supervised app).
-      const prog = deps.supervisorStatus?.() ?? null;
+      const prog = (await deps.supervisorStatus?.()) ?? null;
       const selfPids = new Set([deps.pid, ...chain.map((a) => a.pid)]);
       const match = prog?.find((p) => selfPids.has(p.pid)) ?? null;
       if (match) {
@@ -523,7 +528,7 @@ async function detectLinux(deps: RunFormDeps, form: SelfRunForm, cgroupText: str
       return form;
     }
     if (wl.canonical === "pm2") {
-      const apps = deps.pm2List?.() ?? null;
+      const apps = (await deps.pm2List?.()) ?? null;
       const selfPids = new Set([deps.pid, ...chain.map((a) => a.pid)]);
       const match = apps?.find((p) => selfPids.has(p.pid)) ?? null;
       form.kind = "pm2";
@@ -582,7 +587,7 @@ async function detectDarwin(deps: RunFormDeps, form: SelfRunForm, hints: string[
     form.kind = wl.canonical === "pm2" ? "pm2" : "manual";
     form.managedBy = wl.managedBy;
     if (wl.canonical === "pm2") {
-      const apps = deps.pm2List?.() ?? null;
+      const apps = (await deps.pm2List?.()) ?? null;
       const selfPids = new Set([deps.pid, ...chain.map((a) => a.pid)]);
       const match = apps?.find((p) => selfPids.has(p.pid)) ?? null;
       form.serviceName = match ? match.name : null;
@@ -602,8 +607,8 @@ async function detectDarwin(deps: RunFormDeps, form: SelfRunForm, hints: string[
   // reparented to launchd too. Label verification is mandatory (F2).
   if (top) {
     const label =
-      parseLaunchdLabel(deps.launchctlProcInfo?.(top.pid) ?? deps.launchctlProcInfo?.(deps.pid) ?? null) ??
-      matchPlistLabel(deps.launchdPlists?.() ?? null, deps.launch ?? null);
+      parseLaunchdLabel((await deps.launchctlProcInfo?.(top.pid)) ?? (await deps.launchctlProcInfo?.(deps.pid)) ?? null) ??
+      matchPlistLabel((await deps.launchdPlists?.()) ?? null, deps.launch ?? null, deps.port);
     if (label) {
       form.kind = "launchd";
       form.managedBy = "launchd";
@@ -634,17 +639,28 @@ function parseLaunchdLabel(procInfo: string | null): { label: string; domain: "a
 }
 
 function matchPlistLabel(
-  plists: Array<{ label: string; programArguments: string[]; domain: "agent" | "daemon" }> | null,
+  plists: Array<{ label: string; programArguments: string[]; domain: "agent" | "daemon"; raw?: string }> | null,
   launch: { cmd: string; args: string[]; cwd: string } | null,
+  port?: number | null,
 ): { label: string; domain: "agent" | "daemon" } | null {
-  if (!plists || !launch) return null;
-  const signature = [launch.cmd, ...launch.args].filter((s) => s && !/^-/.test(s));
-  for (const p of plists) {
-    const pa = p.programArguments.filter((s) => s && !/^-/.test(s));
-    // every plist argument must appear in our launch signature (suffix match)
-    if (pa.length && pa.every((a) => signature.some((s) => s === a || s.endsWith(a) || a.endsWith(s)))) {
-      return { label: p.label, domain: p.domain };
+  if (!plists || !plists.length) return null;
+  if (launch) {
+    const signature = [launch.cmd, ...launch.args].filter((s) => s && !/^-/.test(s));
+    for (const p of plists) {
+      const pa = p.programArguments.filter((s) => s && !/^-/.test(s));
+      // every plist argument must appear in our launch signature (suffix match)
+      if (pa.length && pa.every((a) => signature.some((s) => s === a || s.endsWith(a) || a.endsWith(s)))) {
+        return { label: p.label, domain: p.domain };
+      }
     }
+  }
+  // argv-based matching fails for self-renaming processes (next-server on
+  // darwin): fall back to the plist CONTENT carrying our port — fleet plists
+  // always encode the port in ProgramArguments. Multiple candidates -> withheld.
+  if (port) {
+    const byPort = plists.filter((p) => p.raw && p.raw.includes(String(port)));
+    const hit = byPort.length === 1 ? byPort[0] : undefined;
+    if (hit) return { label: hit.label, domain: hit.domain };
   }
   return null;
 }
@@ -696,14 +712,25 @@ async function detectWin32(deps: RunFormDeps, form: SelfRunForm, hints: string[]
 
   // ---- schtasks matching (user/root folder tasks only; probe-only for the
   // vbs indirect-layer detection; st register creates node-direct tasks) ----
-  const tasks = deps.scheduledTasks?.() ?? null;
+  const tasks = (await deps.scheduledTasks?.()) ?? null;
   const launch = deps.launch ?? null;
   const port = deps.port ?? null;
   if (tasks && launch && port) {
     const entryKey = entryKeyOf(launch);
     const matches = tasks.filter((t) => taskMatches(t, port, entryKey, deps.readFile ?? (() => null), hints));
-    if (matches.length === 1) {
-      const task = matches[0]?.task ?? "";
+    // several fleet actions statically embed the same serve command (e.g. a
+    // "build" variant of the launcher bat) — discriminate by LastRunTime
+    // proximity to our process creation time; ties stay withheld.
+    let picked = matches;
+    if (matches.length > 1 && deps.processStartTimeMs) {
+      const near = matches.filter((t) => t.lastRunTimeMs !== undefined && Math.abs(t.lastRunTimeMs - deps.processStartTimeMs!) <= 300_000);
+      if (near.length >= 1 && near.length < matches.length) {
+        picked = near;
+        hints.push(`selected by LastRunTime proximity (${near.map((x) => x.task).join(", ")})`);
+      }
+    }
+    if (picked.length === 1) {
+      const task = picked[0]?.task ?? "";
       form.kind = "win-task";
       form.managedBy = "win-task";
       form.serviceName = task;
@@ -716,10 +743,10 @@ async function detectWin32(deps: RunFormDeps, form: SelfRunForm, hints: string[]
       };
       return form;
     }
-    if (matches.length > 1) {
+    if (picked.length > 1) {
       form.kind = "win-task";
       form.managedBy = "win-task";
-      hints.push(`ambiguous schtasks match (${matches.length} tasks carry our port+entry signature) — serviceName withheld`);
+      hints.push(`ambiguous schtasks match (${picked.length} tasks carry our port+entry signature) — serviceName withheld`);
       return form;
     }
   }
@@ -749,9 +776,23 @@ function taskMatches(
   hints: string[],
 ): boolean {
   const hay = [t.action];
-  if (t.actionFile) {
-    const content = readFile(t.actionFile);
-    if (content !== null) hay.push(content);
+  // chained launcher files: a vbs/bat launcher references the next script
+  // (pi-web-win.vbs -> pi-web-win.bat carries the serve command) — follow one
+  // extra hop, bounded and de-duplicated.
+  const seen = new Set<string>();
+  const queue = t.actionFile ? [t.actionFile] : [];
+  let hop = 0;
+  while (queue.length && hop < 2) {
+    const f = queue.shift();
+    if (!f || seen.has(f)) continue;
+    seen.add(f);
+    const content = readFile(f);
+    if (content === null) continue;
+    hay.push(content);
+    hop++;
+    const nextRef = /([A-Za-z]:\\[^\s",;]+?\.(?:bat|cmd|vbs))/i.exec(content);
+    const ref = nextRef?.[1];
+    if (ref && !seen.has(ref)) queue.push(ref);
   }
   const portOk = hay.some((h) => h.includes(String(port)));
   const entryOk = hay.some((h) => h.includes(entryKey)) || t.action.includes(entryKey);
