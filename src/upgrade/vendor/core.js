@@ -11,6 +11,7 @@
 
 const path = require("path");
 const fs = require("fs");
+const os = require("os");
 const crypto = require("crypto");
 
 const { loadConfig, writeResolvedConfig, ConfigError } = require("./lib/config");
@@ -80,12 +81,34 @@ async function runExpose(port, cfg, log, stEntry, mode, targetUrls) {
       if (fs.existsSync(cand)) { cmd = process.execPath; baseArgs = [cand, "expose"]; }
     }
     if (!cmd) {
-      let probe = await runCapture("which", ["st"], { timeoutMs: 4000 });
-      if (probe.code === 0 && probe.stdout.trim()) {
-        cmd = "st";
-      } else {
-        const localCli = path.join(process.env.HOME || "", "workspace", "service-tunnels", "dist", "cli.js");
-        if (fs.existsSync(localCli)) { cmd = process.execPath; baseArgs = [localCli, "expose"]; }
+      // win32 has no `which`, and the npm global layout is %APPDATA%\npm\node_modules
+      // (the POSIX `$HOME/workspace/...` guess never matches there). Both misses made
+      // every Windows assistant skip its own expose and report "local URL only".
+      // Explicit layouts first: a bare `where sts` hit is an extensionless npm shim
+      // that Windows cannot spawn (ENOENT), while the real entry is dist/cli.js and
+      // runs fine under node.
+      const cands = [
+        path.join(process.env.APPDATA || "", "npm", "node_modules", "service-tunnels", "dist", "cli.js"),
+        path.join(process.env.ProgramFiles || "", "nodejs", "node_modules", "service-tunnels", "dist", "cli.js"),
+        path.join(os.homedir(), "workspace", "service-tunnels", "dist", "cli.js"),
+        path.join(process.env.HOME || "", "workspace", "service-tunnels", "dist", "cli.js"),
+      ];
+      for (const c of cands) {
+        if (c && fs.existsSync(c)) { cmd = process.execPath; baseArgs = [c, "expose"]; break; }
+      }
+      if (!cmd) {
+        const finder = process.platform === "win32" ? "where" : "which";
+        for (const name of ["st", "sts", "service-tunnels"]) {
+          const probe = await runCapture(finder, [name], { timeoutMs: 4000 });
+          if (probe.code !== 0 || !probe.stdout.trim()) continue;
+          for (const line of probe.stdout.trim().split(/\r?\n/)) {
+            const hit = line.trim();
+            if (/\.cmd$/i.test(hit)) { cmd = hit; baseArgs = ["expose"]; break; }
+            if (/\.(js|mjs|cjs)$/i.test(hit)) { cmd = process.execPath; baseArgs = [hit, "expose"]; break; }
+            if (process.platform !== "win32") { cmd = hit; baseArgs = []; break; }
+          }
+          if (cmd) break;
+        }
       }
     }
     if (!cmd) {
