@@ -7,6 +7,7 @@ const { createLaunchdPlugin } = require("./launchd");
 const { createWinTaskPlugin } = require("./win-task");
 const { createWinServicePlugin } = require("./win-service");
 const { createPm2, createUnitup, createServ } = require("./cli-packages");
+const { createSupervisorPlugin } = require("./supervisor.js");
 const { createAdecorePlugin } = require("./adecore-driver");
 // serviceman: upstream dead (rootprojects.org unreachable, GitHub repo 404, batch B 2026-11-18)
 // -> no plugin, N/A per plan §3.7; re-add if a live source ever appears in bin-manifest.json.
@@ -28,6 +29,7 @@ function createPlugins(ctx) {
     createLaunchdPlugin(pluginCtx),
     createWinTaskPlugin(pluginCtx),
     createWinServicePlugin(pluginCtx),
+    createSupervisorPlugin(pluginCtx),
     createPm2(pluginCtx),
     createUnitup(pluginCtx),
     createServ(pluginCtx),

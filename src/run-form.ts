@@ -18,7 +18,8 @@
 //   - all commands are execFile-safe argv arrays; system-derived names
 //     (task/label/program/unit) are never interpolated into shell text.
 
-import { statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
+import { dirname, join as pathJoin } from "node:path";
 
 // ============================================================================
 // types
@@ -164,6 +165,17 @@ async function defaultExec(cmd: string, args: string[], opts?: { timeoutMs?: num
 /** Convenience: a runner bound to the default exec with injectable env. */
 export function createSystemRunner(opts: GuardedRunnerOpts = {}) {
   return createGuardedRunner(opts);
+}
+
+/** True when the st runtime at <stCli> ships the plugin for <id>: the plugin
+ *  file sits beside its siblings in the runtime dist tree (stCli ->
+ *  <dist>/upgrade/vendor/lib/plugins/<id>.js). Upgrade configs must only name
+ *  managers whose plugin the runtime actually carries (capability gate) —
+ *  an older st binary would otherwise reject the config at execution time. */
+export function pluginProvidedAt(stCli: string, id: string, existsFn: (p: string) => boolean = existsSync): boolean {
+  if (!stCli || !id) return false;
+  const distDir = dirname(stCli); // .../service-tunnels/dist
+  return existsFn(pathJoin(distDir, "upgrade", "vendor", "lib", "plugins", `${id}.js`));
 }
 
 // ============================================================================
