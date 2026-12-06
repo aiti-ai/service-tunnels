@@ -1,3 +1,11 @@
+## 0.3.86 (2026-12-06)
+
+**run-form darwin/win-task fixes caught live** (first cross-machine matrix run):
+
+- **run-form**: data-source hooks (launchctlProcInfo/launchdPlists/supervisorStatus/pm2List/scheduledTasks) are awaited — async sources were handed to string parsing as promises;
+- **run-form**: darwin plist label match falls back to plist CONTENT carrying the port (next start renames its process on darwin, losing argv — real LaunchDaemons misclassified as orphans);
+- **run-form**: win-task candidates with statically identical port+entry signatures (build-variant actions of the same launcher script) are discriminated by scheduled-task LastRunTime proximity to the process creation time; ambiguous ties stay withheld;
+
 ## 0.3.85 (2026-12-06)
 
 **run-form library + supervisor plugin**: how a server is hosted becomes a library capability (plan: run-form lib + lifecycle demos).
