@@ -52,6 +52,15 @@ export function defaultGateway(): string | null {
     // not linux — fall through to `route`
   }
   try {
+    // win32: `route` has no `-n get` (that is the macOS/BSD form) — it prints its
+    // usage text and the probe reports "no gateway" on every Windows host. Read
+    // the default route out of `route PRINT 0.0.0.0` instead.
+    if (process.platform === "win32") {
+      const out = execFileSync("route", ["PRINT", "0.0.0.0"], { timeout: 3000 }).toString();
+      // "          0.0.0.0          0.0.0.0      192.168.5.1     192.168.5.24     25"
+      const m = /^\s*0\.0\.0\.0\s+0\.0\.0\.0\s+(\d{1,3}(?:\.\d{1,3}){3})/m.exec(out);
+      return m?.[1] ?? null;
+    }
     const out = execFileSync("route", ["-n", "get", "default"], { timeout: 2000 }).toString();
     return /gateway:\s*(\S+)/.exec(out)?.[1] ?? null;
   } catch {

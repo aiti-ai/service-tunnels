@@ -395,9 +395,19 @@ export async function extractArchive(
   const strip = def.download.strip ?? 1;
   const work = mkdtempSync(join(tmpdir(), "st-tool-"));
   try {
-    extractInto(archive, work, kind);
+    // Raw single-file downloads (cloudflared / ngrok / bore ship a bare executable on
+    // win32) have nothing to unpack: stage the file under the name the locator below
+    // expects. Without this branch every `kind: "binary"` tool failed with
+    // "unsupported archive kind: binary" after a successful download.
+    if (kind === "binary") {
+      const binNameForBinary = def.download.binPath ?? def.name;
+      const stagedName = isWin ? `${binNameForBinary}.exe` : binNameForBinary;
+      copySync(archive, join(work, stagedName));
+    } else {
+      extractInto(archive, work, kind);
+    }
     // strip leading components by moving the (single) top-level dir's contents up
-    if (strip > 0) {
+    if (kind !== "binary" && strip > 0) {
       const top = readdirSync(work)[0];
       if (top) {
         const topPath = join(work, top);
