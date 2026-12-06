@@ -1,3 +1,14 @@
+## 0.3.85 (2026-12-06)
+
+**run-form library + supervisor plugin**: how a server is hosted becomes a library capability (plan: run-form lib + lifecycle demos).
+
+- **lib (`service-tunnels/run-form`)**: self run-form detection returns `kind/managedBy/isContainer/scmFlavor/nssmPath` plus a `control` block (stop/start/restart argv, execFile-safe) per manager — systemd (user-unit fallback), launchd (label verification mandatory: orphans reparent to launchd too), win-task (port+entry dual-condition matching over user/root tasks, vbs/cmd indirect layers read via action-file contents, ambiguous matches withheld), win-service (nssm/native flavor from the service PathName; manual `nssm install`/`sc create` registrations supported — live-state discovery only), pm2 and supervisor. Report-only managers (cron/container/runit/s6) never emit control.
+- **lib**: guarded command runner (operator-config st CLI keeps the absolute-path strictness; hardcoded system tools resolve through an allowlisted PATH lookup) and `persistServiceEnv` (systemd drop-in / NSSM AppEnvironmentExtra; other managers refuse honestly with per-manager hints) — both migrated from the aiti-updater extension with injectable effects.
+- **lib**: `pluginProvidedAt(stCli, id)` capability gate so upgrade configs only name managers whose plugin the st runtime ships.
+- **plugins**: new `supervisor` plugin (orchestration-only: start/stop/restart/status via `supervisorctl`; no install/uninstall; `updateEnv` refuses — operator-managed `environment=` lines). Registered in the plugin registry, not in the register chains.
+- **examples**: `examples/demo-service` (`st-demo-service`) — minimal HTTP service (healthz/version/info) as the disposable target for lifecycle demos on every platform.
+- **tests**: 24 run-form cases (all hermetic) + 6 supervisor plugin cases.
+
 ## 0.3.84 (2026-12-01)
 
 **Windows service-hosted upgrades (`st upgrade run` under SYSTEM)**: the self-host handoff now survives service contexts — validated end-to-end on a SYSTEM-hosted npm install (launch → two-phase → verify).
