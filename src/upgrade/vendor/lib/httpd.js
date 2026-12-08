@@ -163,6 +163,12 @@ function createHttpd(deps) {
       onAssistantExit: deps.cfg.onAssistantExit,
       runtime: deps.orchestrator.runtimeInfo ? deps.orchestrator.runtimeInfo() : null,
       lastVerify: o.lastVerify,
+      // Snapshot for clients that cannot use SSE (a reverse proxy in front of the
+      // assistant may buffer the event stream): the status page then polls /status and
+      // still renders the nine phases instead of showing an empty page.
+      // Same snapshot the SSE replay carries — a client that cannot hold an event
+      // stream (proxy buffering) can poll /status and still render everything.
+      snapshot: log.snapshot(),
       lock: (() => { try { return require("./state-files").readLock(); } catch (_) { return null; } })(),
       historyDir: require("./state-files").HISTORY_DIR(),
       subscribers: subscribers.size,

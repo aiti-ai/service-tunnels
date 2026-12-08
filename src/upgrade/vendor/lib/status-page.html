@@ -168,6 +168,8 @@ button:disabled{opacity:.35;cursor:not-allowed}
 </div>
 
 
+<div id="degradebar" style="display:none;margin:8px 0;padding:8px 10px;border-radius:8px;background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;font-size:13px"></div>
+
 <div class="dead" id="dead">
   <span data-i18n="deadTitle">Assistant has stopped (SSE closed)</span><br><br>
   <span class="mono" style="font-size:12px" id="reportPath"></span><br><br>
@@ -258,6 +260,7 @@ const I18N_EN = {
   "SUB.DONE": "closing page + self-stop countdown",
   "SUB.STOP_ASS": "report persisted - exit",
   "reportsPrefix": "reports: ",
+  "degraded": "The live event stream is being buffered by a proxy in front of this assistant - falling back to polling (2s). Progress is still accurate; the proxy needs proxy_buffering off for instant updates.",
   "confirmRestart": "Restart {name}? (brief service interruption)",
   "upgradeStarted": "Upgrade started — progress in the nine-step panel",
   "rollbackStarted": "Rollback started — the service will be restored when it finishes",
@@ -342,6 +345,7 @@ const I18N = {
     "SUB.DONE": "收尾页 + 自停倒计时",
     "SUB.STOP_ASS": "报告持久化 · 退出",
     "reportsPrefix": "报告：",
+    "degraded": "实时事件流被前置代理缓冲，已自动降级为轮询（2 秒）。进度仍然准确；要让状态实时刷新，请在代理上关闭 proxy_buffering。",
     "confirmRestart": "重启 {name}？（服务将短暂中断）",
     "upgradeStarted": "升级已开始 —— 进度见左侧九步编排",
     "rollbackStarted": "回滚已启动 —— 完成后服务将自动恢复",
@@ -646,9 +650,56 @@ function updateHealthDot(){
   el.className = cls;
 }
 
+// ---- SSE (+ polling fallback) ----
+// A reverse proxy in front of the assistant may buffer the event stream: the socket
+// opens, /status answers, but not a single event arrives. Rather than showing an empty
+// page, fall back to polling the same snapshot /status carries.
+function startDegrade(){
+  if (degraded) return;
+  degraded = true;
+  const bar = document.getElementById("degradebar");
+  if (bar) { bar.style.display = "block"; bar.textContent = t("degraded"); }
+  const tick = async () => {
+    if (!degraded) return;
+    try {
+      const s = await (await fetch("/status?tk=" + encodeURIComponent(TK))).json();
+      if (s && s.snapshot) applySnapshot(s.snapshot);
+      status = s;
+      refreshStatus();
+    } catch { /* keep trying while degraded */ }
+    degradeTimer = setTimeout(tick, 2000);
+  };
+  tick();
+}
+function stopDegrade(){
+  degraded = false;
+  if (degradeTimer) { clearTimeout(degradeTimer); degradeTimer = null; }
+  const bar = document.getElementById("degradebar");
+  if (bar) bar.style.display = "none";
+}
+
 // ---- SSE ----
+let lastSseEvent = Date.now();
+let degraded = false;
+let degradeTimer = null;
+
+/** Apply a snapshot (same shape as the SSE replay) — used by the polling fallback. */
+function applySnapshot(snap){
+  if (!snap) return;
+  for (const [s,st] of Object.entries(snap.state||{})) state[s]=st;
+  for (const l of snap.logs||[]) log(l.level, l.msg, l.extra && (l.extra.detail||""));
+  for (const c of snap.console||[]) con(c.src, c.text);
+  renderSteps(); badge();
+}
+
 function connect(){
   const es = new EventSource("/events?tk="+encodeURIComponent(TK));
+  // A buffering proxy opens the socket but delivers nothing and never errors, so the
+  // only reliable signal is silence. Server heartbeat is 15s; 20s of silence = buffered.
+  setTimeout(() => { if (Date.now() - lastSseEvent >= 20000) startDegrade(); }, 20000);
+  const touch = ()=>{ lastSseEvent = Date.now(); if (degraded) stopDegrade(); };
+  const _add = es.addEventListener.bind(es);
+  es.addEventListener = (name, fn) => _add(name, (ev) => { touch(); return fn(ev); });
   es.addEventListener("replay", e=>{
     const snap = JSON.parse(e.data);
     for (const [s,st] of Object.entries(snap.state||{})) state[s]=st;
@@ -681,6 +732,7 @@ function connect(){
   });
   es.onerror = ()=>{
     sseFail++;
+    if (sseFail === 1) startDegrade();
     if (sseFail>=3){
       es.close();
       $("dead").classList.add("show");
