@@ -32,7 +32,7 @@ import { ensureTool, TOOLS } from "./tools.ts";
 import { killRoleProcesses, killRoleProcessesSync } from "./cleanup.ts";
 import { spawnGuardian } from "./guardian-spawn.ts";
 import { ensureMarker } from "./marker.ts";
-import { expose as exposeFlow, listIpv6Transports, stopIpv6Transport } from "./expose.ts";
+import { expose as exposeFlow, listIpv6Transports, stopIpv6Transport, closeLocalMirror } from "./expose.ts";
 import type { ExposeOptions } from "./expose.ts";
 import { AuthRegistry, authProviderSchemas, authProviderMetas, AUTH_SCHEMAS_VERSION } from "./auth-registry.ts";
 import { localizeSchemas, resolveLang } from "./i18n.ts";
@@ -269,6 +269,8 @@ const methods = new Map<string, Handler>([
     if (!rec) throw new Error(`expose ${name} not found`);
     if (rec.tunnelName) {
       await tunnels.stop(rec.tunnelName);
+      // a provider-declared local port is mirrored by a relay in this process
+      closeLocalMirror(rec.tunnelName);
     } else {
       // proxy-mode: drop the binding (record is removed below)
       try {

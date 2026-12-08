@@ -2,6 +2,7 @@ import { GatewayController, type GatewayAuthMode, type GatewayInject, detectProt
 import { ProxyManager } from "./proxy-manager.ts";
 import { readSites, validateSiteSegment, type SiteConfig } from "./sites.ts";
 import { randomBytes } from "node:crypto";
+import { connect } from "node:net";
 import { readConfigFile, resolveBaseDomains, resolveAllowAuthNone } from "./config.ts";
 import { RedisController } from "./redis.ts";
 import { validateBypassPaths, isUserManager, type UserManager } from "./auth-provider.ts";
@@ -1119,8 +1120,21 @@ async function exposeTunnel(
       } catch (err) {
         // unsafe host (injection attempt / non-domain) — roll the tunnel back
         await ctx.tunnels.stop(name).catch(() => {});
+        closeLocalMirror(name);
         await ctx.onTunnelStop?.(name);
         return { url: null, tunnel: name, protocol, error: `tunnel URL host rejected: ${err instanceof Error ? err.message : String(err)}` };
+      }
+      // The provider may forward to a port IT chose (natapp keeps it on natapp.cn).
+      // Mirror that port onto this gateway so the public URL actually reaches the app;
+      // if it cannot be bound, say exactly which port and why instead of leaving a 502.
+      const declaredPort = ctx.tunnels.get(name)?.declaredLocalPort ?? 0;
+      if (declaredPort && declaredPort !== gatewayPort) {
+        const mirror = await startLocalMirror(name, declaredPort, gatewayPort, log);
+        if (!mirror.ok) {
+          await ctx.tunnels.stop(name).catch(() => {});
+          await ctx.onTunnelStop?.(name);
+          return { url: null, tunnel: name, protocol, error: mirror.error };
+        }
       }
     }
     return { url: finalUrl, tunnel: name, protocol, ...(finalUrl ? {} : tunnelFailure(ctx.tunnels, name)) };
@@ -1392,6 +1406,61 @@ export function classifyTunnelFailure(tail: string): {
     return { kind: "blocked", hint: "The provider refused this client/IP (rate limit or abuse filter) — try another provider." };
   }
   return { kind: "other" };
+}
+
+/** ── provider-declared local port ───────────────────────────────────────────
+ *  Some providers keep the local port on their side, not ours: natapp stores it in
+ *  the tunnel settings on natapp.cn and forwards there whatever we pass locally.
+ *  Rather than fight it, mirror that port onto the gateway we already run, so the
+ *  operator only has to pick a port they can bind (any uncommon port works).
+ *  A mirror is a plain TCP relay: no nginx reload, no config churn. */
+const localMirrors = new Map<string, { server: import("node:net").Server; port: number }>();
+
+export function closeLocalMirror(name: string): void {
+  const m = localMirrors.get(name);
+  if (!m) return;
+  localMirrors.delete(name);
+  try { m.server.close(); } catch { /* already closed */ }
+}
+
+/** Listen on `listenPort` (loopback) and relay every connection to `targetPort`. */
+async function startLocalMirror(
+  name: string,
+  listenPort: number,
+  targetPort: number,
+  log?: (line: string) => void,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const { createServer } = await import("node:net");
+  closeLocalMirror(name);
+  return await new Promise((resolve) => {
+    const server = createServer((client) => {
+      const upstream = connect(targetPort, "127.0.0.1");
+      client.pipe(upstream).pipe(client);
+      const drop = () => { client.destroy(); upstream.destroy(); };
+      client.on("error", drop);
+      upstream.on("error", drop);
+    });
+    server.once("error", (err: NodeJS.ErrnoException) => {
+      const code = err.code ?? "";
+      let hint = `cannot listen on 127.0.0.1:${listenPort} (${code || err.message})`;
+      if (code === "EACCES") {
+        hint =
+          `the provider asks for local port ${listenPort}, which needs elevated privileges ` +
+          `(ports below 1024). Change this tunnel's local port to an uncommon one (e.g. 41234) ` +
+          `where the provider manages it, or run the tunnel elevated.`;
+      } else if (code === "EADDRINUSE") {
+        hint =
+          `the provider asks for local port ${listenPort}, but something already listens there — ` +
+          `change this tunnel's local port to a free one where the provider manages it.`;
+      }
+      resolve({ ok: false, error: hint });
+    });
+    server.listen(listenPort, "127.0.0.1", () => {
+      localMirrors.set(name, { server, port: listenPort });
+      log?.(`provider local port ${listenPort} mirrored to 127.0.0.1:${targetPort}`);
+      resolve({ ok: true });
+    });
+  });
 }
 
 /** A human-readable failure reason for a tunnel that didn't produce a URL.

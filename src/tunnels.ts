@@ -153,6 +153,9 @@ export interface TunnelInfo {
   url: string | null;
   lastOutput: string;
   error?: string;
+  /** Local port the PROVIDER itself asks for — natapp keeps it in the tunnel
+   *  settings on natapp.cn and forwards there, ignoring any local target. */
+  declaredLocalPort?: number;
 }
 
 export interface TunnelPersistedState {
@@ -256,6 +259,8 @@ interface TunnelState {
   output: string;
   url: string | null;
   error?: string;
+  /** Port the provider itself binds locally (natapp: set on natapp.cn). */
+  declaredLocalPort?: number;
 }
 
 interface SpawnSpec {
@@ -373,6 +378,7 @@ export class TunnelManager {
       pid: child?.pid ?? null,
       url: s.url,
       lastOutput: s.output,
+      ...(s.declaredLocalPort ? { declaredLocalPort: s.declaredLocalPort } : {}),
       error: s.error,
     };
   }
@@ -534,13 +540,18 @@ export class TunnelManager {
       // A URL printed early is not a promise: natapp says "already_registered" (the same
       // tunnel is held elsewhere) and cloudflared aborts on a rate limit AFTER logging a
       // hostname. Keeping the URL then reports a dead address as success.
+      const declared = s.output.match(/local=(?:[\w.]+):(\d+)/);
+      if (declared) s.declaredLocalPort = Number(declared[1]);
       const recent = s.output.slice(-1200);
       const fatal = recent.match(FATAL_TUNNEL_RE);
-      if (fatal && s.url) {
+      if (fatal && (s.url || !s.error)) {
         s.url = null;
         s.error = `provider aborted: ${fatal[0].trim().slice(0, 160)}`;
         this.#opts.onEvent?.({ type: "url", name, url: null });
         this.#opts.onEvent?.({ type: "error", name, error: s.error });
+        // The provider declared itself dead (already_registered / auth failure); keeping
+        // the process alive only blocks the next attempt and leaves a stray tunnel.
+        setImmediate(() => { void this.stop(name).catch(() => {}); });
       }
     };
     child.stdout?.on("data", append);
