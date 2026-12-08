@@ -882,6 +882,9 @@ function createOrchestrator(deps) {
   let runtimeDeadline = 0;
   let runtimeRemaining = 0;
   let runtimePaused = false;
+  /** true when the OPERATOR paused from the status page — step boundaries must not
+   *  resume in that case (only an explicit resume clears it). */
+  let runtimePausedByUser = false;
   function fireMaxRuntime() {
     runtimeTimer = null;
     log.log("warn", "max-runtime reached - force stop");
@@ -899,13 +902,17 @@ function createOrchestrator(deps) {
     runtimeDeadline = Date.now() + ms;
     runtimeRemaining = ms;
     runtimePaused = false;
+    runtimePausedByUser = false;
     runtimeTimer = setTimeout(fireMaxRuntime, ms);
   }
   /** Pause / resume the max-runtime countdown (status page toggle). */
   function toggleRuntimePause() {
-    return runtimePaused ? resumeRuntime("status page toggle") : pauseRuntime("status page toggle");
+    return runtimePaused
+      ? resumeRuntime("status page toggle", { byUser: true })
+      : pauseRuntime("status page toggle", { byUser: true });
   }
-  function pauseRuntime(why) {
+  function pauseRuntime(why, opts = {}) {
+    if (opts.byUser) runtimePausedByUser = true;
     if (runtimePaused) return { paused: true, remainingMs: runtimeRemaining };
     if (!runtimeTimer) return { paused: runtimePaused, remainingMs: runtimeRemaining };
     clearTimeout(runtimeTimer);
@@ -915,7 +922,12 @@ function createOrchestrator(deps) {
     log.log("warn", `max-runtime paused (${Math.round(runtimeRemaining / 1000)}s remaining) — ${why}`);
     return { paused: true, remainingMs: runtimeRemaining };
   }
-  function resumeRuntime(why) {
+  function resumeRuntime(why, opts = {}) {
+    // a phase boundary must never override an operator pause
+    if (runtimePausedByUser && !opts.byUser) {
+      return { paused: true, remainingMs: runtimeRemaining };
+    }
+    if (opts.byUser) runtimePausedByUser = false;
     if (!runtimePaused) return { paused: false, remainingMs: runtimeRemaining };
     runtimePaused = false;
     const remain = runtimeRemaining || Math.max(0, cfg.assistant.maxRuntimeMs);
@@ -926,7 +938,7 @@ function createOrchestrator(deps) {
   }
   function runtimeInfo() {
     const remainingMs = runtimePaused ? runtimeRemaining : Math.max(0, runtimeDeadline - Date.now());
-    return { paused: runtimePaused, remainingMs, armed: !!(runtimeTimer || runtimePaused) };
+    return { paused: runtimePaused, pausedByUser: runtimePausedByUser, remainingMs, armed: !!(runtimeTimer || runtimePaused) };
   }
 
   function writeStdin(data) {
