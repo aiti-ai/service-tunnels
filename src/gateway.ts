@@ -717,8 +717,27 @@ export class GatewayController {
       } catch { /* not on PATH */ }
       const cached = this.#opts.cacheDir ? join(this.#opts.cacheDir, "bin", "nginx", "nginx.exe") : "";
       if (cached && existsSync(cached)) return cached;
+      // On-demand: the gateway is the only place that needs nginx, so the download
+      // happens exactly when an expose/proxy is requested — Windows only.
+      try {
+        const { TOOLS, ensureTool } = await import("./tools.ts");
+        const def = TOOLS.nginx;
+        if (def) {
+          const bin = await ensureTool(def, { cacheDir: this.#opts.cacheDir });
+          if (bin && existsSync(bin)) {
+            this.#opts.log?.(`[gateway] nginx downloaded on demand: ${bin}`);
+            return bin;
+          }
+        }
+      } catch (e) {
+        throw new Error(
+          `nginx not found and on-demand download failed: ${(e as Error).message}\n` +
+          "  Retry: st tools download nginx, or set toolPaths.nginx / gateway --nginx-bin",
+        );
+      }
       throw new Error(
-        "nginx not found on Windows. Run: st tools download nginx  (or provide toolPaths.nginx / gateway --nginx-bin)",
+        "nginx not found on Windows and no download definition is available. " +
+        "Run: st tools download nginx (or provide toolPaths.nginx / gateway --nginx-bin)",
       );
     }
     const candidates = ["nginx", "/usr/sbin/nginx", "/usr/local/sbin/nginx", "/opt/homebrew/sbin/nginx"];
