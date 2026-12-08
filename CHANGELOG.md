@@ -1,3 +1,41 @@
+## 0.4.0 (2026-12-08)
+
+**Providers that manage their own address now work end to end** — natapp, frpc against a
+self-hosted frps, and a local port the provider chose.
+
+- **frpc**: `serverPort` (bindPort apart from the address), `subdomain` (frps expands it
+  with its own subDomainHost) and `publicUrl` (report the operator's own reverse-proxied
+  address verbatim). The client's loopback admin API is queried for the address frps
+  actually assigned, so the reported URL is real rather than derived; proxy names are
+  per-tunnel (a fixed name collided on a shared frps).
+- **natapp**: the CDN link is token-gated, so `DownloadSpec.urls` + `ToolRegistryOptions.toolVars`
+  let the client download itself from the configured authtoken; the client takes only
+  `-authtoken` (verified against 3.0.6), and the local port it asks for is mirrored onto
+  the gateway (binding failures explain the port and what to change).
+- **tunnels**: a reused tunnel name no longer inherits the previous provider's output
+  (every provider defaults to `expose-<port>`, which reported one provider's failure as
+  another's); a URL is revoked when the provider declares itself dead (`already_registered`,
+  ngrok auth errors, quick-tunnel aborts) and the useless process is stopped.
+- **failures**: `classifyTunnelFailure()` turns provider logs into a sentence
+  (rate-limited / needs-token / bad-token / unreachable / blocked) with the raw log kept
+  after it; rate limits carry `retryAfterSec`.
+- **gateway**: nginx is a downloadable tool on Windows, fetched only when an expose needs
+  it; config uses forward-slash paths (backslashes were parsed as escapes); `nginx -t`
+  runs with `-p`; the process tree is killed on Windows so workers stop serving the old
+  config; the tunnel is re-armed after the nginx restart.
+- **tools**: raw-binary downloads extract instead of failing; npm-provided CLIs are
+  installed as `.cmd` forwarders rather than copied shims; zip extraction prefers the
+  system bsdtar (a GNU tar on PATH cannot read zip) and extracts through a `.zip`-named
+  copy; a vanished archive is reported as an antivirus quarantine with the fix.
+- **upgrade assistant**: the pause toggle now follows the operator's intent and freezes
+  every auto-stop timer (max-runtime and the post-DONE window); the status page falls
+  back to polling a snapshot when a reverse proxy buffers the event stream, so phases and
+  logs still render.
+- **plugins**: launchd stop/start work on KeepAlive jobs (the upgrade previously never
+  took effect); nssm env updates merge `AppEnvironmentExtra` instead of replacing it;
+  win-task's port match no longer selects the requester itself.
+- **daemon**: failures are surfaced instead of collapsing to `null`.
+
 ## 0.3.86 (2026-12-06)
 
 **run-form darwin/win-task fixes caught live** (first cross-machine matrix run):
