@@ -90,6 +90,14 @@ function createSystemdPlugin(ctx) {
     return true;
   }
 
+  /** Is a systemd USER manager actually reachable? Containers and CI often have a
+   *  system manager but no user bus ("Failed to connect to bus: No medium found"),
+   *  so writing a user-scope unit there installs a file nothing can ever start. */
+  async function userManagerUsable() {
+    const r = await runCapture("systemctl", ["--user", "show-environment"], { timeoutMs: 5000 });
+    return r.code === 0;
+  }
+
   async function findScope(name) {
     const u = name.endsWith(".service") ? name : `${name}.service`;
     const user = await runCapture("systemctl", ["--user", "cat", u], { timeoutMs: 5000 });
@@ -131,12 +139,17 @@ function createSystemdPlugin(ctx) {
     detect,
 
     async install(spec) {
-      let scope = "user";
-      try {
-        // existing unit? keep its scope
-        const found = await findScope(spec.name);
-        if (found) scope = found.scope;
-      } catch (_) { /* default user */ }
+      // Prefer the operator's explicit choice, then an existing unit's scope, then
+      // whichever manager this machine actually runs: a user-scope unit on a host
+      // without a user manager (containers, CI, no logind) is a file nobody can start.
+      let scope = spec.scope === "system" || spec.scope === "user" ? spec.scope : null;
+      if (!scope) {
+        try {
+          const found = await findScope(spec.name);
+          if (found) scope = found.scope;
+        } catch (_) { /* decide below */ }
+      }
+      if (!scope) scope = (await userManagerUsable()) ? "user" : "system";
       const file = await unitFilePath(spec.name, scope);
       const content = await unitContent(spec);
       if (scope === "system") {
@@ -145,8 +158,19 @@ function createSystemdPlugin(ctx) {
       } else {
         writeAtomic(file, content);
       }
-      await ctl(scope, ["daemon-reload"]);
-      await ctl(scope, ["enable", unitName(spec.name)]);
+      // Each step has to be checked: reporting "installed" while enable failed left the
+      // caller to fail later with "systemd unit not found" — a message that points at
+      // the wrong place entirely.
+      const reload = await ctl(scope, ["daemon-reload"]);
+      if (reload.code !== 0) {
+        const why = String((reload.stderr || reload.stdout || "").trim() || `exit=${reload.code}`);
+        throw new Error(`daemon-reload failed (${scope} scope): ${why.slice(0, 200)}`);
+      }
+      const enabled = await ctl(scope, ["enable", unitName(spec.name)]);
+      if (enabled.code !== 0) {
+        const why = String((enabled.stderr || enabled.stdout || "").trim() || `exit=${enabled.code}`);
+        throw new Error(`enable failed (${scope} scope): ${why.slice(0, 200)}`);
+      }
       return { scope, unit: file };
     },
 

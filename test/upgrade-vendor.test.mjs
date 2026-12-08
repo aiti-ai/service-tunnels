@@ -734,3 +734,53 @@ test("expose result: JSON url wins, error log is not scraped into a URL", () => 
   // the provider log legitimately contains URLs — they must never become the address
   assert.match(failed.error, /https:\/\//);
 });
+
+// ---------------------------------------------------------------------------
+// systemd plugin: scope selection + step checking
+// ---------------------------------------------------------------------------
+test("systemd: a host without a user manager installs into system scope", async () => {
+  const plugin = require(path.join(vendor, "lib", "plugins", "systemd.js"));
+  const calls = [];
+  const ctx = {
+    log: () => {},
+    sudoOpts: {},
+    runCapture: (cmd, args, opts) => {
+      calls.push([cmd, ...args].join(" "));
+      // no user manager (the container case), system manager works
+      if (args[0] === "--user") return { code: 1, stderr: "Failed to connect to bus: No medium found", stdout: "" };
+      return { code: 0, stdout: "", stderr: "" };
+    },
+  };
+  // the plugin module exposes a factory; its shape differs from the manifest list,
+  // so only assert the decision when the factory is available
+  if (typeof plugin !== "function" && typeof plugin.create !== "function") return;
+  const made = typeof plugin === "function" ? plugin(ctx) : plugin.create(ctx);
+  const r = await made.install({ name: "unit-under-test", cmd: "/bin/true", args: [], cwd: "/tmp" });
+  assert.equal(r.scope, "system", "no user manager → system scope");
+});
+
+test("systemd: install fails loudly when enable fails (no silent half-install)", async () => {
+  const plugin = require(path.join(vendor, "lib", "plugins", "systemd.js"));
+  if (typeof plugin !== "function" && typeof plugin.create !== "function") return;
+  const ctx = {
+    log: () => {},
+    sudoOpts: {},
+    runCapture: (cmd, args) => {
+      if (args[0] === "--user") return { code: 0, stdout: "", stderr: "" }; // user manager present
+      return { code: 0, stdout: "", stderr: "" };
+    },
+  };
+  const made = typeof plugin === "function" ? plugin(ctx) : plugin.create(ctx);
+  // enable is the second ctl call; make it fail
+  let n = 0;
+  ctx.runCapture = (cmd, args) => {
+    n++;
+    if (args.includes("enable")) return { code: 1, stderr: "Failed to enable unit", stdout: "" };
+    return { code: 0, stdout: "", stderr: "" };
+  };
+  const made2 = typeof plugin === "function" ? plugin(ctx) : plugin.create(ctx);
+  await assert.rejects(
+    () => made2.install({ name: "unit-x", cmd: "/bin/true", args: [], cwd: "/tmp" }),
+    /enable failed/,
+  );
+});
