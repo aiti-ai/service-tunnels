@@ -127,8 +127,8 @@ export interface TunnelConfig {
    *  provider output — the honest answer for "my vhost does something else". */
   publicUrl?: string;
   /** frpc `subdomain` — the name frps expands with its own subDomainHost
-   *  (frps: `subDomainHost = a.example.com` + `subdomain = huawei` →
-   *  huawei.a.example.com). Preferred over custom_domains when the frps
+   *  (frps: `subDomainHost = a.example.com` + `subdomain = app` →
+   *  app.a.example.com). Preferred over custom_domains when the frps
    *  manages the zone. */
   subdomain?: string;
   /** command type: raw shell command. */
@@ -995,10 +995,10 @@ export const TUNNEL_PARAM_SCHEMAS: Record<TunnelType, ParamSpec[]> = {
     },
     { key: "token", type: "password", label: "Token", description: "frps shared token (optional)" },
     { key: "serverPort", type: "number", label: "Server port", description: "frps bindPort when it is not part of the address (default 7000)", placeholder: "7000" },
-    { key: "subdomain", label: "Subdomain", description: "frpc `subdomain`: frps expands it with its own subDomainHost (subdomain=huawei + subDomainHost=a.example.com → huawei.a.example.com)", placeholder: "huawei" },
+    { key: "subdomain", label: "Subdomain", description: "frpc `subdomain`: frps expands it with its own subDomainHost (subdomain=app + subDomainHost=a.example.com → app.a.example.com)", placeholder: "app" },
     { key: "domain", label: "Custom domain", description: "custom_domains, used when the frps does not manage the zone; leave empty for localhost", placeholder: "app.example.com" },
     { key: "remotePort", type: "number", label: "Remote port (tcp)", description: "tcp mode: frps exposes this port; leave empty for http/vhost mode", placeholder: "6000" },
-    { key: "publicUrl", label: "Public URL", description: "Your own reverse-proxied address; when set it is reported as-is instead of asking frpc/frps", placeholder: "https://huawei.a.example.com" },
+    { key: "publicUrl", label: "Public URL", description: "Your own reverse-proxied address; when set it is reported as-is instead of asking frpc/frps", placeholder: "https://app.example.com" },
   ],
   ssh: [
     { key: "host", label: "SSH server", required: true, placeholder: "target server", description: "ssh -R target server (required; forwards to the server's public port; self-hosted or cloud)" },
