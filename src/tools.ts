@@ -555,6 +555,15 @@ export function probeTool(
   if (onPath) return { path: onPath, source: "path" };
   const cached = downloadedPath(opts.cacheDir, def.name);
   if (existsSync(cached)) return { path: cached, source: "cache" };
+  // npm-installed tools stay in <cache>/npm/node_modules/.bin (see ensureNpmTool)
+  if (def.download.kind === "npm") {
+    for (const n of [...(def.commands ?? []), def.name]) {
+      for (const suffix of process.platform === "win32" ? [".cmd", ""] : [""]) {
+        const cand = join(opts.cacheDir, "npm", "node_modules", ".bin", n + suffix);
+        if (existsSync(cand)) return { path: cand, source: "cache" };
+      }
+    }
+  }
   return null;
 }
 
@@ -664,7 +673,7 @@ async function ensureNpmTool(def: ToolDef, opts: ToolRegistryOptions): Promise<s
   const binNames = [...(def.commands ?? []), def.name];
   let bin = "";
   for (const n of binNames) {
-    for (const suffix of process.platform === "win32" ? [".cmd", ".exe", ""] : [""]) {
+    for (const suffix of process.platform === "win32" ? [".cmd", ""] : [""]) {
       const cand = join(opts.cacheDir, "npm", "node_modules", ".bin", n + suffix);
       if (existsSync(cand)) {
         bin = cand;
@@ -680,8 +689,15 @@ async function ensureNpmTool(def: ToolDef, opts: ToolRegistryOptions): Promise<s
   // extractArchive, which mkdirs itself).
   mkdirSync(join(dest, ".."), { recursive: true });
   if (process.platform === "win32") {
-    copySync(bin, dest);
-  } else {
+    // npm shims are NOT relocatable: a .cmd resolves its entry through %~dp0 (the
+    // .bin directory), so copying it into <cache>/bin leaves a dangling relative
+    // path ("Cannot find module <cache>/localtunnel/bin/lt.js"). Write a one-line
+    // forwarder instead — the real shim stays where npm put it.
+    const winDest = dest.replace(/\.exe$/i, ".cmd");
+    writeFileSync(winDest, `@ECHO off\r\ncall "${bin}" %*\r\n`, "utf8");
+    return winDest;
+  }
+  {
     try {
       symlinkSync(bin, dest);
     } catch {
