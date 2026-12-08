@@ -35,6 +35,22 @@ self-hosted frps, and a local port the provider chose.
   took effect); nssm env updates merge `AppEnvironmentExtra` instead of replacing it;
   win-task's port match no longer selects the requester itself.
 - **daemon**: failures are surfaced instead of collapsing to `null`.
+- **expose contract**: `ExposeResult` declares `kind`/`hint`/`retryAfterSec`, and a tunnel
+  that produced no URL now exits non-zero — a caller reading only the exit code used to
+  treat a dead tunnel as success (proxy/portmap answers with `localUrl`/`baseUrl` keep
+  their semantics).
+- **`upgrade run --tunnel-set`**: repeatable provider parameters travel through the
+  isolation handoff to the assistant's own expose step, so an operator-selected provider
+  (frpc server/subdomain, ngrok token) can be configured without a preset.
+- **assistant expose on a plain npm install**: the URL is parsed from the JSON answer as
+  it arrives (the expose child stays alive for the tunnel's lifetime, so waiting for it to
+  exit reported nothing), and the subcommand is no longer dropped when the CLI is found
+  through `which sts|service-tunnels`.
+- **systemd plugin**: picks the scope this machine actually runs (a user-scope unit on a
+  host without a user manager can never start), and `daemon-reload`/`enable` failures are
+  raised instead of reported as a successful install.
+- **frpc schema**: `vhostPort` is a declared parameter again (it was consumed but rejected
+  by `--tunnel-set` as "unknown param").
 
 ## 0.3.86 (2026-12-06)
 
