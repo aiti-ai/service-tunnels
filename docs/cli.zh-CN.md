@@ -162,7 +162,7 @@ service-tunnels tunnel list [--json]
 service-tunnels tunnel add web --type ngrok --target 4180 [--domain x.ngrok-free.app]
 service-tunnels tunnel add api --type frpc --target 8080 [--auth authelia]
 service-tunnels tunnel add ssh1 --type ssh --target 3000       # ssh -R 80:127.0.0.1:3000 serveo.net
-service-tunnels tunnel add lt1 --type localtunnel --target 5173 [--subdomain x]
+service-tunnels tunnel add lt1 --type localtunnel --target 5173 [--domain x]
 service-tunnels tunnel add b1 --type bore --target 5173 [--server localhost] [--remote-port 8080] [--token rsec_…]
 service-tunnels tunnel add nat1 --type natapp --target 5173 --token <authtoken>   # natapp.cn 国内穿透
 service-tunnels tunnel add ssh2 --type ssh --target 5173 --host localhost --user <you> --remote-port 8080
