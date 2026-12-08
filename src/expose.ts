@@ -351,6 +351,15 @@ export interface ExposeResult {
   /** Failure reason when `url` is null (e.g. ngrok "not authenticated").
    *  Surfaced so callers/UI aren't left with a silent null URL. */
   error?: string;
+  /** Machine-readable failure class, so a caller can react instead of parsing the text:
+   *  "rate-limited" (retry later, see retryAfterSec) | "needs-token" | "bad-token" |
+   *  "unreachable" | "blocked" | "other". */
+  kind?: string;
+  /** One actionable sentence (what to do about `kind`); the raw provider log follows
+   *  the `[provider log]` marker inside `error`. */
+  hint?: string;
+  /** For "rate-limited": how long to wait before trying this provider again. */
+  retryAfterSec?: number;
   /** Mode used ("tunnel" | "proxy" | "both" | "portmap" | "ipv6"). */
   mode?: "tunnel" | "proxy" | "both" | "portmap" | "ipv6";
   /** mode "ipv6" details: actual entry address + transport port + all candidate addresses. */

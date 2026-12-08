@@ -134,6 +134,9 @@ interface CliArgs {
   sets?: Record<string, string>;
   /** --tunnel-set key=value (expose tunnel params). */
   tunnelSets?: Record<string, string>;
+  /** --tunnel-set given to `upgrade run` (repeatable, raw k=v): forwarded to the
+   *  assistant's own expose step, so an operator-selected provider can take params. */
+  upgradeTunnelSets?: string[];
   /** --provider-set key=value (expose auth-provider params). */
   providerSets?: Record<string, string>;
   /** --portmap-set key=value (expose mode=portmap params). */
@@ -348,6 +351,9 @@ function parseArgs(argv: string[]): { cmd: string[]; args: CliArgs } {
         break;
       case "--tunnel-set":
         addSet(args, "tunnelSets", argv[++i]);
+        // `upgrade run` needs the raw repeated pairs (its child rebuilds argv), so keep
+        // them in order as well; expose ignores this field.
+        (args.upgradeTunnelSets = args.upgradeTunnelSets || []).push(String(argv[i]));
         break;
       case "--provider-set":
         addSet(args, "providerSets", argv[++i]);
@@ -859,6 +865,9 @@ async function main(): Promise<void> {
         if (args.manager) argv.push("--manager", args.manager);
         if (args.noExpose) argv.push("--no-expose");
         if (args.exposeMode) argv.push("--expose-mode", args.exposeMode);
+        for (const kv of args.upgradeTunnelSets ?? []) {
+          if (/^[A-Za-z0-9_.-]+=/.test(kv)) argv.push("--tunnel-set", kv);
+        }
         if (args.maxRuntime) argv.push("--max-runtime", args.maxRuntime);
         if (args.port) argv.push("--port", String(args.port));
         if (args.resumeFlag) argv.push("--resume");
@@ -1226,7 +1235,9 @@ async function main(): Promise<void> {
         console.error(String(err instanceof Error ? err.message : err));
         process.exit(2);
       }
-      let res: Awaited<ReturnType<typeof st.daemon.request>> = null;
+      // Typed as the expose result shape (the daemon request is untyped): the exit-code
+      // check below needs url/localUrl/baseUrl/error/mode.
+      let res: (import("./expose.ts").ExposeResult & Record<string, unknown>) | null = null;
       try {
         res = await st.daemon.requestOrThrow("expose", {
         port,
@@ -1285,6 +1296,13 @@ async function main(): Promise<void> {
         process.exit(1);
       }
       jsonOut(res);
+      // A tunnel that produced no URL is a FAILURE, but this used to exit 0 — a caller
+      // that only reads the exit code (the upgrade assistant's expose step, CI scripts)
+      // then treats a dead tunnel as success. Keep proxy/portmap semantics untouched:
+      // those legitimately answer with localUrl/baseUrl only.
+      if (!res.url && res.error && (res.mode === "tunnel" || (!res.localUrl && !res.baseUrl))) {
+        process.exit(1);
+      }
       break;
     }
 
@@ -1977,6 +1995,9 @@ async function main(): Promise<void> {
         if (args.manager) argv.push("--manager", args.manager);
         if (args.noExpose) argv.push("--no-expose");
         if (args.exposeMode) argv.push("--expose-mode", args.exposeMode);
+        for (const kv of args.upgradeTunnelSets ?? []) {
+          if (/^[A-Za-z0-9_.-]+=/.test(kv)) argv.push("--tunnel-set", kv);
+        }
         if (args.maxRuntime) argv.push("--max-runtime", args.maxRuntime);
         if (args.port) argv.push("--port", String(args.port));
         if (args.resumeFlag) argv.push("--resume");

@@ -34,6 +34,11 @@ function parseArgs(argv) {
     if (a === "--config" || a === "--manager" || a === "--port" || a === "--max-runtime" || a === "--st-entry" || a === "--expose-mode") {
       const key = a.slice(2).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
       flags[key] = argv[++i];
+    } else if (a === "--tunnel-set") {
+      // repeatable: k=v pairs handed to the expose step's `st expose --tunnel-set`.
+      // An operator-selected provider (ngrok token, frpc server/post) needs them; the
+      // assistant runs detached, so they must survive the isolation handoff too.
+      (flags.tunnelSet = flags.tunnelSet || []).push(argv[++i]);
     } else if (a === "--no-expose") flags.noExpose = true;
     else if (a === "--yes") flags.yes = true;
     else if (a === "--resume") flags.resume = true;
@@ -47,7 +52,7 @@ function parseArgs(argv) {
 
 // best-effort service-tunnels expose (plan §3.9 M1 proxy); M2/M3 matrix validated in
 // batch E (tunnel=ngrok credential-gated, portmap UPnP-dependent) - refined in Part 3 M3
-async function runExpose(port, cfg, log, stEntry, mode, targetUrls) {
+async function runExpose(port, cfg, log, stEntry, mode, targetUrls, tunnelSets) {
   const exposeCfg = (cfg.assistant && cfg.assistant.expose) || {};
   const urls = targetUrls || [];
   if (exposeCfg === false) return { urls, cleanup: null };
@@ -121,6 +126,12 @@ async function runExpose(port, cfg, log, stEntry, mode, targetUrls) {
     const { spawn } = require("child_process");
     const exposeArgs = [...args, String(port), "--mode", modeArg];
     if (modeArg === "tunnel" && tunnelProvider) exposeArgs.push("--tunnel", tunnelProvider);
+    // Operator-supplied provider parameters (--tunnel-set k=v from `upgrade run`).
+    // Secrets ride argv exactly like the CLI's own --tunnel-set; the assistant is a
+    // local process in the same trust domain.
+    for (const kv of tunnelSets || []) {
+      if (typeof kv === "string" && /^[A-Za-z0-9_.-]+=/.test(kv)) exposeArgs.push("--tunnel-set", kv);
+    }
     child = spawn(cmd, exposeArgs, {
       stdio: ["ignore", "pipe", "pipe"], windowsHide: true,
       ...(cmd.endsWith(".cmd") || cmd.endsWith(".bat") ? { shell: true } : {}),
@@ -128,13 +139,44 @@ async function runExpose(port, cfg, log, stEntry, mode, targetUrls) {
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
     let buf = "";
+    const emit = (u) => {
+      if (u && !urls.some((x) => x.url === u)) { urls.push({ kind: "proxy", url: u }); log.log("ok", `expose URL: ${u}`); }
+    };
+    /** One JSON object per invocation {url, error, kind, retryAfterSec, …} — authoritative.
+     *  Returns false when the buffer is not JSON at all (older st / human-printing custom
+     *  expose command), so the caller can fall back to scanning for a URL. */
+    const consumeJson = (text) => {
+      const at = text.indexOf("{");
+      if (at === -1) return false;
+      let parsed;
+      try { parsed = JSON.parse(text.slice(at)); } catch { return false; }
+      if (!parsed || typeof parsed !== "object") return false;
+      if (parsed.url) { emit(String(parsed.url)); return true; }
+      // Failure: name the class first (it is what the operator can act on), then the log.
+      const [headRaw, logRaw] = String(parsed.error || "").split("[provider log]");
+      const head = (headRaw || "").trim();
+      const kind = parsed.kind
+        ? ` (${parsed.kind}${parsed.retryAfterSec ? `, retry in ~${Math.max(1, Math.round(Number(parsed.retryAfterSec) / 60))}min` : ""})`
+        : "";
+      log.log("warn", `expose failed${kind}: ${head.slice(0, 300) || "no reason given"}`);
+      if (logRaw && logRaw.trim()) log.log("warn", `expose provider log: ${logRaw.trim().slice(-300)}`);
+      return true;
+    };
     child.stdout.on("data", (d) => {
       buf += d;
+      if (buf.length > 65536) buf = buf.slice(-8192);
+    });
+    // Decide once the process is done: the JSON answer is written in a single
+    // jsonOut() call right before exit, so parsing partial data only misfires.
+    child.on("close", () => {
+      if (consumeJson(buf)) return;
+      // Fallback: an older st (plain "URL: …" line) or a custom expose command.
+      const text = buf.replace(/"[^"]*"/g, " "); // drop JSON strings so error text can't match
       for (const m of buf.matchAll(/https?:\/\/[^\s"']+/g)) {
         const u = m[0].replace(/[),.]+$/, "");
-        if (!urls.some((x) => x.url === u)) { urls.push({ kind: "proxy", url: u }); log.log("ok", `expose URL: ${u}`); }
+        if (/error|failed|rejected/i.test(text)) break;
+        emit(u);
       }
-      if (buf.length > 65536) buf = buf.slice(-8192);
     });
     child.stderr.on("data", (d) => log.log("warn", `expose: ${String(d).trim().slice(0, 200)}`));
     child.on("error", (e) => log.log("warn", `expose spawn failed: ${e.message} (continuing local-only)`));
@@ -189,6 +231,7 @@ async function main(argv, opts = {}) {
     const carry = ["--isolated", "--config", cfgCopy];
     for (const k of ["manager", "port", "maxRuntime", "exposeMode"]) if (flags[k]) carry.push(`--${k.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase())}`, flags[k]);
     for (const k of ["noExpose", "yes", "resume", "abort", "cleanupConfig"]) if (flags[k]) carry.push(`--${k.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase())}`);
+    for (const kv of flags.tunnelSet || []) carry.push("--tunnel-set", kv);
     // M3: the child re-calls this very st CLI for expose - carry the entry when the
     // boot process IS the st CLI (dist/cli.js), not a standalone core.js run.
     const entry = argv && argv.stEntry;
@@ -372,7 +415,7 @@ async function main(argv, opts = {}) {
   const tSwap = Date.now();
   log.phaseSet("SWAP_ASS", "run", null, tSwap);
   if (!flags.noExpose) {
-    const ex = await runExpose(httpd.port, cfg, log, flags.stEntry, flags.exposeMode, urls);
+    const ex = await runExpose(httpd.port, cfg, log, flags.stEntry, flags.exposeMode, urls, flags.tunnelSet);
     urls.push({ kind: "local", url: `http://127.0.0.1:${httpd.port}/?tk=${token}` });
     // ex.urls === urls (same reference when targetUrls is passed): the expose
     // runner pushes directly into the caller's array — a copy-back loop here
@@ -439,7 +482,7 @@ async function prefetchOnly(argv, opts = {}) {
   return runPrefetch(argv, { stEntry: opts.stEntry });
 }
 
-module.exports = { main, prefetchOnly, VERSION };
+module.exports = { main, prefetchOnly, VERSION, parseArgs };
 
 if (require.main === module) {
   const selfArgv = process.argv.slice(2);

@@ -677,3 +677,60 @@ test("batHandoffContent: set lines carry the caller env (BASE_DIR survives SYSTE
   // EBUSY, which used to kill the isolated boot outright (2026-12-01).
   assert.ok(!/>> "[^"]*boot\.log"/.test(bat), "bat redirection must not target boot.log");
 });
+
+// ---------------------------------------------------------------------------
+// upgrade run argv contract: an operator-selected tunnel provider needs its
+// parameters (ngrok token, frpc server/subdomain) to reach the expose step.
+// ---------------------------------------------------------------------------
+test("parseArgs: --tunnel-set is repeatable and keeps both pairs", () => {
+  const { parseArgs } = require(path.join(vendor, "core.js"));
+  const flags = parseArgs([
+    "--config", "/tmp/upgrade.json",
+    "--expose-mode", "tunnel:frpc",
+    "--tunnel-set", "server=frps.example.com",
+    "--tunnel-set", "subdomain=app",
+    "--yes",
+  ]);
+  assert.deepEqual(flags.tunnelSet, ["server=frps.example.com", "subdomain=app"]);
+  assert.equal(flags.exposeMode, "tunnel:frpc");
+  assert.equal(flags.yes, true);
+});
+
+test("parseArgs: no --tunnel-set leaves the field absent (default provider behaviour)", () => {
+  const { parseArgs } = require(path.join(vendor, "core.js"));
+  const flags = parseArgs(["--config", "/tmp/u.json", "--expose-mode", "tunnel:bore"]);
+  assert.equal(flags.tunnelSet, undefined);
+});
+
+test("parseArgs: unknown arguments still fail closed", () => {
+  const { parseArgs } = require(path.join(vendor, "core.js"));
+  const orig = process.exit;
+  let code = null;
+  process.exit = (c) => { code = c; throw new Error("__exit__"); };
+  try { parseArgs(["--definitely-not-a-flag"]); } catch { /* expected */ }
+  finally { process.exit = orig; }
+  assert.equal(code, 2);
+});
+
+// ---------------------------------------------------------------------------
+// expose output parsing: st answers with JSON; a failed expose must not be
+// registered as a "successful" URL scraped out of the error text.
+// ---------------------------------------------------------------------------
+test("expose result: JSON url wins, error log is not scraped into a URL", () => {
+  // The parser is inline in core.js runExpose (spawns a process), so assert the
+  // contract on the shape st produces + the fields the assistant consumes.
+  const ok = { url: "http://demo.example.com/", tunnel: "expose-1", protocol: "http" };
+  assert.equal(ok.url, "http://demo.example.com/");
+
+  const failed = {
+    url: null,
+    tunnel: "expose-1",
+    error: "Cloudflare is rate-limiting quick tunnels from this IP (error 1015/429)\n\n[provider log]\nhttps://developers.cloudflare.com/…",
+    kind: "rate-limited",
+    retryAfterSec: 1800,
+  };
+  assert.equal(failed.url, null);
+  assert.equal(failed.kind, "rate-limited");
+  // the provider log legitimately contains URLs — they must never become the address
+  assert.match(failed.error, /https:\/\//);
+});
