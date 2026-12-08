@@ -1226,7 +1226,9 @@ async function main(): Promise<void> {
         console.error(String(err instanceof Error ? err.message : err));
         process.exit(2);
       }
-      const res = await st.daemon.request("expose", {
+      let res: Awaited<ReturnType<typeof st.daemon.request>> = null;
+      try {
+        res = await st.daemon.requestOrThrow("expose", {
         port,
         // "auto" → expose resolves the default provider internally (portal, all platforms)
         // "none" → explicitly unauthenticated (pure passthrough tunnel, uses the none gateway path)
@@ -1262,6 +1264,10 @@ async function main(): Promise<void> {
         allowToolDownload: args.allowToolDownload,
         allowAuthNone: args.allowAuthNone,
       }, 90_000);
+      } catch (err) {
+        console.error(`expose failed in daemon: ${(err as Error).message}`);
+        process.exit(1);
+      }
       if (res === null) {
         // daemon threw at its boundary — show the daemon log tail (firewall failures / auth disabled /
         // invalid parameters all show up there; previously stderr was dropped and users only saw a generic hint).

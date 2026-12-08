@@ -142,12 +142,21 @@ export function startDaemon(
   return { running: true, pid: child.pid ?? null, ipc: null };
 }
 
+/** The daemon answered but the method failed — carries the daemon's own message. */
+export class DaemonRequestError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "DaemonRequestError";
+  }
+}
+
 /** Send a JSON-RPC request to the running daemon (or null when unavailable). */
 export async function requestDaemon<T>(
   cacheDir: string,
   method: string,
   params?: unknown,
   timeoutMs = 5_000,
+  opts?: { throwOnError?: boolean },
 ): Promise<T | null> {
   const status = daemonStatus(cacheDir);
   if (!status.running || !status.ipc) return null;
@@ -174,7 +183,16 @@ export async function requestDaemon<T>(
         socket.destroy();
         try {
           const resp = JSON.parse(line) as { result?: T; error?: string };
-          resolvePromise(resp.error ? null : (resp.result ?? null));
+          // A daemon-side failure carries the real reason (nginx/gateway/tunnel errors).
+          // Collapsing it to null made every caller print "rejected by daemon" with no
+          // cause; surface it instead. null stays reserved for "daemon unreachable".
+          if (resp.error && opts?.throwOnError) {
+            clearTimeout(timer);
+            socket.destroy();
+            resolvePromise(Promise.reject(new DaemonRequestError(String(resp.error))) as never);
+            return;
+          }
+          resolvePromise(resp.result ?? null);
         } catch {
           resolvePromise(null);
         }
@@ -202,10 +220,22 @@ export async function requestDaemon<T>(
       body: JSON.stringify({ id: 1, method, params }),
       signal: AbortSignal.timeout(timeoutMs),
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      // 4xx/5xx can still carry the daemon's message (auth, invalid params)
+      const body = (await res.json().catch(() => null)) as { error?: string } | null;
+      if (body?.error && opts?.throwOnError) throw new DaemonRequestError(String(body.error));
+      return null;
+    }
     const resp = (await res.json()) as { result?: T; error?: string };
-    return resp.error ? null : (resp.result ?? null);
-  } catch {
+    // Same rule as the POSIX branch: a daemon-side failure keeps its message;
+    // null is reserved for "daemon unreachable".
+    if (resp.error) {
+      if (opts?.throwOnError) throw new DaemonRequestError(String(resp.error));
+      return null;
+    }
+    return resp.result ?? null;
+  } catch (err) {
+    if (err instanceof DaemonRequestError) throw err;
     return null;
   }
 }

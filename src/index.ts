@@ -263,6 +263,8 @@ export interface ServiceTunnels {
     start(opts?: { foreground?: boolean; logFile?: string }): DaemonStatus;
     stop(): Promise<boolean>;
     request<T>(method: string, params?: unknown, timeoutMs?: number): Promise<T | null>;
+    /** Same, but a daemon-side failure throws with its message. */
+    requestOrThrow<T>(method: string, params?: unknown, timeoutMs?: number): Promise<T | null>;
   };
   tools: {
     /** Resolve a tool: caller path > PATH > cache; auto-downloads when missing. */
@@ -1007,6 +1009,10 @@ exposes.set(r.tunnel || `proxy:${port}:${r.label ?? ""}`, {
       stop: () => stopDaemon(dirs.cacheDir),
       request: <T>(method: string, params?: unknown, timeoutMs = 5_000) =>
         requestDaemon<T>(dirs.cacheDir, method, params, timeoutMs),
+      /** Same as request(), but a daemon-side failure throws with its message
+       *  instead of collapsing to null (used where the reason must be shown). */
+      requestOrThrow: <T>(method: string, params?: unknown, timeoutMs = 5_000) =>
+        requestDaemon<T>(dirs.cacheDir, method, params, timeoutMs, { throwOnError: true }),
     },
     setServiceLabel: async (port: number, label: string) => {
       const trimmed = String(label ?? "").trim().slice(0, 80);
