@@ -335,23 +335,52 @@ export function extractInto(archive: string, work: string, kind: ToolKind): void
   }
   if (kind === "zip") {
     if (process.platform === "win32") {
-      // Expand-Archive is slow and swallows errors — prefer tar (bsdtar ships with Win10+, supports zip);
-      // fall back to PowerShell on failure (capturing stderr so the real reason surfaces).
+      // Two `tar` binaries commonly sit on PATH on Windows: Windows' own bsdtar
+      // (System32\tar.exe, reads zip) and Git-for-Windows' GNU tar (usr\bin\tar.exe,
+      // does NOT read zip). PATH order differs between an interactive shell and a
+      // service/scheduled-task context, so resolving "tar" by name silently picked GNU
+      // tar under the daemon and every zip extraction failed. Prefer the absolute
+      // system bsdtar, then PATH tar.
+      const systemTar = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe");
+      // Antivirus (Defender and friends) flag tunnel clients and quarantine them the
+      // moment they land, so the archive can vanish between this call and the extractor —
+      // which used to surface as "tar: Failed to open" or "cannot locate <bin>".
+      if (!existsSync(archive)) {
+        throw new ToolError(
+          `the downloaded file disappeared before extraction — antivirus most likely ` +
+            `quarantined it (tunnel clients are commonly flagged). Add an exclusion for ` +
+            `"${dirname(archive)}" (Windows: Add-MpPreference -ExclusionPath '${dirname(archive)}' as admin; ` +
+            `restore the file from Protection history) and retry`,
+        );
+      }
+      let tarErr: unknown;
+      for (const tarBin of [existsSync(systemTar) ? systemTar : "tar", "tar"]) {
+        try {
+          execFileSync(tarBin, ["-xf", archive, "-C", work], {
+            stdio: ["ignore", "pipe", "pipe"],
+          });
+          return;
+        } catch (err) { tarErr = err; }
+      }
+      // Expand-Archive decides by file EXTENSION (the download temp name is
+      // `<bin>.dl-<pid>` with no .zip), so extract through a .zip-named copy.
+      const zipCopy = `${archive}.zip`;
       try {
-        execFileSync("tar", ["-xf", archive, "-C", work], { stdio: "ignore" });
-        return;
-      } catch { /* fall through to PowerShell */ }
-      try {
+        copySync(archive, zipCopy);
         execFileSync(
           "powershell.exe",
-          ["-NoProfile", "-NonInteractive", "-Command", `Expand-Archive -Force -Path '${archive}' -DestinationPath '${work}'`],
+          ["-NoProfile", "-NonInteractive", "-Command", `Expand-Archive -Force -Path '${zipCopy}' -DestinationPath '${work}'`],
           { stdio: ["ignore", "ignore", "pipe"] },
         );
         return;
-      } catch (err) {
-        const ee = err as { stderr?: Buffer; message: string };
-        const stderr = String(ee.stderr ?? "").slice(0, 200);
-        throw new ToolError(`zip extract failed (Expand-Archive): ${stderr || ee.message}`);
+      } catch (psErr) {
+        const psStderr = String((psErr as { stderr?: Buffer; message: string }).stderr ?? "").slice(0, 200);
+        const tarStderr = tarErr && (tarErr as { stderr?: Buffer; message: string }).stderr
+          ? String((tarErr as { stderr?: Buffer; message: string }).stderr).slice(0, 200)
+          : String(tarErr ?? "");
+        throw new ToolError(
+          `zip extract failed — bsdtar: ${tarStderr}; PowerShell: ${psStderr || "no output"}`,
+        );
       }
     }
     if (process.platform === "darwin") {
@@ -485,7 +514,14 @@ export async function extractArchive(
     };
     walk(work);
     const hit = candidates.sort((a, b) => a.length - b.length)[0];
-    if (!hit) throw new ToolError(`cannot locate ${binName} inside ${archive}`);
+    if (!hit) {
+      throw new ToolError(
+        `cannot locate ${binName} inside ${archive}` +
+          (process.platform === "win32"
+            ? ` — if the archive was empty, antivirus likely quarantined the binary; add an exclusion for "${dirname(archive)}" and retry`
+            : ""),
+      );
+    }
     const dest = join(destDir, isWin ? `${def.name}.exe` : def.name);
     copySync(hit, dest);
     try {

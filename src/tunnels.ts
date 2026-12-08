@@ -1,7 +1,8 @@
 import { spawn, type ChildProcess, execFileSync } from "child_process";
 import { waitForChildExit } from "./process-wait.ts";
 import { promises as dns } from "node:dns";
-import { mkdirSync, writeFileSync, chmodSync, existsSync } from "fs";
+import { mkdirSync, writeFileSync, appendFileSync, chmodSync, existsSync } from "fs";
+import { randomBytes } from "node:crypto";
 import { join } from "path";
 import { roleEnv } from "./marker.ts";
 import { withSchemaI18nKeys } from "./i18n.ts";
@@ -118,6 +119,18 @@ export interface TunnelConfig {
   server?: string;
   /** frpc token / bore shared secret (`-s`, env SERVICE_TUNNELS_BORE_SECRET). */
   token?: string;
+  /** frpc `server_port` — lets the operator keep host and port apart
+   *  (`--set server=host --set serverPort=9999`) instead of `host:port`. */
+  serverPort?: number;
+  /** The address the operator actually publishes (their own reverse proxy in front
+   *  of the tunnel). When set it is reported verbatim instead of guessing from the
+   *  provider output — the honest answer for "my vhost does something else". */
+  publicUrl?: string;
+  /** frpc `subdomain` — the name frps expands with its own subDomainHost
+   *  (frps: `subDomainHost = a.example.com` + `subdomain = huawei` →
+   *  huawei.a.example.com). Preferred over custom_domains when the frps
+   *  manages the zone. */
+  subdomain?: string;
   /** command type: raw shell command. */
   cmd?: string;
   /** SSH server for type "ssh" (required) or "serveo" (default serveo.net). */
@@ -135,6 +148,8 @@ export interface TunnelConfig {
    *  ssh only — serveo always uses 80. Defaults to `target`.
    *  bore: requested public port (`-p`, default 0 = server-assigned). */
   remotePort?: number;
+  /** frps vhostHTTPPort — needed to build the public URL for an http proxy. */
+  vhostPort?: number;
   /** Extra env vars for the tunnel process, merged over process.env at spawn
    *  (e.g. `{ NGROK_AUTHTOKEN: "..." }` so ngrok authenticates). */
   env?: Record<string, string>;
@@ -216,6 +231,65 @@ async function detectLocalScheme(port: number, host = "127.0.0.1", timeoutMs = 1
   return "http";
 }
 
+/** Reserve a free loopback port (frpc admin API). The socket is closed immediately;
+ *  frpc binds it a moment later — the window is tiny and a clash only costs one retry. */
+async function freePortNumber(): Promise<number> {
+  const { createServer } = await import("node:net");
+  return await new Promise((resolve, reject) => {
+    const srv = createServer();
+    srv.once("error", reject);
+    srv.listen(0, "127.0.0.1", () => {
+      const addr = srv.address();
+      const port = typeof addr === "object" && addr ? addr.port : 0;
+      srv.close(() => (port ? resolve(port) : reject(new Error("no free port"))));
+    });
+  });
+}
+
+/** Ask frpc which address frps actually assigned. This is the only trustworthy
+ *  answer when the zone lives on the frps (subdomain + subDomainHost) or the vhost
+ *  port is not 80 — no guessing from the config. */
+async function queryFrpcRemoteAddr(admin: { port: number; user: string; pass: string }, name: string): Promise<string | null> {
+  try {
+    const auth = Buffer.from(`${admin.user}:${admin.pass}`).toString("base64");
+    const res = await fetch(`http://127.0.0.1:${admin.port}/api/status`, {
+      headers: { authorization: `Basic ${auth}` },
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as Record<string, Array<{ name?: string; remote_addr?: string }>>;
+    const proxyKey = name.replace(/[^A-Za-z0-9_.-]/g, "-").slice(0, 40) || "tunnel";
+    for (const [kind, list] of Object.entries(json)) {
+      for (const item of list ?? []) {
+        if (!item?.remote_addr) continue;
+        if (item.name && item.name !== proxyKey) continue;
+        return kind === "https" ? `https://${item.remote_addr}` : `http://${item.remote_addr}`;
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/** frpc prints no public URL — the address is determined by the frps config
+ *  (vhostHTTPPort + custom_domains) or by the requested remote_port. Derive it from
+ *  our own config once the client reports the proxy is up, instead of waiting 30s
+ *  for a URL regex that can never match. */
+function frpcUrl(cfg: TunnelConfig): string | null {
+  const { host } = parseHostPort(cfg.server ?? process.env.SERVICE_TUNNELS_FRPC_SERVER ?? "");
+  const vhostPort = cfg.vhostPort ?? 80;
+  const withPort = !vhostPort || Number(vhostPort) === 80 ? "" : `:${vhostPort}`;
+  if (cfg.protocol === "tcp") {
+    const rp = cfg.remotePort ?? cfg.target;
+    if (!host || !rp) return null;
+    return `http://${host}:${rp}`;
+  }
+  const domain = cfg.domain;
+  if (!domain || domain === "localhost") return null;
+  return `http://${domain}${withPort}`;
+}
+
 export function extractTunnelUrl(output: string, type?: string): string | null {
   if (!output) return null;
   // Explicit URL declaration for shell-based tunnels (env-registered custom
@@ -261,6 +335,10 @@ interface TunnelState {
   error?: string;
   /** Port the provider itself binds locally (natapp: set on natapp.cn). */
   declaredLocalPort?: number;
+  /** frpc admin endpoint (set on spawn) — queried once the proxy comes up. */
+  frpcAdmin?: { port: number; user: string; pass: string };
+  /** Guard so the admin query runs once per start. */
+  frpcAdminQueried?: boolean;
 }
 
 interface SpawnSpec {
@@ -271,6 +349,9 @@ interface SpawnSpec {
   /** Extra env for this specific tunnel (merged over the manager env, under
    *  cfg.env). E.g. NGROK_AUTHTOKEN wired from cfg.token for ngrok. */
   env?: Record<string, string>;
+  /** frpc only: its local admin API, used to ask frps which address it actually
+   *  assigned (`remote_addr`) instead of guessing domain/vhost port. */
+  frpcAdmin?: { port: number; user: string; pass: string };
 }
 
 /** Build an `ssh` forward spec. SSH tunnels need more than host+target:
@@ -418,6 +499,8 @@ export class TunnelManager {
     s.output = "";
     s.error = undefined;
     s.url = null;
+    s.frpcAdmin = spec.frpcAdmin;
+    s.frpcAdminQueried = false;
 
     // Windows: a .cmd/.bat shim (or a bare name that only exists with a
     // PATHEXT suffix) must go through cmd.exe — a plain spawn can't exec it
@@ -532,7 +615,27 @@ export class TunnelManager {
 
     const append = (chunk: Buffer) => {
       s.output = (s.output + chunk.toString()).slice(-OUTPUT_LIMIT);
-      const url = extractTunnelUrl(s.output, cfg.type);
+      let url = extractTunnelUrl(s.output, cfg.type);
+      if (!url && cfg.type === "frpc" && /start proxy success/i.test(s.output)) {
+        // Ask frpc/frps for the real address first; only fall back to deriving it
+        // from the config when the admin API is unavailable.
+        if (s.frpcAdmin && !s.frpcAdminQueried) {
+          s.frpcAdminQueried = true;
+          const adminRef = s.frpcAdmin;
+          setImmediate(() => {
+            void queryFrpcRemoteAddr(adminRef, name).then((remote) => {
+              if (!remote) return;
+              if (s.url === remote) return;
+              s.url = remote;
+              this.#opts.onEvent?.({ type: "url", name, url: remote });
+            });
+          });
+        }
+        url = frpcUrl(cfg);
+      }
+      // An operator-declared public address is the final word (their reverse proxy may
+      // map the tunnel to something neither frps nor the provider knows about).
+      if (cfg.publicUrl) url = cfg.publicUrl;
       if (url && url !== s.url) {
         s.url = url;
         this.#opts.onEvent?.({ type: "url", name, url });
@@ -654,8 +757,17 @@ export class TunnelManager {
       }
       case "frpc": {
         const bin = await tool("frpc");
-        const ini = await this.#writeFrpcIni(cfg, target, domain);
-        return { bin, args: ["-c", ini] };
+        const { ini, admin } = await this.#writeFrpcIni(cfg, target, domain);
+        const adminPort = await freePortNumber();
+        admin.port = adminPort;
+        // webServer.* is a common-section option; append it (the ini above stays readable)
+        appendFileSync(
+          ini,
+          `webServer.addr = 127.0.0.1\nwebServer.port = ${adminPort}\n` +
+            `webServer.user = ${admin.user}\nwebServer.password = ${admin.pass}\n`,
+          { encoding: "utf8" },
+        );
+        return { bin, args: ["-c", ini], frpcAdmin: admin };
       }
       case "ssh": {
         // Generic SSH transport to the user's OWN server. host (and optional
@@ -759,17 +871,34 @@ export class TunnelManager {
     }
   }
 
-  async #writeFrpcIni(cfg: TunnelConfig, target: number, domain: string | undefined): Promise<string> {
+  async #writeFrpcIni(
+    cfg: TunnelConfig,
+    target: number,
+    domain: string | undefined,
+  ): Promise<{ ini: string; admin: { port: number; user: string; pass: string } }> {
     // The frpc server may be host[:port] or [ipv6][:port] — split with parseHostPort
     // (split(":") breaks [2001:db8::1]:7000). local_ip follows targetHost the same way
     // (point at ::1 when the app binds only ::1).
     const { host: serverHost, port: serverPortRaw } = parseHostPort(
       cfg.server ?? process.env.SERVICE_TUNNELS_FRPC_SERVER ?? "127.0.0.1:7000",
     );
-    const port = serverPortRaw || "7000";
+    const port = String(cfg.serverPort ?? serverPortRaw ?? "7000");
     const localIp = unbracketHost(cfg.targetHost ?? "127.0.0.1");
     const token = cfg.token ?? process.env.SERVICE_TUNNELS_FRPC_TOKEN ?? "";
+    // The proxy NAME is global on a frps: a hardcoded "[web]" made the second tunnel
+    // (or a stale session) collide with "proxy [web] already exists".
+    const proxyName = cfg.name.replace(/[^A-Za-z0-9_.-]/g, "-").slice(0, 40) || "tunnel";
     const iniPath = join(this.#opts.cacheDir, "tmp", `frpc-${cfg.name}.ini`);
+
+    // frpc's own admin API answers "which address did frps give me?" — the only
+    // reliable answer when the zone lives on the frps (subdomain + subDomainHost)
+    // or the vhost port is not 80. Loopback + a per-tunnel random password.
+    const admin = {
+      port: 0,
+      user: "st",
+      pass: randomBytes(12).toString("hex"),
+    };
+
     mkdirSync(join(this.#opts.cacheDir, "tmp"), { recursive: true });
     const lines = [
       "[common]",
@@ -778,15 +907,19 @@ export class TunnelManager {
     ];
     if (token) lines.push(`token = ${token}`);
     if (cfg.protocol === "tcp") {
-      lines.push("", "[web]", "type = tcp", `local_ip = ${localIp}`, `local_port = ${target}`, `remote_port = ${cfg.remotePort ?? target}`);
+      lines.push("", `[${proxyName}]`, "type = tcp", `local_ip = ${localIp}`, `local_port = ${target}`, `remote_port = ${cfg.remotePort ?? target}`);
     } else {
-      lines.push("", "[web]", "type = http", `local_ip = ${localIp}`, `local_port = ${target}`);
-      lines.push(`custom_domains = ${domain ?? "localhost"}`);
+      lines.push("", `[${proxyName}]`, "type = http", `local_ip = ${localIp}`, `local_port = ${target}`);
+      // subdomain (frps owns the zone) wins over an explicit custom_domains entry:
+      // a subdomain index is exactly what frps expands with its subDomainHost.
+      if (cfg.subdomain) lines.push(`subdomain = ${cfg.subdomain}`);
+      else lines.push(`custom_domains = ${domain ?? "localhost"}`);
     }
     // The ini carries the frpc token: owner-only, like every other credential file.
-    writeFileSync(iniPath, lines.join("\n") + "\n", { encoding: "utf8", mode: 0o600 });
+    const iniBody = lines.join("\n") + "\n";
+    writeFileSync(iniPath, iniBody, { encoding: "utf8", mode: 0o600 });
     try { chmodSync(iniPath, 0o600); } catch { /* best-effort (mode already applied) */ }
-    return iniPath;
+    return { ini: iniPath, admin };
   }
 }
 
@@ -861,7 +994,11 @@ export const TUNNEL_PARAM_SCHEMAS: Record<TunnelType, ParamSpec[]> = {
       placeholder: "frp.example.com:7000",
     },
     { key: "token", type: "password", label: "Token", description: "frps shared token (optional)" },
-    { key: "domain", label: "Custom domain", description: "custom_domains; leave empty for localhost", placeholder: "app.example.com" },
+    { key: "serverPort", type: "number", label: "Server port", description: "frps bindPort when it is not part of the address (default 7000)", placeholder: "7000" },
+    { key: "subdomain", label: "Subdomain", description: "frpc `subdomain`: frps expands it with its own subDomainHost (subdomain=huawei + subDomainHost=a.example.com → huawei.a.example.com)", placeholder: "huawei" },
+    { key: "domain", label: "Custom domain", description: "custom_domains, used when the frps does not manage the zone; leave empty for localhost", placeholder: "app.example.com" },
+    { key: "remotePort", type: "number", label: "Remote port (tcp)", description: "tcp mode: frps exposes this port; leave empty for http/vhost mode", placeholder: "6000" },
+    { key: "publicUrl", label: "Public URL", description: "Your own reverse-proxied address; when set it is reported as-is instead of asking frpc/frps", placeholder: "https://huawei.a.example.com" },
   ],
   ssh: [
     { key: "host", label: "SSH server", required: true, placeholder: "target server", description: "ssh -R target server (required; forwards to the server's public port; self-hosted or cloud)" },
