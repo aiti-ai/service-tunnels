@@ -5,7 +5,7 @@
 // Dependency-free: every external effect is injectable via RunFormDeps, so the
 // whole classifier is testable hermetically (see test/run-form.test.mjs).
 //
-// Design invariants (plan: pi-work docs/service-tunnels-run-form-lib-plan.md):
+// Design invariants:
 //   - detection reads LIVE system state only (SCM Win32_Service/PathName,
 //     cgroup, plists, supervisorctl status, pm2 jlist) — registration origin
 //     (st register vs manual nssm/sc install) is irrelevant;
