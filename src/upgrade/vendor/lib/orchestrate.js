@@ -363,6 +363,37 @@ function createOrchestrator(deps) {
     orch.parentInfo.monitor = "off";
   }
 
+  /** The post-DONE observation window. "Pause auto-stop" must stop EVERY timer that
+   *  would close the assistant, not just max-runtime — so this countdown freezes while
+   *  the operator has it paused and resumes with the remaining time. */
+  async function awaitSelfStopWindow(label) {
+    const total = cfg.assistant.selfStopDelayMs;
+    if (!total || total <= 0) { orch.selfStopAt = null; return "no self-stop window"; }
+    let remain = total;
+    let last = Date.now();
+    orch.selfStopAt = last + remain;
+    log.log("ok", `${label}: self-stop in ${Math.round(remain / 1000)}s (pausable)`);
+    while (!orch.abortRequested) {
+      // Only an OPERATOR pause freezes this: step() pauses max-runtime for its own
+      // duration (byUser=false), and honouring that here would mean the assistant
+      // never closes by itself once DONE starts.
+      if (runtimePausedByUser) {
+        // frozen: keep the deadline in step with the display, spend no window time
+        last = Date.now();
+        orch.selfStopAt = last + remain;
+        await sleep(200);
+        continue;
+      }
+      const now = Date.now();
+      remain -= now - last;
+      last = now;
+      orch.selfStopAt = now + Math.max(0, remain);
+      if (remain <= 0) break;
+      await sleep(200);
+    }
+    return orch.abortRequested ? "aborted" : "observation window elapsed";
+  }
+
   // ---- main flow ----
   async function runUpgrade() {
     if (plan === "register-service") return runRegisterService();
@@ -602,14 +633,7 @@ function createOrchestrator(deps) {
       await step("DONE", async () => {
         orch.phase = "DONE";
         orch.finalState = "DONE";
-        orch.selfStopAt = Date.now() + cfg.assistant.selfStopDelayMs;
-        log.log("ok", `REGISTER DONE: ${cfg.service.name} is live via ${deps.manager.id}. self-stop at ${new Date(orch.selfStopAt).toISOString()}`);
-        const end = orch.selfStopAt;
-        while (Date.now() < end && !orch.abortRequested) {
-          if (orch.abortRequested) break;
-          await sleep(Math.min(1000, Math.max(0, end - Date.now())));
-        }
-        return "observation window elapsed";
+        return await awaitSelfStopWindow(`REGISTER DONE: ${cfg.service.name} is live via ${deps.manager.id}`);
       });
 
       await stopSelf({ finalState: "DONE" });
@@ -762,15 +786,9 @@ function createOrchestrator(deps) {
       await step("DONE", async () => {
         orch.phase = "DONE";
         orch.finalState = "DONE";
-        orch.selfStopAt = Date.now() + cfg.assistant.selfStopDelayMs;
-        log.log("ok", `UPGRADE DONE: ${cfg.upgrade.target} is live. self-stop at ${new Date(orch.selfStopAt).toISOString()}`);
-        // countdown: give the user a window to watch the closing page (plan §3.5)
-        const end = orch.selfStopAt;
-        while (Date.now() < end && !orch.abortRequested) {
-          if (orch.abortRequested) break;
-          await sleep(Math.min(1000, Math.max(0, end - Date.now())));
-        }
-        return "observation window elapsed";
+        // countdown: give the user a window to watch the closing page (plan §3.5),
+        // pausable through the same "pause auto-stop" toggle as max-runtime
+        return await awaitSelfStopWindow(`UPGRADE DONE: ${cfg.upgrade.target} is live`);
       });
 
       await stopSelf({ finalState: "DONE" });
@@ -905,9 +923,12 @@ function createOrchestrator(deps) {
     runtimePausedByUser = false;
     runtimeTimer = setTimeout(fireMaxRuntime, ms);
   }
-  /** Pause / resume the max-runtime countdown (status page toggle). */
+  /** Pause / resume the auto-stop timers (status page toggle).
+   *  The toggle must follow the OPERATOR's intent, not the internal flag: step()
+   *  pauses max-runtime for its own duration, so `runtimePaused` is already true when
+   *  a phase runs — keying off it turned the user's "pause" into a resume. */
   function toggleRuntimePause() {
-    return runtimePaused
+    return runtimePausedByUser
       ? resumeRuntime("status page toggle", { byUser: true })
       : pauseRuntime("status page toggle", { byUser: true });
   }
