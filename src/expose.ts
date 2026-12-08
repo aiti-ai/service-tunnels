@@ -399,7 +399,7 @@ export interface ExposeResult {
 export interface ExposeContext {
   configDir: string;
   cacheDir: string;
-  resolveTool: (name: string) => Promise<string>;
+  resolveTool: (name: string, vars?: Record<string, string>) => Promise<string>;
   internal: InternalRegistry;
   tunnels: TunnelManager;
   /** Register a spawned helper PID (guardian cleanup). */
@@ -1330,6 +1330,7 @@ async function exposeTunnel(
       ? (provider.loginUrl?.(url, providerBasePath) ?? (providerBasePath ? `${url}${providerBasePath}/login` : undefined))
       : undefined,
     gateway: { nginx: gatewayPort, authelia: authPort, redis: redis?.port ?? 0 },
+
     ...(url ? {} : tunnelFailure(ctx.tunnels, name)),
   };
 }
@@ -1362,18 +1363,56 @@ function randomSecret(len = 12): string {
   return out;
 }
 
+/** Recognise the failures a user can actually act on, so the caller gets a sentence
+ *  instead of 500 characters of provider log. */
+export function classifyTunnelFailure(tail: string): {
+  kind: "rate-limited" | "needs-token" | "bad-token" | "unreachable" | "blocked" | "other";
+  hint?: string;
+  retryAfterSec?: number;
+} {
+  const t = tail || "";
+  // Cloudflare quick tunnels: 1015 / 429 when one egress IP asks too often.
+  if (/error code: 1015|"code":\s*1015|1015|429 Too Many Requests|error code: 429/i.test(t) && /cloudflare|trycloudflare|1015|429/i.test(t)) {
+    return {
+      kind: "rate-limited",
+      hint: "Cloudflare is rate-limiting quick tunnels from this IP (error 1015/429) — the feature works, the request quota is temporarily exhausted. Retrying later or from another egress IP establishes the tunnel.",
+      retryAfterSec: 1800,
+    };
+  }
+  if (/ERR_NGROK_4018|not authenticated|authtoken.*(?:missing|required)/i.test(t)) {
+    return { kind: "needs-token", hint: "ngrok needs an authtoken: `st tunnel add --type ngrok --token <token>` (or set it in the panel's ⚙ form)." };
+  }
+  if (/ERR_NGROK_105|does not look like a proper ngrok authtoken/i.test(t)) {
+    return { kind: "bad-token", hint: "The ngrok authtoken is malformed — copy it from dashboard.ngrok.com → Your Authtoken." };
+  }
+  if (/could not connect to|connection refused|timed out.*server|no route to host/i.test(t)) {
+    return { kind: "unreachable", hint: "The tunnel server is unreachable from here — point the provider at a reachable server (self-hosted frps/bore server) or try another provider." };
+  }
+  if (/Untrusted API request|blocked|forbidden|403/i.test(t)) {
+    return { kind: "blocked", hint: "The provider refused this client/IP (rate limit or abuse filter) — try another provider." };
+  }
+  return { kind: "other" };
+}
+
 /** A human-readable failure reason for a tunnel that didn't produce a URL.
  *  Tunnels capture their process output (ngrok/cloudflared log the actionable
  *  error there) and an exit code; surface a trimmed tail so the caller/UI
  *  gets a concrete reason instead of a silent null URL. */
-function tunnelFailure(tunnels: TunnelManager, name: string): { error: string } {
+function tunnelFailure(
+  tunnels: TunnelManager,
+  name: string,
+): { error: string; kind?: string; hint?: string; retryAfterSec?: number } {
   const info = tunnels.get(name);
   if (!info) return { error: `tunnel '${name}' not found` };
-  const tail = (info.lastOutput ?? "").trim().slice(-500);
-  if (info.error && tail) return { error: `${info.error} — ${tail}` };
-  if (info.error) return { error: info.error };
-  if (tail) return { error: tail };
-  return { error: info.running ? `tunnel '${name}' running but produced no URL` : `tunnel '${name}' produced no URL` };
+  const full = (info.lastOutput ?? "").trim();
+  const tail = full.slice(-500);
+  const cls = classifyTunnelFailure(full);
+  const raw = info.error && tail ? `${info.error} — ${tail}` : info.error || tail
+    || (info.running ? `tunnel '${name}' running but produced no URL` : `tunnel '${name}' produced no URL`);
+  if (cls.kind === "other") return { error: raw };
+  // Actionable failures lead with the sentence; the provider log stays available after it.
+  const head = cls.hint ?? cls.kind;
+  return { error: `${head}${tail ? `\n\n[provider log]\n${tail}` : ""}`, kind: cls.kind, hint: cls.hint, retryAfterSec: cls.retryAfterSec };
 }
 
 async function waitForUrl(tunnels: TunnelManager, name: string, timeoutMs: number): Promise<string | null> {

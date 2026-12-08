@@ -75,6 +75,9 @@ const RUST_TARGET: Record<string, string> = {
 };
 
 export interface DownloadSpec {
+  /** Exact URL per `<platform>_<arch>` for downloads that have no single template
+     *  (e.g. natapp: per-platform paths AND the token has to be in the URL). */
+  urls?: Record<string, string>;
   /** Official URL template: {version} {platform} {arch} {ext} {exe} are
    *  substituted ({arch} = amd64/arm64/386… per platform,
    *  {ext} = exts.posix|win default tgz|zip, {exe} = .exe on win32). */
@@ -140,6 +143,9 @@ export interface ToolRegistryOptions {
   /** Allow on-demand downloads when a tool is missing (default true). When
    *  false, missing tools throw instead of auto-installing. */
   allowToolDownload?: boolean;
+  /** Values substituted into {placeholders} in download URLs — natapp needs the
+   *  operator's authtoken to download at all (`...?key=6561&authtoken={token}`). */
+  toolVars?: Record<string, string>;
   /** Download timeout per attempt (ms). */
   downloadTimeoutMs?: number;
 }
@@ -169,12 +175,23 @@ export function candidateUrls(
         "{ext}",
         isWin ? (spec.exts?.win ?? "zip") : (spec.exts?.posix ?? "tgz"),
       )
-      .replaceAll("{exe}", isWin ? ".exe" : "");
+      .replaceAll("{exe}", isWin ? ".exe" : "")
+      .replaceAll("{token}", vars.token ?? "")
+      .replaceAll("{key}", vars.key ?? "6561");
 
+  const vars = opts.toolVars ?? {};
+  const platformUrl = spec.urls?.[`${platform()}_${arch()}`] ?? spec.urls?.[`${platform()}_${ARCH_ALIAS[arch()] ?? arch()}`];
+  const officialTemplate = platformUrl ?? spec.official;
+  const needsToken = /\{token\}/.test(officialTemplate) || (spec.mirrors ?? []).some((m) => /\{token\}/.test(m));
+  if (needsToken && !vars.token) {
+    throw new ToolError(
+      `${def.name}: downloading it requires an authtoken — pass one (e.g. --tunnel-set token=… ) or install it manually`,
+    );
+  }
   const configured = opts.toolMirrors?.[def.name] ?? opts.toolMirrors?.default;
   const mirrors = configured ?? spec.mirrors ?? [];
 
-  const official = { url: fill(spec.official), kind: spec.kind, label: "official" };
+  const official = officialTemplate ? { url: fill(officialTemplate), kind: spec.kind, label: "official" } : null;
   const mirrorUrls = mirrors.map((m, i) => {
     // three mirror forms:
     //   1. "{official}" placeholder → ghproxy-style prefix wrapping
@@ -188,14 +205,15 @@ export function candidateUrls(
       m.includes("{ext}") ||
       m.includes("{exe}");
     const url = isTemplate
-      ? m.replaceAll("{official}", spec.official)
+      ? m.replaceAll("{official}", officialTemplate)
       : m.endsWith("/")
         ? `${m}${spec.official}`
         : `${m}/${spec.official}`;
     return { url: fill(url), kind: spec.kind, label: `mirror#${i + 1}` };
   });
 
-  return opts.preferMirrors ? [...mirrorUrls, official] : [official, ...mirrorUrls];
+  const ordered = opts.preferMirrors ? [...mirrorUrls, official] : [official, ...mirrorUrls];
+  return ordered.filter((u): u is { url: string; kind: ToolKind; label: string } => !!u);
 }
 
 function platformSupported(def: ToolDef): boolean {
@@ -831,14 +849,28 @@ export const TOOLS: Record<string, ToolDef> = {
     verifyArgs: ["-V"],
   },
   natapp: {
-    // natapp: China-friendly tunneling (natapp.cn). The free tier gives a random domain (natappfree.cc),
-    // VIP binds custom domains. **No public direct link** — the client is distributed through the official install script
-    // (https://natapp.cn/get.sh?authtoken=<token>, which needs a token after signup), so
-    // automatic download is skipped; resolution goes PATH / toolPaths.natapp / cache, and tunnels.ts
-    // prints the official installation command when it is missing.
+    // natapp (natapp.cn): the client has no public unauthenticated link — the official
+    // install scripts bake the operator's authtoken into the download URL
+    // (`?key=6561&authtoken=<token>`). Verified against get.sh/get.ps1 v3.0.6.
     name: "natapp",
+    version: "3.0.6",
     platforms: ["linux", "darwin", "win32"],
-    download: { official: "", kind: "binary" },
+    download: {
+      official: "http://download.natapp.cn/assets/downloads/clients/3_0_6/natapp_{platform}_{arch}/natapp?key={key}&authtoken={token}",
+      urls: {
+        // Windows ships a zip whose name carries the version
+        "win32_x64": "http://download.natapp.cn/assets/downloads/clients/3_0_6/natapp_windows_amd64_3_0_6.zip?key={key}&authtoken={token}",
+        "win32_ia32": "http://download.natapp.cn/assets/downloads/clients/3_0_6/natapp_windows_386_3_0_6.zip?key={key}&authtoken={token}",
+        "darwin_x64": "http://download.natapp.cn/assets/downloads/clients/3_0_6/natapp_darwin_amd64/natapp?key={key}&authtoken={token}",
+        "darwin_arm64": "http://download.natapp.cn/assets/downloads/clients/3_0_6/natapp_darwin_arm64/natapp?key={key}&authtoken={token}",
+        "linux_ia32": "http://download.natapp.cn/assets/downloads/clients/3_0_6/natapp_linux_386/natapp?key={key}&authtoken={token}",
+        "linux_x64": "http://download.natapp.cn/assets/downloads/clients/3_0_6/natapp_linux_amd64/natapp?key={key}&authtoken={token}",
+        "linux_arm": "http://download.natapp.cn/assets/downloads/clients/3_0_6/natapp_linux_arm/natapp?key={key}&authtoken={token}",
+        "linux_arm64": "http://download.natapp.cn/assets/downloads/clients/3_0_6/natapp_linux_arm64/natapp?key={key}&authtoken={token}",
+      },
+      kind: "binary",
+      binPath: "natapp",
+    },
   },
   "oauth2-proxy": {
     name: "oauth2-proxy",

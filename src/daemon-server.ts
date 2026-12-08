@@ -75,10 +75,10 @@ const persistTunnels = () => {
 };
 const tunnels = new TunnelManager({
   cacheDir,
-  resolveTool: async (name: string) => {
+  resolveTool: async (name: string, vars?: Record<string, string>) => {
     const def = TOOLS[name];
     if (!def) throw new Error(`unknown tool: ${name}`);
-    return ensureTool(def, { cacheDir, allowToolDownload: toolAllowDownload });
+    return ensureTool(def, { cacheDir, allowToolDownload: toolAllowDownload, toolVars: vars });
   },
   onEvent: () => persistTunnels(),
 });
@@ -686,11 +686,11 @@ const methods = new Map<string, Handler>([
       return exposeFlow(o.port, o, {
         configDir,
         cacheDir,
-        resolveTool: async (name: string) => {
+        resolveTool: async (name: string, vars?: Record<string, string>) => {
           const def = TOOLS[name];
           if (!def) throw new Error(`unknown tool: ${name}`);
           // per-expose param > daemon default (env > config-file fallback)
-          return ensureTool(def, { cacheDir, toolPaths: o.toolPaths, allowToolDownload: o.allowToolDownload ?? toolAllowDownload });
+          return ensureTool(def, { cacheDir, toolPaths: o.toolPaths, allowToolDownload: o.allowToolDownload ?? toolAllowDownload, toolVars: vars });
         },
         internal,
         tunnels,
@@ -1128,10 +1128,10 @@ async function listen(): Promise<{ path: string; secret?: string }> {
 const authRegistry = new AuthRegistry({
   configDir,
   cacheDir,
-  resolveTool: async (name: string) => {
+  resolveTool: async (name: string, vars?: Record<string, string>) => {
     const def = TOOLS[name];
     if (!def) throw new Error(`unknown tool: ${name}`);
-    return ensureTool(def, { cacheDir, allowToolDownload: toolAllowDownload });
+    return ensureTool(def, { cacheDir, allowToolDownload: toolAllowDownload, toolVars: vars });
   },
   registerInternal: (role, port) =>
     internal.register(role, { port, pid: 0, process: role, cmdline: role, addresses: ["127.0.0.1"] }),
@@ -1271,10 +1271,10 @@ for (const rec of exposeRegistry.values()) {
       }, {
         configDir,
         cacheDir,
-        resolveTool: async (name: string) => {
+        resolveTool: async (name: string, vars?: Record<string, string>) => {
           const def = TOOLS[name];
           if (!def) throw new Error(`unknown tool: ${name}`);
-          return ensureTool(def, { cacheDir, toolPaths: undefined, allowToolDownload: toolAllowDownload });
+          return ensureTool(def, { cacheDir, toolPaths: undefined, allowToolDownload: toolAllowDownload, toolVars: vars });
         },
         internal,
         tunnels,

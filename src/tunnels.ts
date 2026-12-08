@@ -163,7 +163,8 @@ export interface TunnelPersistedState {
 export interface TunnelManagerOptions {
   cacheDir: string;
   /** Resolve a tool binary (PATH > cache > download). */
-  resolveTool: (name: string) => Promise<string>;
+  /** vars carries per-tunnel download values (natapp's authtoken is part of its URL). */
+  resolveTool: (name: string, vars?: Record<string, string>) => Promise<string>;
   /** Extra env for tunnel processes (e.g. NGROK_AUTHTOKEN). */
   env?: Record<string, string>;
   log?: (line: string) => void;
@@ -176,6 +177,10 @@ export interface TunnelManagerOptions {
    *  can inject a small value so the URL appears within seconds. */
   sshUrlSynthDelayMs?: number;
 }
+
+/* Output patterns that invalidate an already-announced tunnel URL. */
+const FATAL_TUNNEL_RE =
+  /already_registered|已有相同隧道正在运行|status=error[^\n]*fatal=true|ERR_NGROK_4018|ERR_NGROK_105|Error unmarshaling QuickTunnel response|authtoken[^\n]{0,12}(?:错误|invalid|不正确)/i;
 
 const OUTPUT_LIMIT = 8192;
 
@@ -526,6 +531,17 @@ export class TunnelManager {
         s.url = url;
         this.#opts.onEvent?.({ type: "url", name, url });
       }
+      // A URL printed early is not a promise: natapp says "already_registered" (the same
+      // tunnel is held elsewhere) and cloudflared aborts on a rate limit AFTER logging a
+      // hostname. Keeping the URL then reports a dead address as success.
+      const recent = s.output.slice(-1200);
+      const fatal = recent.match(FATAL_TUNNEL_RE);
+      if (fatal && s.url) {
+        s.url = null;
+        s.error = `provider aborted: ${fatal[0].trim().slice(0, 160)}`;
+        this.#opts.onEvent?.({ type: "url", name, url: null });
+        this.#opts.onEvent?.({ type: "error", name, error: s.error });
+      }
     };
     child.stdout?.on("data", append);
     child.stderr?.on("data", append);
@@ -603,8 +619,8 @@ export class TunnelManager {
   }
 
   async #build(cfg: TunnelConfig): Promise<SpawnSpec> {
-    const tool = async (name: string) => {
-      const p = await this.#opts.resolveTool(name);
+    const tool = async (name: string, vars?: Record<string, string>) => {
+      const p = await this.#opts.resolveTool(name, vars);
       if (!p) throw new Error(`tunnel '${cfg.name}': tool ${name} not found`);
       return p;
     };
@@ -674,25 +690,31 @@ export class TunnelManager {
         return { bin, args };
       }
       case "natapp": {
-        // natapp China-friendly tunneling: -authtoken auth, -weburl local port.
-        // The free tier prints a random natappfree.cc domain; VIP adds -server to bind a custom domain.
-        // The client has no public direct link (distributed by the official get.sh install script); print the install command when missing.
+        // natapp (natapp.cn): the client accepts ONLY -authtoken/-config/-log/-loglevel.
+        // The local port and the domain are configured on natapp.cn for that tunnel —
+        // there is no local flag for either (verified against natapp 3.0.6 -h). Passing
+        // the invented -weburl/-server made it print its usage and exit 2.
+        const natappToken = cfg.token ?? process.env.SERVICE_TUNNELS_NATAPP_TOKEN;
         let bin: string;
         try {
-          bin = await tool("natapp");
-        } catch {
+          // The CDN url carries the authtoken, so the download needs it too.
+          bin = await tool("natapp", natappToken ? { token: natappToken } : undefined);
+        } catch (err) {
+          // A real download failure must not be reported as "not installed".
+          const msg = err instanceof Error ? err.message : String(err);
+          if (/requires an authtoken|all download sources failed|failed verification|quarantined/i.test(msg)) throw err;
           throw new Error(
-            `tunnel '${cfg.name}': natapp client is not installed. Install it: sign up at https://natapp.cn then run ` +
-              `curl -fsSL 'https://natapp.cn/get.sh?authtoken=<your-token>' | bash (Linux/macOS) ` +
-              `or the get.ps1 download on the website (Windows); or point toolPaths.natapp at a path`,
+            `tunnel '${cfg.name}': natapp client is not installed. Provide an authtoken so it can be downloaded ` +
+              `(the CDN link is token-gated), or run ` +
+              `curl -fsSL 'https://natapp.cn/get.sh?authtoken=<token>' | sh (Linux/macOS) / get.ps1 (Windows); ` +
+              `or point toolPaths.natapp at a path`,
           );
         }
-        const token = cfg.token ?? process.env.SERVICE_TUNNELS_NATAPP_TOKEN;
+        const token = natappToken;
         if (!token) {
           throw new Error(`tunnel '${cfg.name}': natapp requires token (authtoken, get one at https://natapp.cn)`);
         }
-        const args = [`-authtoken=${token}`, `-weburl=${target}`];
-        if (cfg.server) args.push(`-server=${cfg.server}`);
+        const args = [`-authtoken=${token}`, "-log=stdout"];
         args.push(...(cfg.args ?? []));
         return { bin, args };
       }
