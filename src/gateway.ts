@@ -2,7 +2,7 @@ import { spawn, execFileSync, type ChildProcess } from "child_process";
 import { createHash } from "crypto";
 import { loginFabScript, loginFabFile, FAB_JS_PATH } from "./user-fab.ts";
 import { existsSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "fs";
-import { join } from "path";
+import { join, dirname } from "path";
 import { roleEnv } from "./marker.ts";
 import { validateSetupEntry } from "./auth-provider.ts";
 import { bracketHost, hostnameOnly, unbracketHost } from "./net-utils.ts";
@@ -707,6 +707,20 @@ export class GatewayController {
       if (!existsSync(bin)) throw new Error(`nginx binary not found: ${bin}`);
       return bin;
     }
+    if (process.platform === "win32") {
+      // PATH first (where.exe knows PATHEXT), then the tool cache populated by
+      // \`st tools download nginx\` (whole-directory layout: nginx.exe + conf/ + html/).
+      try {
+        const out = execFileSync("where.exe", ["nginx"], { encoding: "utf8" });
+        const hit = out.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)[0];
+        if (hit && existsSync(hit)) return hit;
+      } catch { /* not on PATH */ }
+      const cached = this.#opts.cacheDir ? join(this.#opts.cacheDir, "bin", "nginx", "nginx.exe") : "";
+      if (cached && existsSync(cached)) return cached;
+      throw new Error(
+        "nginx not found on Windows. Run: st tools download nginx  (or provide toolPaths.nginx / gateway --nginx-bin)",
+      );
+    }
     const candidates = ["nginx", "/usr/sbin/nginx", "/usr/local/sbin/nginx", "/opt/homebrew/sbin/nginx"];
     for (const c of candidates) {
       try {
@@ -721,7 +735,7 @@ export class GatewayController {
       }
     }
     throw new Error(
-      "nginx not found (checked PATH and /usr/sbin). Install it (apt install nginx) or provide a path via toolPaths.nginx / gateway --nginx-bin.",
+      "nginx not found (checked PATH and /usr/sbin). Install it with your package manager (apt install nginx / brew install nginx) or provide a path via toolPaths.nginx / gateway --nginx-bin.",
     );
   }
 
@@ -949,7 +963,7 @@ export class GatewayController {
       try { if (alive(old.pid)) old.kill("SIGKILL"); } catch {}
     }
     // spawn fresh (same as start())
-    const child = spawn(bin, ["-c", confPath], {
+    const child = spawn(bin, process.platform === "win32" ? ["-p", dirname(bin), "-c", confPath] : ["-c", confPath], {
       env: { ...process.env, ...roleEnv("nginx") },
       stdio: ["ignore", "ignore", "ignore"],
     });
@@ -985,7 +999,7 @@ export class GatewayController {
     // stdio MUST be "ignore" (not pipes): with `daemon off` + pipe stdio the
     // nginx worker doesn't serve requests (Empty reply). nginx stderr goes to
     // its own error.log in the config.
-    const child = spawn(bin, ["-c", confPath], {
+    const child = spawn(bin, process.platform === "win32" ? ["-p", dirname(bin), "-c", confPath] : ["-c", confPath], {
       env: { ...process.env, ...roleEnv("nginx") },
       stdio: ["ignore", "ignore", "ignore"],
     });

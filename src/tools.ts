@@ -12,6 +12,7 @@ import {
   openSync,
   readSync,
   closeSync,
+  cpSync,
 } from "fs";
 import { createRequire } from "module";
 import { execFileSync, spawnSync } from "child_process";
@@ -95,6 +96,10 @@ export interface ToolDef {
   version?: string;
   platforms: NodeJS.Platform[];
   download: DownloadSpec;
+  /** Whole-directory tool: extract the archive into `<cache>/bin/<name>/` and return
+   *  the executable inside it. nginx needs conf/ html/ logs/ next to nginx.exe, so a
+   *  single-file copy is not enough. */
+  asDir?: boolean;
   /** npm package (kind "npm"). */
   npmPackage?: string;
   /** Registry override (default npmmirror for CN). */
@@ -406,6 +411,18 @@ export async function extractArchive(
     } else {
       extractInto(archive, work, kind);
     }
+    if (def.asDir) {
+      // whole-directory tool: materialise <destDir>/<name>/ from the (stripped) tree
+      const dest = join(destDir, def.name);
+      rmSync(dest, { recursive: true, force: true });
+      mkdirSync(dest, { recursive: true });
+      const srcDir = strip > 0 ? join(work, readdirSync(work)[0] ?? "") : work;
+      cpSync(srcDir, dest, { recursive: true });
+      const binName = def.download.binPath ?? def.name;
+      const exePath = join(dest, isWin ? binName + ".exe" : binName);
+      if (!existsSync(exePath)) throw new ToolError(def.name + ": executable " + binName + " missing after extracting " + archive);
+      return exePath;
+    }
     // strip leading components by moving the (single) top-level dir's contents up
     if (kind !== "binary" && strip > 0) {
       const top = readdirSync(work)[0];
@@ -715,6 +732,25 @@ export const TOOLS: Record<string, ToolDef> = {
       exts: { posix: "tar.gz", win: "zip" },
       binPath: "frpc",
     },
+    verifyArgs: ["-v"],
+  },
+  nginx: {
+    name: "nginx",
+    version: "1.27.4",
+    // Windows ships a zip we can run as-is; on POSIX the distro/brew package owns
+    // paths, service units and modules, so downloading a second copy is wrong.
+    platforms: ["win32"],
+    download: {
+      official: "https://nginx.org/download/nginx-{version}.zip",
+      mirrors: [
+        "https://gitee.com/justdb-mirrors/downloads/raw/master/nginx/nginx-{version}.zip",
+        "https://mirrors.huaweicloud.com/nginx/nginx-{version}.zip",
+      ],
+      kind: "zip",
+      strip: 1,
+      binPath: "nginx",
+    },
+    asDir: true,
     verifyArgs: ["-v"],
   },
   cloudflared: {
