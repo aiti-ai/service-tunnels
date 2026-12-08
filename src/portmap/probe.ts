@@ -57,7 +57,7 @@ export function defaultGateway(): string | null {
     // the default route out of `route PRINT 0.0.0.0` instead.
     if (process.platform === "win32") {
       const out = execFileSync("route", ["PRINT", "0.0.0.0"], { timeout: 3000 }).toString();
-      // "          0.0.0.0          0.0.0.0        192.168.1.1        192.168.1.10     25"
+      // "          0.0.0.0          0.0.0.0      203.0.113.1      203.0.113.10     25"
       const m = /^\s*0\.0\.0\.0\s+0\.0\.0\.0\s+(\d{1,3}(?:\.\d{1,3}){3})/m.exec(out);
       return m?.[1] ?? null;
     }
