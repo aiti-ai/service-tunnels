@@ -86,7 +86,7 @@
     "@types/node": "^26.1.2",
     "esbuild": "^0.28.2",
     "justget": "^0.2.2",
-    "typescript": "^5.8.3",
+    "typescript": "^7.0.0",
     "@aiti-ai/ddns-mocks": "^0.1.0"
   },
   "main": "./dist/index.js",
