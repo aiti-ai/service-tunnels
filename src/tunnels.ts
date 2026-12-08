@@ -329,7 +329,17 @@ export class TunnelManager {
   add(cfg: TunnelConfig): void {
     const existing = this.#states.get(cfg.name);
     if (existing) {
+      // Same default name is reused for every provider on a port (expose-<port>).
+      // Keeping the old output meant a failure message from the PREVIOUS provider
+      // was reported for the new one (bore showed serveo's "Untrusted API request").
+      const changed = existing.cfg.type !== cfg.type
+        || JSON.stringify(existing.cfg.args ?? []) !== JSON.stringify(cfg.args ?? [])
+        || existing.cfg.server !== cfg.server
+        || existing.cfg.host !== cfg.host
+        || existing.cfg.domain !== cfg.domain
+        || existing.cfg.token !== cfg.token;
       existing.cfg = cfg;
+      if (changed) { existing.output = ""; existing.url = null; }
     } else {
       this.#states.set(cfg.name, { cfg, child: null, output: "", url: null });
     }
