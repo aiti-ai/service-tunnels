@@ -52,6 +52,38 @@ function parseArgs(argv) {
 
 // best-effort service-tunnels expose (plan §3.9 M1 proxy); M2/M3 matrix validated in
 // batch E (tunnel=ngrok credential-gated, portmap UPnP-dependent) - refined in Part 3 M3
+/** Extract the first COMPLETE JSON object from a stream buffer.
+ *  `st expose` stays alive while the tunnel is up (it is the tunnel's parent), so the
+ *  answer cannot be read by waiting for the process to exit: the JSON is written once,
+ *  early, and the process keeps running. Returns null while the object is incomplete.
+ *  Brace matching respects strings and escapes, so a "}" inside an error message or a
+ *  URL does not end the object early. */
+function takeFirstJson(buf) {
+  const start = buf.indexOf("{");
+  if (start === -1) return null;
+  let depth = 0;
+  let inStr = false;
+  let esc = false;
+  for (let i = start; i < buf.length; i++) {
+    const c = buf[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (c === "\\") esc = true;
+      else if (c === '"') inStr = false;
+      continue;
+    }
+    if (c === '"') { inStr = true; continue; }
+    if (c === "{") depth++;
+    else if (c === "}") {
+      depth--;
+      if (depth === 0) {
+        try { return { json: JSON.parse(buf.slice(start, i + 1)), end: i + 1 }; } catch { return null; }
+      }
+    }
+  }
+  return null;
+}
+
 async function runExpose(port, cfg, log, stEntry, mode, targetUrls, tunnelSets) {
   const exposeCfg = (cfg.assistant && cfg.assistant.expose) || {};
   const urls = targetUrls || [];
@@ -121,7 +153,10 @@ async function runExpose(port, cfg, log, stEntry, mode, targetUrls, tunnelSets) 
       return { urls, cleanup: null };
     }
   }
-  const args = baseArgs || ["expose"];
+  // `[]` is truthy: when the CLI was found through `which sts|service-tunnels` the
+  // subcommand was never added to baseArgs, so `[...[], port, "--mode", …]` dropped
+  // `expose` entirely and the CLI answered with usage text (silently, no URL).
+  const args = baseArgs && baseArgs.length ? baseArgs : ["expose"];
   try {
     const { spawn } = require("child_process");
     const exposeArgs = [...args, String(port), "--mode", modeArg];
@@ -142,17 +177,18 @@ async function runExpose(port, cfg, log, stEntry, mode, targetUrls, tunnelSets) 
     const emit = (u) => {
       if (u && !urls.some((x) => x.url === u)) { urls.push({ kind: "proxy", url: u }); log.log("ok", `expose URL: ${u}`); }
     };
+    let jsonSeen = false;
     /** One JSON object per invocation {url, error, kind, retryAfterSec, …} — authoritative.
-     *  Returns false when the buffer is not JSON at all (older st / human-printing custom
-     *  expose command), so the caller can fall back to scanning for a URL. */
+     *  `expose` keeps running while the tunnel is up, so this is evaluated on every chunk
+     *  (the object is complete long before the process exits). */
     const consumeJson = (text) => {
-      const at = text.indexOf("{");
-      if (at === -1) return false;
-      let parsed;
-      try { parsed = JSON.parse(text.slice(at)); } catch { return false; }
-      if (!parsed || typeof parsed !== "object") return false;
+      const taken = takeFirstJson(text);
+      if (!taken) return false;
+      if (jsonSeen) return true;
+      jsonSeen = true;
+      const parsed = taken.json;
       if (parsed.url) { emit(String(parsed.url)); return true; }
-      // Failure: name the class first (it is what the operator can act on), then the log.
+      // Failure: name the class first (that is what the operator can act on), then the log.
       const [headRaw, logRaw] = String(parsed.error || "").split("[provider log]");
       const head = (headRaw || "").trim();
       const kind = parsed.kind
@@ -164,18 +200,17 @@ async function runExpose(port, cfg, log, stEntry, mode, targetUrls, tunnelSets) 
     };
     child.stdout.on("data", (d) => {
       buf += d;
+      consumeJson(buf);
       if (buf.length > 65536) buf = buf.slice(-8192);
     });
-    // Decide once the process is done: the JSON answer is written in a single
-    // jsonOut() call right before exit, so parsing partial data only misfires.
+    // Fallback for an older st (plain "URL: …" line) or a custom expose command that
+    // prints human text: scan once the process is gone.
     child.on("close", () => {
-      if (consumeJson(buf)) return;
-      // Fallback: an older st (plain "URL: …" line) or a custom expose command.
-      const text = buf.replace(/"[^"]*"/g, " "); // drop JSON strings so error text can't match
+      if (consumeJson(buf) || jsonSeen) return;
+      const text = buf.replace(/"[^"]*"/g, " ");
+      if (/error|failed|rejected/i.test(text)) return;
       for (const m of buf.matchAll(/https?:\/\/[^\s"']+/g)) {
-        const u = m[0].replace(/[),.]+$/, "");
-        if (/error|failed|rejected/i.test(text)) break;
-        emit(u);
+        emit(m[0].replace(/[),.]+$/, ""));
       }
     });
     child.stderr.on("data", (d) => log.log("warn", `expose: ${String(d).trim().slice(0, 200)}`));

@@ -264,13 +264,14 @@ Once forbidden:
 ## Documentation
 
 > Public design/architecture documents under `docs/` are written in Chinese; [`docs/i18n.md`](docs/i18n.md) states the
-> language policy in English (English defaults, zh catalog, language selection).
+> language policy in English (English defaults, zh catalog, language selection). The three user-facing references
+> below exist in English and Chinese (`*.zh-CN.md`) and cross-link to each other.
 
 **Reference**
 
-- [`docs/api.md`](docs/api.md) — library API
-- [`docs/cli.md`](docs/cli.md) — CLI reference
-- [`docs/config.md`](docs/config.md) — configuration and directory layout
+- [`docs/api.md`](docs/api.md) — library API · [中文](docs/api.zh-CN.md)
+- [`docs/cli.md`](docs/cli.md) — CLI reference · [中文](docs/cli.zh-CN.md)
+- [`docs/config.md`](docs/config.md) — configuration and directory layout · [中文](docs/config.zh-CN.md)
 - [`docs/adaptation-kit.md`](docs/adaptation-kit.md) — integration kit: CLI / library / daemon IPC protocol / env hooks + frozen schema contract
 - [`docs/auth-provider.md`](docs/auth-provider.md) — guide to writing an AuthProvider (self-describing fields / example / checklist)
 

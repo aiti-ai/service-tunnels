@@ -25,7 +25,7 @@ service-tunnels <command>
 service-tunnels daemon start [--foreground]   # 后台常驻；前台便于调试/容器
 service-tunnels daemon stop
 service-tunnels daemon status
-service-tunnels daemon logs [--tail 100]
+service-tunnels daemon logs                     # 打印 daemon 日志文件路径
 service-tunnels daemon call <method> [--params <json>]   # 任意 daemon RPC
 ```
 
@@ -112,7 +112,7 @@ service-tunnels expose status
 ### oauth2 变体（`--auth oauth2-<变体>`）
 
 基于 oauth2-proxy 的声明式 provider 变体——端点/scope 由变体定义固定，凭据放在
-`config.json`（`auth.oauth2.variants`），页面表单自动预填，暴露时零输入：
+`service-tunnels.json`（`auth.oauth2.variants`），页面表单自动预填，暴露时零输入：
 
 ```
 service-tunnels expose 5173 --auth oauth2-github   # 端点/scope 固定；凭据来自配置档

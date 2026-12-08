@@ -133,7 +133,7 @@ interface OAuth2VariantDef {
   表单 flag 字段（`org → github-org`、`gitlabUrl → gitlab-url`、
   `azureTenant → azure-tenant`）；
 - `validate()`：变体路径缺必填（表单 required 且未携带）→ 报
-  `oauth2-github: missing clientSecret — set config.json auth.oauth2 or pass clientSecret`；
+  `oauth2-github: missing clientSecret — set service-tunnels.json auth.oauth2.variants.oauth2-github.clientSecret or pass clientSecret`；
 - 配置注入防护不变：所有写进 TOML 的值先过 `validateOidcUrl/Secret`
   （控制字符拒绝）再 `tomlEscape`；
 - `setupConfig()` 设置页带上变体 label/issuer。

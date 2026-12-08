@@ -264,13 +264,14 @@ config path | show | get <key> | set <key> <value>   # base-domain / proxy-port 
 ## 文档
 
 > `docs/` 下为公开的设计/架构文档（中文）；[`docs/i18n.md`](docs/i18n.md) 以英文说明多语规则
-> （英文默认 + zh 语言包 + 语言选择）。
+> （英文默认 + zh 语言包 + 语言选择）。下面三份面向使用者的参考文档同时提供英文主文档与
+> `*.zh-CN.md` 中文镜像，三者相互引用。
 
 **参考**
 
-- [`docs/api.md`](docs/api.md) — 库 API
-- [`docs/cli.md`](docs/cli.md) — CLI 参考
-- [`docs/config.md`](docs/config.md) — 配置与目录规范
+- [`docs/api.md`](docs/api.md)（[中文](docs/api.zh-CN.md)） — 库 API
+- [`docs/cli.md`](docs/cli.md)（[中文](docs/cli.zh-CN.md)） — CLI 参考
+- [`docs/config.md`](docs/config.md)（[中文](docs/config.zh-CN.md)） — 配置与目录规范
 - [`docs/adaptation-kit.md`](docs/adaptation-kit.md) — 适配套件：CLI / 库 / daemon IPC 协议 / env 扩展点 + 冻结 schema 契约
 - [`docs/auth-provider.md`](docs/auth-provider.md) — 编写 AuthProvider 指南（自描述字段 / 示例 / 检查清单）
 

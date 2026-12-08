@@ -284,7 +284,7 @@ export function yamlEscape(s: string): string {
 }
 
 /** Validate the oauth2-proxy oidc option block (schema-driven provider
- *  params + config.json auth.oidc). Throws on anything that would break the
+ *  params + service-tunnels.json auth.oidc). Throws on anything that would break the
  *  generated TOML config or alter its structure. */
 export function validateOidcOptions(oidc: {
   issuerUrl?: unknown;

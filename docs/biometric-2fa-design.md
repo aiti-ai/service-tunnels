@@ -299,8 +299,9 @@ v1 选**客户端提取**：隐私好、服务端零运行时依赖、契合项�
   - unpkg：`https://unpkg.com/@vladmandic/face-api@1.7.15/{dist|model}/{file}`
   - 注：registry.npmmirror.com 的 unpkg 文件 CDN 对本包 403（不在
     cnpm/unpkg-white-list 白名单），不可用。
-  上传/更新脚本：`scripts/mirror-face-models-to-gitee.sh`（幂等：README +
-  manifest 进 master，7 个资产挂 release）。
+  上传/更新方式：Gitee API 幂等上传（README + manifest 进 master，7 个资产挂
+  release）——一次性脚本 `mirror-face-models-to-gitee.sh` 已随调试脚本清理移除，
+  资产已上传固定，仅在升级 face-api 版本时按同一流程重做。
 - portal 生成脚本增静态资源路由：`{basePath}/assets/*` → 白名单文件名映射
   （`face-api.js` + 三个模型各 2 个固定文件名），**路径严格白名单校验**
   （防穿越；只允许清单内文件）。
@@ -490,7 +491,7 @@ POST {basePath}/login/2fa（method=voice）    { nonce, vector }（同 face 混�
 ### 12.5 配置与 CLI
 
 ```jsonc
-// portal provider opts（config.json auth.provider=="portal" 时）
+// portal provider opts（站点 providerParams；凭据预填走 service-tunnels.json auth）
 { "portal": {
     "biometrics": true,                    // true=全部 | ["face"] | ["voice"]
     "biometricThresholds": { "face": 0.6, "voice": 0.90 },
@@ -577,6 +578,6 @@ nonce 挑战与活体、免模板存储。优势显著，但：
   免复验、过期直跳 2FA 步骤页（免密码）。
 - **人脸阈值默认 0.6**（dlib/face-api 官方推荐；L2 距离越小越严，
   0.55 是收紧档不是放松档）。
-- **资产镜像**：Gitee 自有仓库 `justdb-mirrors/face-models`（§7.5，
-  上传脚本 `scripts/mirror-face-models-to-gitee.sh`），jsdelivr/unpkg 作
-  官方源，npmmirror 文件 CDN 不可用（白名单）。
+- **资产镜像**：Gitee 自有仓库 `justdb-mirrors/face-models`（§7.5，一次性
+  Gitee API 上传，脚本已移除），jsdelivr/unpkg 作官方源，npmmirror 文件 CDN
+  不可用（白名单）。

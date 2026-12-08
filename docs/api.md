@@ -37,15 +37,37 @@ roaming/local app-data on Windows). Details: [configuration reference §1](confi
 ```ts
 const st = createServiceTunnels({
   /** Fixed configuration directory (operator-editable, 0600 files). */
-  configDir?: string,
+  configDir: "...",
   /** Cache directory: downloads, generated artifacts, runtime state. */
-  cacheDir?: string,
-  /** Marker prefix stamped on child-process environments (default "service-tunnels"). */
+  cacheDir: "...",
+  /** Child-process env marker prefix (default "service-tunnels"). */
   marker?: string,
-  /** Log level: "debug" shows raw tunnel output. */
-  logLevel?: "info" | "debug",
-  /** Inject custom auth providers (factory → type, de-duplicated by type). */
+  /** Generic response-injection hook before `</head>` in text/html proxy responses. */
+  transformResponse?: (info: {port:number;url:string;method:string}) => string | {html:string; position?:"head"|"prepend"} | null,
+  /** Nginx-gateway static injection (tunnel edge path where the Node proxy never passes). */
+  inject?: string | GatewayInject,
+  /** Auth provider plugins (factory → type, de-duplicated by type). */
   authPlugins?: AuthProviderFactory[],
+  /** Explicit tool paths `{tool: path}`; beats PATH and cache. */
+  toolPaths?: Record<string,string>,
+  /** Per-tool China mirror templates (see config.md §3). */
+  toolMirrors?: Record<string,string[]>,
+  /** Try mirrors before official sources (CN networks). */
+  preferMirrors?: boolean,
+  /** Allow on-demand tool downloads (default true). */
+  allowToolDownload?: boolean,
+  /** Spawn a parent-death guardian (default true). */
+  guardian?: boolean,
+  /** Node binary used for spawning daemon/guardian/portal scripts. */
+  nodePath?: string,
+  /** User's wildcard-DNS base domain; portal+authelia login paths merge under deployBasePath. */
+  baseDomain?: string,
+  /** Additional base domains served as proxy suffixes (primary first). */
+  baseDomains?: string[],
+  /** Embedder deploy base path (e.g. "/dev"); app paths stripped before forwarding. */
+  deployBasePath?: string,
+  /** Forbid unauthenticated exposure ("none"); any false layer is sticky. */
+  allowAuthNone?: boolean,
   /** Connect to an existing daemon instead of managing helpers in-process. */
   connectDaemon?: string,
 });
@@ -139,6 +161,56 @@ failures return a generic 401; constant-time scrypt checks even for unknown user
 Portal TOTP 2FA: `auth totp enroll <name>` returns base32 secret + otpauth URL; enrolled
 users get a second 6-digit step after password validation (±1 time window); TOTP ticket is
 5 min TTL and isolated from session-cookie signatures.
+
+Provider registry and host registration:
+
+```ts
+providers: {
+  list(): AuthProviderInfo[];                    // {type, capabilities, running}
+  register(factory: AuthProviderFactory): void;   // plugin injection (npm/local provider)
+  unregister(type: string): void;
+}
+setDefault(type: string): Promise<void>;          // global default provider
+defaultProvider(): string;                        // highest-priority *usable* provider right now
+providerOrder(): string[];                        // UI recommendation order
+noneAllowed(): boolean;                           // is unauthenticated expose allowed here?
+
+// dynamic host registration for the current provider
+register(host: string, policy?: AuthPolicy): Promise<void>
+unregister(host: string): Promise<void>
+list(): Promise<{host: string; policy: string}[]>
+```
+
+Users, 2FA and tokens (all site-scoped, `default` when omitted):
+
+```ts
+setDisplayName(name, displayName, provider?, site?): Promise<string[]>   // password/TOTP untouched
+totpProviders(): string[]                                     // providers with TOTP management
+totpEnroll(name, provider?, site?, label?): Promise<{secret, otpauthUrl, label}>
+totpDefaultLabel(name, provider?, site?): Promise<{label}>     // "<name>@<host>"
+totpActivate(name, code, provider?, site?): Promise<{activated: boolean}>   // first code gates a pending enrollment
+totpStatus(name, provider?, site?): Promise<{enrolled, pending}>
+totpDisable(name, provider?, site?): Promise<void>
+
+biometricProviders(): string[]                                 // portal (face/voice)
+biometricStatus(name, provider?, site?): Promise<{face, facePending, voice, voicePending}>
+biometricEnrollFace(name, samples: number[][], provider?, site?): Promise<{pending}>
+biometricVerifyFace(name, vectors, provider?, site?): Promise<{matched, distance}>
+biometricEnrollVoice(name, utterances: number[][], provider?, site?): Promise<{pending}>
+biometricVerifyVoice(name, vectors, provider?, site?): Promise<{matched, similarity}>
+biometricEnrollTicket(name, method: "face"|"voice", provider?, site?): Promise<{token, method, expiresInMs}>
+biometricEnrollUrl(name, method, provider?, site?): Promise<{token, method, expiresInMs, url}>
+biometricDisable(name, method, provider?, site?): Promise<void>
+
+tokenManagers(): string[]
+tokens(provider?, site?): Promise<{provider, tokens: AuthToken}[]>       // secrets never returned
+createToken({description?, expiresAt?: number|null, provider?, site?}): Promise<{provider, token}[]>
+revokeToken(id, provider?, site?): Promise<string[]>                     // raw secret shown once at create
+```
+
+Auth-only mode (`auth_request` for an external nginx) is available as
+`st.auth.server.start/stop/status`; see the CLI `authsetup`/`authonly` sections in
+[cli.md](cli.md) (`authsetup` / `authonly`).
 
 ```ts
 // one-shot expose

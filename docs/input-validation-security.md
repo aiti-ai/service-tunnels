@@ -244,7 +244,7 @@ export function validateTunnelConfig(cfg: TunnelConfig, opts?: { allowDangerous?
 ## 4A. auth provider 参数 —— 同类注入面审计与修复（2026-08 追加）
 
 隧道参数修复后审计 auth provider 参数链（CLI `--provider-set` / UI 表单 /
-config.json / daemon RPC → provider 实例 → 配置文件）。**结论：存在与隧道同类的
+service-tunnels.json / daemon RPC → provider 实例 → 配置文件）。**结论：存在与隧道同类的
 注入面**，已全部修复：
 
 | # | 发现 | 修复 |

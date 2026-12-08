@@ -27,7 +27,7 @@ Most commands also accept `--config-dir <dir>`, `--cache-dir <dir>` and `--json`
 service-tunnels daemon start [--foreground]   # detached, or foreground for debug/containers
 service-tunnels daemon stop
 service-tunnels daemon status
-service-tunnels daemon logs [--tail 100]
+service-tunnels daemon logs                     # print the daemon log file path
 service-tunnels daemon call <method> [--params <json>]   # arbitrary daemon RPC
 ```
 
@@ -122,7 +122,7 @@ any other string names the provider (`provider` is derived from it).
 ### oauth2 variants (`--auth oauth2-<name>`)
 
 Declaration-based provider variants built on oauth2-proxy — endpoints/scope fixed by the
-variant definition, credentials carried in `config.json` (`auth.oauth2.variants`) so the
+variant definition, credentials carried in `service-tunnels.json` (`auth.oauth2.variants`) so the
 page form is pre-filled and exposure needs zero input:
 
 ```

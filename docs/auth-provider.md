@@ -260,8 +260,9 @@ provider 用 `ctx.resolveTool(name)` 解析（PATH > 缓存 > 自动下载）：
 1. **单元**：`validate()` 缺配置报错、`defaultBasePath()` 命名、`loginRedirect()` 模板、
    `setupConfig()` 注入校验（`validateSetupEntry` 拦截非法 path/content）；
 2. **集成**：复用 `scripts/mock-idp.mjs`（最小 OIDC IdP，RS256 + 回调白名单 + 域名
-   验证抓取）+ `scripts/test-oauth2-proxy.mjs` / `scripts/test-oauth2-gateway.mjs`
-   （Node proxy 链 + nginx 网关链，含设置页/验证文件/完整登录）；
+   验证抓取），配合 `st expose --auth oauth2-<变体>` 走 Node proxy 链与 nginx 网关链，
+   覆盖设置页/验证文件/完整登录（早期一次性调试脚本 `test-oauth2-*.mjs` 已移除，
+   场景以 `test/` 下的正式用例为准）；
 3. **浏览器**：`scripts/browser-serve.mjs` + Chrome DevTools 实测真实 cookie/重定向。
 
 ## 9. 检查清单（加一个新 provider）

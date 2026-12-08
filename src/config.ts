@@ -52,7 +52,7 @@ export interface ServiceTunnelsConfigFile {
   authPresets?: Array<{ name: string; type: string; params: Record<string, string>; createdAt: number; updatedAt: number }>;
   /** Auth profile (docs/oauth2-variants.md §3): shared variant credentials + legacy oidc fields.
    *  Read-only fallback — explicit form/CLI --provider-set parameters always win over it. */
-  auth?: {    /** oauth2-proxy raw path (backward compatible, docs/config.md §config.json). */
+  auth?: {    /** oauth2-proxy raw path (backward compatible, docs/config.md §3). */
     oidc?: {
       issuerUrl?: string;
       clientId?: string;

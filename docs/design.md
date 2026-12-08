@@ -24,20 +24,24 @@
 
 ```
 ~/.config/service-tunnels/      # 固定配置（用户可编辑，0600）
-  config.json                   # 主配置：后缀、默认隧道、认证开关、目录覆盖
-  tunnels.json                  # 隧道清单（名称→命令/类型/参数），等价嵌入方（宿主应用）的隧道配置
-  users.yml                     # Authelia 用户库（authentication_backend file），可手编
+  service-tunnels.json          # 主配置：basePath/baseDomain、proxy 端口、镜像、安全开关、预设、认证凭据档
+  tunnels.json                  # 隧道清单（声明式），等价嵌入方（宿主应用）的隧道配置
+  sites.json                    # 认证域（site = provider 实例 + 独立用户库 + 策略）
+  ddns.json                     # DDNS 注册表与 profile（ddns 包）
+  initial-user.txt              # 首次安装的 break-glass portal 凭据（一次性）
 ~/.cache/service-tunnels/       # 下载与临时产物（可删除重建）
-  bin/                          # 下载的单二进制（authelia、nginx；redis 走系统/包管理器）
-  tmp/                          # 生成的 nginx 配置、Authelia 动态配置、ngrok policy、隧道日志
+  bin/                          # 下载的单二进制（authelia、nginx、frpc…；redis 走系统/包管理器）
+  tmp/                          # 生成的 nginx 配置、Authelia 动态配置、portal/basic 状态、隧道日志
   data/                         # sqlite、redis AOF、通知文件（运行时数据）
-  state.json                    # 运行时状态（隧道 pid/url、内部端口、cookie domain 登记、daemon 端口）
+  ssh/                          # ssh provider 主机密钥/域名数据（不受 tmp/ 清理影响）
+  state.json                    # 运行时状态（daemon、隧道 pid/url、内部端口、bindings、exposes）
   daemon.sock                   # CLI 模式的 daemon IPC socket（unix socket；Windows 用 TCP）
 ```
 
 - **库调用时** `createServiceTunnels({ configDir, cacheDir })` 可完全覆盖这两个位置
   （如宿主应用用项目内目录）。
 - 环境变量 `SERVICE_TUNNELS_CONFIG` / `SERVICE_TUNNELS_CACHE` 可覆盖 CLI 默认值。
+- 精确的文件与字段清单见 [config.md](config.md)（[中文](config.zh-CN.md)）。
 
 ## 3. 架构总览
 
@@ -342,10 +346,12 @@ interface AuthProvider {
 
 ### 5.4 选择与默认
 
-- `expose --auth`（不带 provider）：**一律 `authelia`（本地统一认证）**，与隧道
-  类型无关；
-- `--auth <type>` 显式指定（`basic` / `oauth2-proxy` / 插件名）；
-- `config.json auth.provider` 设全局默认；
+- `expose --auth`（不带 provider）= `--auth auto`：**默认 `portal`**（Node 内置，零外部
+  二进制、含 TOTP/生物识别 2FA），与隧道类型无关；
+- `--auth <type>` 显式指定（`authelia` / `basic` / `token` / `oauth2-proxy` /
+  `oauth2-<变体>` / 插件名）；
+- 全局默认 provider 由库 `st.auth.setDefault()` 决定；`sites.json` 里的站点可各自
+  指定 provider（站点配置优先于全局默认）；
 - `validate()` 失败 → 拒绝暴露并给出修复提示；
 - **Redis 只由 `needsSessionStore` 的 provider 拉起**（authelia 需要；basic /
   oauth2-proxy / edge-oidc 插件不需要，固定成本仅 nginx 20MB）。
