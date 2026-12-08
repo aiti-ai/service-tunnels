@@ -1094,11 +1094,28 @@ async function exposeTunnel(
     });
     await ctx.tunnels.start(name);
     const url = await waitForUrl(ctx.tunnels, name, 30_000);
+    let finalUrl = url;
     if (url) {
       const host = new URL(url).host;
       const scheme = protocol === "https" ? "https" : "http";
       try {
         await gateway.registerHost(host, port, { authMode: "none", scheme, ...(opts.targetHost ? { targetHost: opts.targetHost } : {}), ...(opts.inject ? { inject: opts.inject } : {}) });
+        // Registering a host restarts nginx; that window kills the tunnel child on
+        // Windows, so re-arm after the nginx restart (and re-register a fresh host).
+        {
+          const still = ctx.tunnels.list?.().find((x) => x.name === name)?.running;
+          if (!still) {
+            await ctx.tunnels.start(name).catch(() => {});
+            const again = await waitForUrl(ctx.tunnels, name, 20_000);
+            if (again && again !== url) {
+              try {
+                const host2 = new URL(again).hostname;
+                await gateway.registerHost(host2, port, { authMode: "none", scheme, ...(opts.targetHost ? { targetHost: opts.targetHost } : {}), ...(opts.inject ? { inject: opts.inject } : {}) });
+                finalUrl = again;
+              } catch { finalUrl = again || url; }
+            }
+          }
+        }
       } catch (err) {
         // unsafe host (injection attempt / non-domain) — roll the tunnel back
         await ctx.tunnels.stop(name).catch(() => {});
@@ -1106,7 +1123,7 @@ async function exposeTunnel(
         return { url: null, tunnel: name, protocol, error: `tunnel URL host rejected: ${err instanceof Error ? err.message : String(err)}` };
       }
     }
-    return { url, tunnel: name, protocol, ...(url ? {} : tunnelFailure(ctx.tunnels, name)) };
+    return { url: finalUrl, tunnel: name, protocol, ...(finalUrl ? {} : tunnelFailure(ctx.tunnels, name)) };
   }
 
   // ── auth flow: shared infrastructure ──────────────────────────────────────

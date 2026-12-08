@@ -979,14 +979,22 @@ export class GatewayController {
     const confPath = join(this.#nginxRoot, "nginx.conf");
     // stop old master (SIGTERM, wait, SIGKILL)
     const old = this.#child;
-    try {
-      old.kill("SIGTERM");
-    } catch {}
     this.#child = null;
     if (old.pid) {
-      const dl = Date.now() + 1500;
-      while (Date.now() < dl && alive(old.pid)) await new Promise((r) => setTimeout(r, 50));
-      try { if (alive(old.pid)) old.kill("SIGKILL"); } catch {}
+      if (process.platform === "win32") {
+        // master + workers in one go (see the note above)
+        try {
+          execFileSync("taskkill", ["/F", "/T", "/PID", String(old.pid)], { stdio: "ignore" });
+        } catch { /* already gone */ }
+        // wait for the port to be released before respawning
+        const dl = Date.now() + 3000;
+        while (Date.now() < dl && alive(old.pid)) await new Promise((r) => setTimeout(r, 50));
+      } else {
+        try { old.kill("SIGTERM"); } catch { /* already gone */ }
+        const dl = Date.now() + 1500;
+        while (Date.now() < dl && alive(old.pid)) await new Promise((r) => setTimeout(r, 50));
+        try { if (alive(old.pid)) old.kill("SIGKILL"); } catch { /* ignore */ }
+      }
     }
     // spawn fresh (same as start())
     const child = spawn(bin, process.platform === "win32" ? ["-p", dirname(bin), "-c", confPath] : ["-c", confPath], {
@@ -1054,7 +1062,12 @@ export class GatewayController {
   async stop(): Promise<void> {
     if (this.#child) {
       try {
-        this.#child.kill("SIGTERM");
+        if (process.platform === "win32" && this.#child.pid) {
+          // master + workers (Windows workers keep the socket alive otherwise)
+          execFileSync("taskkill", ["/F", "/T", "/PID", String(this.#child.pid)], { stdio: "ignore" });
+        } else {
+          this.#child.kill("SIGTERM");
+        }
       } catch {
         // gone
       }
