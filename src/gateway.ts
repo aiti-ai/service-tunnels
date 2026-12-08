@@ -667,6 +667,12 @@ export interface GatewayControllerOptions {
   log?: (line: string) => void;
 }
 
+/** nginx config strings interpret \\t \\n \\r as escapes; Windows paths must use
+ *  forward slashes or "C:\\...\\tmp\\nginx-1" silently becomes garbage. */
+function slashPaths(text: string): string {
+  return process.platform === "win32" ? text.replace(/\\/g, "/") : text;
+}
+
 export class GatewayController {
   #opts: GatewayControllerOptions;
   #hosts = new Map<string, GatewayHost>();
@@ -794,13 +800,14 @@ export class GatewayController {
       hosts: this.hosts(),
     });
     const confPath = join(this.#nginxRoot, "nginx.conf");
-    writeFileSync(confPath, cfg, "utf8");
+    // forward slashes: nginx treats backslash sequences in config strings as escapes
+    writeFileSync(confPath, slashPaths(cfg), "utf8");
     // per-host files in conf.d/ (each tunnel host its own server block + logs)
     for (const h of this.hosts()) {
       this.#writeHostFile(h);
     }
     const bin = await this.resolveNginx();
-    execFileSync(bin, ["-t", "-c", confPath], { stdio: "ignore" });
+    execFileSync(bin, process.platform === "win32" ? ["-p", dirname(bin), "-t", "-c", confPath] : ["-t", "-c", confPath], { stdio: "ignore" });
   }
 
   /** Probes the nginx binary's injection-module capabilities (once, cached): runs
@@ -861,7 +868,7 @@ export class GatewayController {
       authMode: h.authMode ?? this.#authMode,
       htpasswdFile: h.htpasswdFile,
     });
-    writeFileSync(join(this.#nginxRoot, "conf.d", `${h.host}.conf`), body, "utf8");
+    writeFileSync(join(this.#nginxRoot, "conf.d", `${h.host}.conf`), slashPaths(body), "utf8");
     // prepend mode: write the injected HTML to an nginx static file (read by the
     // add_before_body subrequest; the host is sanitized, so the filename is safe).
     const inj = normalizeInject(h.inject);
