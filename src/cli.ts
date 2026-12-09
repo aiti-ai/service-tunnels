@@ -2,6 +2,7 @@
 /**
  * service-tunnels CLI — M1: config/discover/internal/daemon/status.
  */
+import { readTunnelConfigs } from "./tunnels-config.ts";
 import { createServiceTunnels } from "./index.ts";
 import { InternalRegistry } from "./internal.ts";
 import { cachePaths, resolveDirs, readConfigFile, writeConfigFile, type ServiceTunnelsConfigFile } from "./config.ts";
@@ -1207,8 +1208,26 @@ async function main(): Promise<void> {
       let tunnelParams: Record<string, unknown> | undefined;
       let providerParams: Record<string, unknown> | undefined;
       let portmapParams: Record<string, unknown> | undefined;
+      // `--name <saved>` reuses a tunnel declared with `st tunnel add`: its fields (everything
+      // except the bookkeeping name/type) act as the defaults, and an explicit --tunnel-set
+      // still wins. Without this, `--name` only labelled the tunnel for stop/list, the saved
+      // params never reached the provider, and publicUrl-based providers came back with
+      // url:null while frpc reported a successful proxy start.
+      let savedTunnel: Record<string, unknown> | null = null;
+      if (args.name) {
+        // Declared tunnels live in tunnels.json (readTunnelConfigs); state().tunnels only lists
+        // RUNNING ones, so asking it made `--name <declared>` silently fall back to defaults.
+        const hit = readTunnelConfigs(st.dirs.configDir).find((x) => x.name === args.name) as Record<string, unknown> | undefined;
+        if (hit) savedTunnel = hit;
+        if (hit && !args.tunnel && typeof hit.type === "string") args.tunnel = hit.type;
+      }
       try {
         tunnelParams = await applyExposeSets(st, "tunnel", args.tunnel ?? "ngrok", args.tunnelSets ?? {});
+        if (savedTunnel) {
+          const { name: _savedName, type: _savedType, ...savedFields } = savedTunnel;
+          void _savedName; void _savedType;
+          tunnelParams = { ...savedFields, ...(tunnelParams ?? {}) };
+        }
         providerParams = await applyExposeSets(st, "provider", typeof args.auth === "string" ? args.auth : "", args.providerSets ?? {});
         // portmap-set: numeric fields converted; dotted keys nested (sshRouter.host → {sshRouter:{host}})
         const pm = args.portmapSets ?? {};
