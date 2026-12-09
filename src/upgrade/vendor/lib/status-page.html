@@ -260,7 +260,7 @@ const I18N_EN = {
   "SUB.DONE": "closing page + self-stop countdown",
   "SUB.STOP_ASS": "report persisted - exit",
   "reportsPrefix": "reports: ",
-  "degraded": "The live event stream is being buffered by a proxy in front of this assistant - falling back to polling (2s). Progress is still accurate; the proxy needs proxy_buffering off for instant updates.",
+  "degraded": "The live event stream is not arriving - falling back to polling (2s). Progress is still accurate; if a reverse proxy sits in front of the assistant, that path needs proxy_buffering off for instant updates.",
   "confirmRestart": "Restart {name}? (brief service interruption)",
   "upgradeStarted": "Upgrade started — progress in the nine-step panel",
   "rollbackStarted": "Rollback started — the service will be restored when it finishes",
@@ -345,7 +345,7 @@ const I18N = {
     "SUB.DONE": "收尾页 + 自停倒计时",
     "SUB.STOP_ASS": "报告持久化 · 退出",
     "reportsPrefix": "报告：",
-    "degraded": "实时事件流被前置代理缓冲，已自动降级为轮询（2 秒）。进度仍然准确；要让状态实时刷新，请在代理上关闭 proxy_buffering。",
+    "degraded": "实时事件流没有到达，已自动降级为轮询（2 秒）。进度仍然准确；如果前面有反向代理，需要在该路径关闭 proxy_buffering 才能实时刷新。",
     "confirmRestart": "重启 {name}？（服务将短暂中断）",
     "upgradeStarted": "升级已开始 —— 进度见左侧九步编排",
     "rollbackStarted": "回滚已启动 —— 完成后服务将自动恢复",
@@ -682,6 +682,17 @@ function stopDegrade(){
 let lastSseEvent = Date.now();
 let degraded = false;
 let degradeTimer = null;
+let silenceTimer = null;
+
+/** Re-arm the buffered-stream watchdog. A healthy stream resets it on every event
+ *  (the server sends a named `hb` heartbeat every 15s); 20s of silence means the
+ *  stream is not being delivered, so the page falls back to polling /status. */
+function armSilenceWatch(){
+  if (silenceTimer) clearTimeout(silenceTimer);
+  silenceTimer = setTimeout(() => {
+    if (Date.now() - lastSseEvent >= 20000) startDegrade();
+  }, 20000);
+}
 
 /** Apply a snapshot (same shape as the SSE replay) — used by the polling fallback. */
 function applySnapshot(snap){
@@ -696,10 +707,13 @@ function connect(){
   const es = new EventSource("/events?tk="+encodeURIComponent(TK));
   // A buffering proxy opens the socket but delivers nothing and never errors, so the
   // only reliable signal is silence. Server heartbeat is 15s; 20s of silence = buffered.
-  setTimeout(() => { if (Date.now() - lastSseEvent >= 20000) startDegrade(); }, 20000);
-  const touch = ()=>{ lastSseEvent = Date.now(); if (degraded) stopDegrade(); };
+  armSilenceWatch();
+  const touch = ()=>{ lastSseEvent = Date.now(); if (degraded) stopDegrade(); armSilenceWatch(); };
   const _add = es.addEventListener.bind(es);
   es.addEventListener = (name, fn) => _add(name, (ev) => { touch(); return fn(ev); });
+  // The 15s heartbeat is a named event: without a listener the wrapper above never
+  // sees it, so an idle-but-healthy stream would look silent.
+  es.addEventListener("hb", ()=>{});
   es.addEventListener("replay", e=>{
     const snap = JSON.parse(e.data);
     for (const [s,st] of Object.entries(snap.state||{})) state[s]=st;

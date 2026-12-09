@@ -517,6 +517,18 @@ test("status page: quote-safe esc + no inline JS URL interpolation", () => {
   assert.match(html, /data-open="\$\{esc\(safe\)\}"/);
 });
 
+test("status page: observes the SSE heartbeat and re-arms the silence watchdog", () => {
+  const html = fs.readFileSync(path.join(vendor, "lib", "status-page.html"), "utf8");
+  // The server sends a named `hb` event every 15s; without a listener the wrapped
+  // event source never sees it and an idle stream is declared silent.
+  assert.match(html, /es\.addEventListener\("hb"/, "the named heartbeat must have a listener");
+  // Every event (including hb) must reset the clock and re-arm the watchdog, so a
+  // stream that stops after the initial replay still falls back to polling.
+  assert.match(html, /function armSilenceWatch\(\)/, "the silence watchdog is re-armable");
+  assert.match(html, /if \(degraded\) stopDegrade\(\); armSilenceWatch\(\)/, "events re-arm the watchdog");
+  assert.ok(!/setTimeout\(\(\) => \{ if \(Date\.now\(\) - lastSseEvent >= 20000\) startDegrade\(\); \}, 20000\);/.test(html), "no one-shot watchdog");
+});
+
 // ---- two-phase upgrade: PREFETCH runs before the stop window --------------
 
 test("config: prefetchCommands are validated like preCommands (cwd must exist)", () => {

@@ -1,3 +1,10 @@
+## 0.4.1 (2026-12-10)
+
+- **upgrade assistant**: the status page now listens for the server's 15s SSE heartbeat
+  and re-arms its silence watchdog on every event, so an idle-but-healthy stream is no
+  longer reported as a buffering proxy; the fallback notice now says the stream is not
+  arriving and keeps `proxy_buffering off` as the proxy-side check.
+
 ## 0.4.0 (2026-12-10)
 
 **Providers that manage their own address now work end to end** — natapp, frpc against a
