@@ -1,4 +1,4 @@
-## 0.4.0 (2026-12-08)
+## 0.4.0 (2026-12-10)
 
 **Providers that manage their own address now work end to end** — natapp, frpc against a
 self-hosted frps, and a local port the provider chose.
@@ -35,6 +35,10 @@ self-hosted frps, and a local port the provider chose.
   took effect); nssm env updates merge `AppEnvironmentExtra` instead of replacing it;
   win-task's port match no longer selects the requester itself.
 - **daemon**: failures are surfaced instead of collapsing to `null`.
+- **`expose --name`**: a tunnel declared with `st tunnel add` now supplies its saved fields
+  (server/token/subdomain/publicUrl) instead of the name being just a label — an frpc entry
+  used to reach the provider with defaults only and come back `url:null`; an explicit
+  `--tunnel-set` still wins, and the declared type fills in `--tunnel` when omitted.
 - **expose contract**: `ExposeResult` declares `kind`/`hint`/`retryAfterSec`, and a tunnel
   that produced no URL now exits non-zero — a caller reading only the exit code used to
   treat a dead tunnel as success (proxy/portmap answers with `localUrl`/`baseUrl` keep

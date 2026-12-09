@@ -46,6 +46,93 @@ var justgetBrowser = (() => {
     validateConfig: () => validateConfig
   });
 
+  // node_modules/justget/dist/i18n.js
+  var forced;
+  var detected;
+  function detect() {
+    const nav = typeof navigator !== "undefined" ? navigator : void 0;
+    if (nav && typeof nav.language === "string") {
+      return nav.language.toLowerCase().startsWith("zh") ? "zh" : "en";
+    }
+    if (typeof process !== "undefined" && process.env) {
+      const env = process.env;
+      const raw = `${env.LC_ALL ?? ""} ${env.LC_MESSAGES ?? ""} ${env.LANG ?? ""} ${env.LANGUAGE ?? ""}`.toLowerCase();
+      if (raw.includes("zh"))
+        return "zh";
+    }
+    return "en";
+  }
+  function getLocale() {
+    if (forced)
+      return forced;
+    if (!detected)
+      detected = detect();
+    return detected;
+  }
+  var zh = {
+    // CLI help
+    "Multi-source racing chunked downloader": "\u591A\u6E90\u7ADE\u901F\u5206\u5757\u4E0B\u8F7D\u5668",
+    "URL to download": "\u4E0B\u8F7D\u5730\u5740",
+    "Output file path": "\u8F93\u51FA\u6587\u4EF6\u8DEF\u5F84",
+    "Mirror URL, repeatable": "\u955C\u50CF\u5730\u5740\uFF08\u53EF\u591A\u6B21\u6307\u5B9A\uFF09",
+    "Primary warmup time (ms)": "\u4E3B\u7AD9\u9884\u70ED\u65F6\u95F4 (ms)",
+    "Speed threshold below which mirrors start (bytes/s)": "\u4F4E\u4E8E\u6B64\u901F\u5EA6\u542F\u52A8\u955C\u50CF (bytes/s)",
+    "Above this speed, skip mirrors (bytes/s)": "\u4E3B\u7AD9\u8D85\u8FC7\u6B64\u901F\u5EA6\u5219\u4E0D\u542F\u52A8\u955C\u50CF (bytes/s)",
+    "File size threshold for mirrors (bytes)": "\u542F\u52A8\u955C\u50CF\u7684\u6700\u5C0F\u6587\u4EF6\u5927\u5C0F (bytes)",
+    "Minimum time before replacing a slow source (ms)": "\u6162\u6E90\u66FF\u6362\u6700\u77ED\u7B49\u5F85\u65F6\u95F4 (ms)",
+    "Source replacement check interval (ms)": "\u6E90\u66FF\u6362\u68C0\u67E5\u95F4\u9694 (ms)",
+    "Max lease (range) count": "\u6700\u5927\u533A\u95F4\uFF08\u79DF\u7EA6\uFF09\u6570",
+    "Min slice size in bytes": "\u6700\u5C0F\u5207\u5206\u7C92\u5EA6 (bytes)",
+    "Retry count per source": "\u6BCF\u6E90\u91CD\u8BD5\u6B21\u6570",
+    "Retry delay (ms)": "\u91CD\u8BD5\u95F4\u9694 (ms)",
+    "Download timeout (ms)": "\u4E0B\u8F7D\u8D85\u65F6 (ms)",
+    "Connection timeout (ms)": "\u8FDE\u63A5\u8D85\u65F6 (ms)",
+    "Expected checksum for validation": "\u9884\u671F\u6821\u9A8C\u548C",
+    "Checksum algorithm (md5|sha1|sha256|sha512)": "\u6821\u9A8C\u7B97\u6CD5 (md5|sha1|sha256|sha512)",
+    "Disable progress display": "\u5173\u95ED\u8FDB\u5EA6\u663E\u793A",
+    "Quiet mode: no progress or source summary": "\u9759\u97F3\u6A21\u5F0F\uFF1A\u4E0D\u663E\u793A\u8FDB\u5EA6\u4E0E\u6E90\u6C47\u603B",
+    // progress renderer
+    joined: "\u52A0\u5165",
+    active: "\u8FDB\u884C\u4E2D",
+    waiting: "\u7B49\u5F85\u4E2D",
+    completed: "\u5B8C\u6210",
+    failed: "\u5931\u8D25",
+    "Download complete": "\u4E0B\u8F7D\u5B8C\u6210",
+    "Download failed": "\u4E0B\u8F7D\u5931\u8D25",
+    // downloader errors
+    "url is required": "url \u5FC5\u586B",
+    "output is required": "output \u5FC5\u586B",
+    "Download failed: no source could complete": "\u4E0B\u8F7D\u5931\u8D25\uFF1A\u6240\u6709\u6E90\u5747\u5931\u8D25",
+    "No active workers and leases pending": "\u65E0\u53EF\u7528\u6E90\u4E14\u4ECD\u6709\u533A\u95F4\u672A\u5B8C\u6210",
+    "All sources failed": "\u6240\u6709\u6E90\u5747\u5931\u8D25",
+    "Download timeout": "\u4E0B\u8F7D\u8D85\u65F6",
+    "Lease not done": "\u533A\u95F4\u672A\u5B8C\u6210",
+    "Lease gap": "\u533A\u95F4\u4E0D\u8FDE\u7EED",
+    "Lease coverage mismatch": "\u533A\u95F4\u8986\u76D6\u4E0D\u5B8C\u6574",
+    "Lease incomplete": "\u533A\u95F4\u4E0D\u5B8C\u6574",
+    "No download produced output": "\u672A\u4EA7\u751F\u8F93\u51FA\u6587\u4EF6",
+    "Checksum mismatch": "\u6821\u9A8C\u548C\u4E0D\u5339\u914D",
+    // config validation
+    "primaryWarmupTime must be non-negative": "primaryWarmupTime \u4E0D\u80FD\u4E3A\u8D1F",
+    "speedThreshold must be non-negative": "speedThreshold \u4E0D\u80FD\u4E3A\u8D1F",
+    "fastPrimaryThreshold must be non-negative": "fastPrimaryThreshold \u4E0D\u80FD\u4E3A\u8D1F",
+    "sizeThreshold must be non-negative": "sizeThreshold \u4E0D\u80FD\u4E3A\u8D1F",
+    "minReplaceTime must be non-negative": "minReplaceTime \u4E0D\u80FD\u4E3A\u8D1F",
+    "replaceCheckInterval must be non-negative": "replaceCheckInterval \u4E0D\u80FD\u4E3A\u8D1F",
+    "connectTimeout must be non-negative": "connectTimeout \u4E0D\u80FD\u4E3A\u8D1F",
+    "chunks must be at least 1": "chunks \u81F3\u5C11\u4E3A 1",
+    "minSliceSize must be at least 1": "minSliceSize \u81F3\u5C11\u4E3A 1",
+    "retries must be non-negative": "retries \u4E0D\u80FD\u4E3A\u8D1F",
+    "timeout must be non-negative": "timeout \u4E0D\u80FD\u4E3A\u8D1F",
+    "overtakeSpeedRatio must be in (0, 1)": "overtakeSpeedRatio \u5FC5\u987B\u5728 (0, 1) \u4E4B\u95F4",
+    "Unsupported checksumAlgorithm": "\u4E0D\u652F\u6301\u7684\u6821\u9A8C\u7B97\u6CD5"
+  };
+  function t(text) {
+    if (getLocale() === "zh")
+      return zh[text] ?? text;
+    return text;
+  }
+
   // node_modules/justget/dist/config.js
   var DEFAULT_CONFIG = {
     primaryWarmupTime: 5e3,
@@ -54,16 +141,17 @@ var justgetBrowser = (() => {
     // 500 KB/s (below this, consider mirrors)
     fastPrimaryThreshold: 2048e3,
     // 2 MB/s (above this, don't start mirrors)
-    sizeThreshold: 52428800,
-    // 50 MB
+    sizeThreshold: 1048576,
+    // 1 MB
     minReplaceTime: 3e4,
     // 30 seconds
     replaceCheckInterval: 1e4,
     // 10 seconds
     chunks: "auto",
-    chunkSize: "auto",
-    minChunkSize: 1048576,
-    // 1 MB
+    minSliceSize: 4 * 1024 * 1024,
+    // 4 MB: min lease slice size, also the takeover threshold
+    overtakeSpeedRatio: 0.5,
+    // overtake when the other is slower than half our speed
     retries: 3,
     retryDelay: 2e3,
     timeout: 3e5,
@@ -138,43 +226,43 @@ var justgetBrowser = (() => {
   }
   function validateConfig(config) {
     if (config.primaryWarmupTime !== void 0 && config.primaryWarmupTime < 0) {
-      throw new Error("primaryWarmupTime must be non-negative");
+      throw new Error(t("primaryWarmupTime must be non-negative"));
     }
     if (config.speedThreshold !== void 0 && config.speedThreshold < 0) {
-      throw new Error("speedThreshold must be non-negative");
+      throw new Error(t("speedThreshold must be non-negative"));
     }
     if (config.fastPrimaryThreshold !== void 0 && config.fastPrimaryThreshold < 0) {
-      throw new Error("fastPrimaryThreshold must be non-negative");
+      throw new Error(t("fastPrimaryThreshold must be non-negative"));
     }
     if (config.sizeThreshold !== void 0 && config.sizeThreshold < 0) {
-      throw new Error("sizeThreshold must be non-negative");
+      throw new Error(t("sizeThreshold must be non-negative"));
     }
     if (config.minReplaceTime !== void 0 && config.minReplaceTime < 0) {
-      throw new Error("minReplaceTime must be non-negative");
+      throw new Error(t("minReplaceTime must be non-negative"));
     }
     if (config.replaceCheckInterval !== void 0 && config.replaceCheckInterval < 0) {
-      throw new Error("replaceCheckInterval must be non-negative");
+      throw new Error(t("replaceCheckInterval must be non-negative"));
     }
     if (config.connectTimeout !== void 0 && config.connectTimeout < 0) {
-      throw new Error("connectTimeout must be non-negative");
+      throw new Error(t("connectTimeout must be non-negative"));
     }
     if (config.chunks !== void 0 && typeof config.chunks === "number" && config.chunks < 1) {
-      throw new Error("chunks must be at least 1");
+      throw new Error(t("chunks must be at least 1"));
     }
-    if (config.chunkSize !== void 0 && typeof config.chunkSize === "number" && config.chunkSize < 1) {
-      throw new Error("chunkSize must be at least 1");
+    if (config.minSliceSize !== void 0 && config.minSliceSize < 1) {
+      throw new Error(t("minSliceSize must be at least 1"));
     }
-    if (config.minChunkSize !== void 0 && config.minChunkSize < 1) {
-      throw new Error("minChunkSize must be at least 1");
+    if (config.overtakeSpeedRatio !== void 0 && (config.overtakeSpeedRatio <= 0 || config.overtakeSpeedRatio >= 1)) {
+      throw new Error(t("overtakeSpeedRatio must be in (0, 1)"));
     }
     if (config.retries !== void 0 && config.retries < 0) {
-      throw new Error("retries must be non-negative");
+      throw new Error(t("retries must be non-negative"));
     }
     if (config.timeout !== void 0 && config.timeout < 0) {
-      throw new Error("timeout must be non-negative");
+      throw new Error(t("timeout must be non-negative"));
     }
     if (config.checksumAlgorithm !== void 0 && !["md5", "sha1", "sha256", "sha512"].includes(config.checksumAlgorithm)) {
-      throw new Error(`Unsupported checksumAlgorithm: ${config.checksumAlgorithm}`);
+      throw new Error(`${t("Unsupported checksumAlgorithm")}: ${config.checksumAlgorithm}`);
     }
   }
 
@@ -439,7 +527,7 @@ var justgetBrowser = (() => {
   // node_modules/justget/dist/browser/utils/hash.js
   async function digest(data, algorithm = "sha256") {
     if (algorithm === "md5") {
-      throw new Error("MD5 \u4E0D\u88AB Web Crypto API \u652F\u6301\uFF0C\u8BF7\u7528 SHA-256 \u66FF\u4EE3");
+      throw new Error(t("MD5 is not supported by the Web Crypto API; use SHA-256 instead"));
     }
     try {
       if (typeof crypto === "undefined" || !crypto.subtle || !crypto.subtle.digest) {
@@ -452,7 +540,7 @@ var justgetBrowser = (() => {
     } catch {
       if (algorithm === "sha256")
         return sha256Digest(data);
-      throw new Error("\u975E\u5B89\u5168\u4E0A\u4E0B\u6587\uFF1AWebCrypto \u4E0D\u53EF\u7528\uFF0C\u7EAF JS fallback \u4EC5\u652F\u6301 sha256\uFF1B\u8BF7\u6539\u7528 sha256");
+      throw new Error(t("Insecure context: WebCrypto unavailable; the pure JS fallback only supports sha256"));
     }
   }
   function hexFromBytes(bytes) {
@@ -798,7 +886,7 @@ var justgetBrowser = (() => {
       if (fastestSpeed >= (cfg.fastPrimaryThreshold ?? 2048e3))
         return false;
       const size = contentLength ?? 0;
-      if (size < (cfg.sizeThreshold ?? 50 * 1024 * 1024))
+      if (size < (cfg.sizeThreshold ?? 1024 * 1024))
         return false;
       if (fastestSpeed < (cfg.speedThreshold ?? 512e3))
         return true;

@@ -77,8 +77,8 @@ function createSupervisorPlugin(ctx) {
       return "";
     },
 
-    // supervisor env lives in operator conf `environment=` lines — never rewrite
-    // operator conf files from the assistant (F-scope: plan §12 遗留)
+    // supervisor env lives in operator conf `environment=` lines — the assistant
+    // never rewrites operator conf files
     async updateEnv(name) {
       throw new Error("supervisor env persistence is operator-managed: edit the program conf `environment=` lines, then `supervisorctl reread/update` (restart required)");
     },

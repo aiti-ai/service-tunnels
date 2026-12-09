@@ -4629,15 +4629,15 @@ Content-Type: ${v.type || "application/octet-stream"}\r
   c.push(`--${b}--`);
   return new B(c, { type: "multipart/form-data; boundary=" + b });
 }
-var t, i, h, r, m, f, e, x, FormData;
+var t2, i, h, r, m, f, e, x, FormData;
 var init_esm_min = __esm({
   "node_modules/formdata-polyfill/esm.min.js"() {
     init_fetch_blob();
     init_file();
-    ({ toStringTag: t, iterator: i, hasInstance: h } = Symbol);
+    ({ toStringTag: t2, iterator: i, hasInstance: h } = Symbol);
     r = Math.random;
     m = "append,set,get,getAll,delete,keys,values,entries,forEach,constructor".split(",");
-    f = (a, b, c) => (a += "", /^(Blob|File)$/.test(b && b[t]) ? [(c = c !== void 0 ? c + "" : b[t] == "File" ? b.name : "blob", a), b.name !== c || b[t] == "blob" ? new file_default([b], c, b) : b] : [a, b + ""]);
+    f = (a, b, c) => (a += "", /^(Blob|File)$/.test(b && b[t2]) ? [(c = c !== void 0 ? c + "" : b[t2] == "File" ? b.name : "blob", a), b.name !== c || b[t2] == "blob" ? new file_default([b], c, b) : b] : [a, b + ""]);
     e = (c, f3) => (f3 ? c : c.replace(/\r?\n|\r/g, "\r\n")).replace(/\n/g, "%0A").replace(/\r/g, "%0D").replace(/"/g, "%22");
     x = (n, a, e2) => {
       if (a.length < e2) {
@@ -4649,14 +4649,14 @@ var init_esm_min = __esm({
       constructor(...a) {
         if (a.length) throw new TypeError(`Failed to construct 'FormData': parameter 1 is not of type 'HTMLFormElement'.`);
       }
-      get [t]() {
+      get [t2]() {
         return "FormData";
       }
       [i]() {
         return this.entries();
       }
       static [h](o) {
-        return o && typeof o === "object" && o[t] === "FormData" && !m.some((m2) => typeof o[m2] != "function");
+        return o && typeof o === "object" && o[t2] === "FormData" && !m.some((m2) => typeof o[m2] != "function");
       }
       append(...a) {
         x("append", arguments, 2);
@@ -5106,6 +5106,93 @@ import * as fs4 from "node:fs";
 import * as path3 from "node:path";
 import { createWriteStream as createWriteStream2 } from "node:fs";
 
+// node_modules/justget/dist/i18n.js
+var forced;
+var detected;
+function detect() {
+  const nav = typeof navigator !== "undefined" ? navigator : void 0;
+  if (nav && typeof nav.language === "string") {
+    return nav.language.toLowerCase().startsWith("zh") ? "zh" : "en";
+  }
+  if (typeof process !== "undefined" && process.env) {
+    const env = process.env;
+    const raw = `${env.LC_ALL ?? ""} ${env.LC_MESSAGES ?? ""} ${env.LANG ?? ""} ${env.LANGUAGE ?? ""}`.toLowerCase();
+    if (raw.includes("zh"))
+      return "zh";
+  }
+  return "en";
+}
+function getLocale() {
+  if (forced)
+    return forced;
+  if (!detected)
+    detected = detect();
+  return detected;
+}
+var zh = {
+  // CLI help
+  "Multi-source racing chunked downloader": "\u591A\u6E90\u7ADE\u901F\u5206\u5757\u4E0B\u8F7D\u5668",
+  "URL to download": "\u4E0B\u8F7D\u5730\u5740",
+  "Output file path": "\u8F93\u51FA\u6587\u4EF6\u8DEF\u5F84",
+  "Mirror URL, repeatable": "\u955C\u50CF\u5730\u5740\uFF08\u53EF\u591A\u6B21\u6307\u5B9A\uFF09",
+  "Primary warmup time (ms)": "\u4E3B\u7AD9\u9884\u70ED\u65F6\u95F4 (ms)",
+  "Speed threshold below which mirrors start (bytes/s)": "\u4F4E\u4E8E\u6B64\u901F\u5EA6\u542F\u52A8\u955C\u50CF (bytes/s)",
+  "Above this speed, skip mirrors (bytes/s)": "\u4E3B\u7AD9\u8D85\u8FC7\u6B64\u901F\u5EA6\u5219\u4E0D\u542F\u52A8\u955C\u50CF (bytes/s)",
+  "File size threshold for mirrors (bytes)": "\u542F\u52A8\u955C\u50CF\u7684\u6700\u5C0F\u6587\u4EF6\u5927\u5C0F (bytes)",
+  "Minimum time before replacing a slow source (ms)": "\u6162\u6E90\u66FF\u6362\u6700\u77ED\u7B49\u5F85\u65F6\u95F4 (ms)",
+  "Source replacement check interval (ms)": "\u6E90\u66FF\u6362\u68C0\u67E5\u95F4\u9694 (ms)",
+  "Max lease (range) count": "\u6700\u5927\u533A\u95F4\uFF08\u79DF\u7EA6\uFF09\u6570",
+  "Min slice size in bytes": "\u6700\u5C0F\u5207\u5206\u7C92\u5EA6 (bytes)",
+  "Retry count per source": "\u6BCF\u6E90\u91CD\u8BD5\u6B21\u6570",
+  "Retry delay (ms)": "\u91CD\u8BD5\u95F4\u9694 (ms)",
+  "Download timeout (ms)": "\u4E0B\u8F7D\u8D85\u65F6 (ms)",
+  "Connection timeout (ms)": "\u8FDE\u63A5\u8D85\u65F6 (ms)",
+  "Expected checksum for validation": "\u9884\u671F\u6821\u9A8C\u548C",
+  "Checksum algorithm (md5|sha1|sha256|sha512)": "\u6821\u9A8C\u7B97\u6CD5 (md5|sha1|sha256|sha512)",
+  "Disable progress display": "\u5173\u95ED\u8FDB\u5EA6\u663E\u793A",
+  "Quiet mode: no progress or source summary": "\u9759\u97F3\u6A21\u5F0F\uFF1A\u4E0D\u663E\u793A\u8FDB\u5EA6\u4E0E\u6E90\u6C47\u603B",
+  // progress renderer
+  joined: "\u52A0\u5165",
+  active: "\u8FDB\u884C\u4E2D",
+  waiting: "\u7B49\u5F85\u4E2D",
+  completed: "\u5B8C\u6210",
+  failed: "\u5931\u8D25",
+  "Download complete": "\u4E0B\u8F7D\u5B8C\u6210",
+  "Download failed": "\u4E0B\u8F7D\u5931\u8D25",
+  // downloader errors
+  "url is required": "url \u5FC5\u586B",
+  "output is required": "output \u5FC5\u586B",
+  "Download failed: no source could complete": "\u4E0B\u8F7D\u5931\u8D25\uFF1A\u6240\u6709\u6E90\u5747\u5931\u8D25",
+  "No active workers and leases pending": "\u65E0\u53EF\u7528\u6E90\u4E14\u4ECD\u6709\u533A\u95F4\u672A\u5B8C\u6210",
+  "All sources failed": "\u6240\u6709\u6E90\u5747\u5931\u8D25",
+  "Download timeout": "\u4E0B\u8F7D\u8D85\u65F6",
+  "Lease not done": "\u533A\u95F4\u672A\u5B8C\u6210",
+  "Lease gap": "\u533A\u95F4\u4E0D\u8FDE\u7EED",
+  "Lease coverage mismatch": "\u533A\u95F4\u8986\u76D6\u4E0D\u5B8C\u6574",
+  "Lease incomplete": "\u533A\u95F4\u4E0D\u5B8C\u6574",
+  "No download produced output": "\u672A\u4EA7\u751F\u8F93\u51FA\u6587\u4EF6",
+  "Checksum mismatch": "\u6821\u9A8C\u548C\u4E0D\u5339\u914D",
+  // config validation
+  "primaryWarmupTime must be non-negative": "primaryWarmupTime \u4E0D\u80FD\u4E3A\u8D1F",
+  "speedThreshold must be non-negative": "speedThreshold \u4E0D\u80FD\u4E3A\u8D1F",
+  "fastPrimaryThreshold must be non-negative": "fastPrimaryThreshold \u4E0D\u80FD\u4E3A\u8D1F",
+  "sizeThreshold must be non-negative": "sizeThreshold \u4E0D\u80FD\u4E3A\u8D1F",
+  "minReplaceTime must be non-negative": "minReplaceTime \u4E0D\u80FD\u4E3A\u8D1F",
+  "replaceCheckInterval must be non-negative": "replaceCheckInterval \u4E0D\u80FD\u4E3A\u8D1F",
+  "connectTimeout must be non-negative": "connectTimeout \u4E0D\u80FD\u4E3A\u8D1F",
+  "chunks must be at least 1": "chunks \u81F3\u5C11\u4E3A 1",
+  "minSliceSize must be at least 1": "minSliceSize \u81F3\u5C11\u4E3A 1",
+  "retries must be non-negative": "retries \u4E0D\u80FD\u4E3A\u8D1F",
+  "timeout must be non-negative": "timeout \u4E0D\u80FD\u4E3A\u8D1F",
+  "overtakeSpeedRatio must be in (0, 1)": "overtakeSpeedRatio \u5FC5\u987B\u5728 (0, 1) \u4E4B\u95F4",
+  "Unsupported checksumAlgorithm": "\u4E0D\u652F\u6301\u7684\u6821\u9A8C\u7B97\u6CD5"
+};
+function t(text) {
+  if (getLocale() === "zh")
+    return zh[text] ?? text;
+  return text;
+}
+
 // node_modules/justget/dist/config.js
 var DEFAULT_CONFIG = {
   primaryWarmupTime: 5e3,
@@ -5114,16 +5201,17 @@ var DEFAULT_CONFIG = {
   // 500 KB/s (below this, consider mirrors)
   fastPrimaryThreshold: 2048e3,
   // 2 MB/s (above this, don't start mirrors)
-  sizeThreshold: 52428800,
-  // 50 MB
+  sizeThreshold: 1048576,
+  // 1 MB
   minReplaceTime: 3e4,
   // 30 seconds
   replaceCheckInterval: 1e4,
   // 10 seconds
   chunks: "auto",
-  chunkSize: "auto",
-  minChunkSize: 1048576,
-  // 1 MB
+  minSliceSize: 4 * 1024 * 1024,
+  // 4 MB: min lease slice size, also the takeover threshold
+  overtakeSpeedRatio: 0.5,
+  // overtake when the other is slower than half our speed
   retries: 3,
   retryDelay: 2e3,
   timeout: 3e5,
@@ -5220,90 +5308,44 @@ function mergeConfig(userConfig) {
 }
 function validateConfig(config) {
   if (config.primaryWarmupTime !== void 0 && config.primaryWarmupTime < 0) {
-    throw new Error("primaryWarmupTime must be non-negative");
+    throw new Error(t("primaryWarmupTime must be non-negative"));
   }
   if (config.speedThreshold !== void 0 && config.speedThreshold < 0) {
-    throw new Error("speedThreshold must be non-negative");
+    throw new Error(t("speedThreshold must be non-negative"));
   }
   if (config.fastPrimaryThreshold !== void 0 && config.fastPrimaryThreshold < 0) {
-    throw new Error("fastPrimaryThreshold must be non-negative");
+    throw new Error(t("fastPrimaryThreshold must be non-negative"));
   }
   if (config.sizeThreshold !== void 0 && config.sizeThreshold < 0) {
-    throw new Error("sizeThreshold must be non-negative");
+    throw new Error(t("sizeThreshold must be non-negative"));
   }
   if (config.minReplaceTime !== void 0 && config.minReplaceTime < 0) {
-    throw new Error("minReplaceTime must be non-negative");
+    throw new Error(t("minReplaceTime must be non-negative"));
   }
   if (config.replaceCheckInterval !== void 0 && config.replaceCheckInterval < 0) {
-    throw new Error("replaceCheckInterval must be non-negative");
+    throw new Error(t("replaceCheckInterval must be non-negative"));
   }
   if (config.connectTimeout !== void 0 && config.connectTimeout < 0) {
-    throw new Error("connectTimeout must be non-negative");
+    throw new Error(t("connectTimeout must be non-negative"));
   }
   if (config.chunks !== void 0 && typeof config.chunks === "number" && config.chunks < 1) {
-    throw new Error("chunks must be at least 1");
+    throw new Error(t("chunks must be at least 1"));
   }
-  if (config.chunkSize !== void 0 && typeof config.chunkSize === "number" && config.chunkSize < 1) {
-    throw new Error("chunkSize must be at least 1");
+  if (config.minSliceSize !== void 0 && config.minSliceSize < 1) {
+    throw new Error(t("minSliceSize must be at least 1"));
   }
-  if (config.minChunkSize !== void 0 && config.minChunkSize < 1) {
-    throw new Error("minChunkSize must be at least 1");
+  if (config.overtakeSpeedRatio !== void 0 && (config.overtakeSpeedRatio <= 0 || config.overtakeSpeedRatio >= 1)) {
+    throw new Error(t("overtakeSpeedRatio must be in (0, 1)"));
   }
   if (config.retries !== void 0 && config.retries < 0) {
-    throw new Error("retries must be non-negative");
+    throw new Error(t("retries must be non-negative"));
   }
   if (config.timeout !== void 0 && config.timeout < 0) {
-    throw new Error("timeout must be non-negative");
+    throw new Error(t("timeout must be non-negative"));
   }
   if (config.checksumAlgorithm !== void 0 && !["md5", "sha1", "sha256", "sha512"].includes(config.checksumAlgorithm)) {
-    throw new Error(`Unsupported checksumAlgorithm: ${config.checksumAlgorithm}`);
+    throw new Error(`${t("Unsupported checksumAlgorithm")}: ${config.checksumAlgorithm}`);
   }
-}
-
-// node_modules/justget/dist/chunks/strategy.js
-function calculateChunkStrategy(fileSize, primarySpeed, primaryProgress) {
-  const cfg = CHUNK_STRATEGY_CONFIG;
-  const sizeFactor = Math.min(fileSize / (100 * 1024 * 1024), 1);
-  const speedFactor = Math.min(primarySpeed / (1024 * 1024), 1);
-  const progressFactor = Math.min(primaryProgress, 1);
-  let primaryReserve = cfg.basePrimaryReserve + sizeFactor * cfg.sizeFactorMax + speedFactor * cfg.speedFactorMax + progressFactor * cfg.progressFactorMax;
-  primaryReserve = Math.max(cfg.minPrimaryReserve, Math.min(cfg.maxPrimaryReserve, primaryReserve));
-  return {
-    primaryReserve,
-    mirrorStart: primaryReserve
-  };
-}
-function calculateChunkSize(fileSize, chunks, minChunkSize) {
-  const min = minChunkSize ?? 1024 * 1024;
-  if (chunks === "auto") {
-    if (fileSize < 10 * 1024 * 1024) {
-      return fileSize;
-    } else if (fileSize < 100 * 1024 * 1024) {
-      return Math.max(min, Math.ceil(fileSize / 4));
-    } else if (fileSize < 1024 * 1024 * 1024) {
-      return Math.max(min, Math.ceil(fileSize / 8));
-    } else {
-      return Math.max(min * 2, Math.ceil(fileSize / 16));
-    }
-  } else {
-    return Math.max(min, Math.ceil(fileSize / chunks));
-  }
-}
-function calculateChunkCount(fileSize, chunkSize) {
-  if (chunkSize === "auto") {
-    chunkSize = calculateChunkSize(fileSize, "auto");
-  }
-  return Math.ceil(fileSize / chunkSize);
-}
-function createChunkRanges(fileSize, chunkCount) {
-  const chunks = [];
-  const chunkSize = Math.ceil(fileSize / chunkCount);
-  for (let i2 = 0; i2 < chunkCount; i2++) {
-    const start = i2 * chunkSize;
-    const end = Math.min(start + chunkSize - 1, fileSize - 1);
-    chunks.push([start, end]);
-  }
-  return chunks;
 }
 
 // node_modules/justget/dist/speed/ewma.js
@@ -6787,6 +6829,31 @@ async function probe(url, options = {}) {
     const timer = setTimeout(() => controller.abort(), timeout);
     try {
       const res = await fetch(url, {
+        redirect: "follow",
+        signal: combineSignals(controller.signal, options.signal),
+        headers: { Range: "bytes=0-0", ...options.headers }
+      });
+      if (res.status >= 400) {
+        res.body?.destroy();
+      } else if (res.status === 206) {
+        const total = parseContentRangeTotal(res.headers.get("content-range"));
+        res.body?.destroy();
+        return { supportsRange: true, contentLength: total, acceptRanges: "bytes" };
+      } else {
+        const contentLength = parseContentLength(res.headers.get("content-length"));
+        res.body?.destroy();
+        return { supportsRange: false, contentLength, acceptRanges: void 0 };
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch {
+  }
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeout);
+    try {
+      const res = await fetch(url, {
         method: "HEAD",
         redirect: "follow",
         signal: combineSignals(controller.signal, options.signal),
@@ -6810,34 +6877,9 @@ async function probe(url, options = {}) {
       clearTimeout(timer);
     }
   } catch {
-  }
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeout);
-    try {
-      const res = await fetch(url, {
-        redirect: "follow",
-        signal: combineSignals(controller.signal, options.signal),
-        headers: { Range: "bytes=0-0", ...options.headers }
-      });
-      if (res.status >= 400) {
-        res.body?.destroy();
-        return { supportsRange: false };
-      }
-      if (res.status === 206) {
-        const total = parseContentRangeTotal(res.headers.get("content-range"));
-        res.body?.destroy();
-        return { supportsRange: true, contentLength: total, acceptRanges: "bytes" };
-      }
-      const contentLength = parseContentLength(res.headers.get("content-length"));
-      res.body?.destroy();
-      return { supportsRange: false, contentLength, acceptRanges: void 0 };
-    } finally {
-      clearTimeout(timer);
-    }
-  } catch {
     return { supportsRange: false };
   }
+  return { supportsRange: false };
 }
 async function openRangeStream(url, start, end, options = {}) {
   const connectTimeout = options.connectTimeout ?? 1e4;
@@ -6926,9 +6968,13 @@ function isTempFile(filePath) {
   return basename2.startsWith(TEMP_FILE_CONFIG.prefix);
 }
 var CHUNK_TEMP_RE = /^\.justget-(.+)-([0-9a-f]{5,})-([^-]+)-(\d+)(\.[^.]*)?$/;
+var RANGE_TEMP_RE = /^\.justget-(.+)-([0-9a-f]{5,})-r(\d+)(\.[^.]*)?$/;
 var MERGED_TEMP_RE = /^\.justget-(.+)-([0-9a-f]{5,})\.merged(\.[^.]*)?$/;
 function getOriginalFromTemp(tempPath) {
   const basename2 = path.basename(tempPath);
+  const rangeMatch = RANGE_TEMP_RE.exec(basename2);
+  if (rangeMatch)
+    return rangeMatch[1] + (rangeMatch[4] ?? "");
   const chunkMatch = CHUNK_TEMP_RE.exec(basename2);
   if (chunkMatch)
     return chunkMatch[1] + (chunkMatch[5] ?? "");
@@ -6939,6 +6985,9 @@ function getOriginalFromTemp(tempPath) {
 }
 function getHashFromTemp(tempPath) {
   const basename2 = path.basename(tempPath);
+  const rangeMatch = RANGE_TEMP_RE.exec(basename2);
+  if (rangeMatch)
+    return rangeMatch[2];
   const chunkMatch = CHUNK_TEMP_RE.exec(basename2);
   if (chunkMatch)
     return chunkMatch[2];
@@ -6946,6 +6995,17 @@ function getHashFromTemp(tempPath) {
   if (mergedMatch)
     return mergedMatch[2];
   return null;
+}
+function getRangeTempFileName(originalName, start) {
+  const basename2 = path.basename(originalName);
+  const ext = path.extname(originalName);
+  const nameWithoutExt = ext ? basename2.slice(0, -ext.length) : basename2;
+  const hash = generateShortHash(originalName);
+  return `${TEMP_FILE_CONFIG.prefix}${nameWithoutExt}-${hash}-r${start}${ext}`;
+}
+function getRangeStartFromTemp(tempPath) {
+  const match = RANGE_TEMP_RE.exec(path.basename(tempPath));
+  return match ? parseInt(match[3], 10) : null;
 }
 
 // node_modules/justget/dist/core/temp.js
@@ -6972,16 +7032,9 @@ function cleanupOldTempFiles(targetPath) {
     }
   }
 }
-function buildChunkTempPaths(output, chunkCount) {
+function buildLeaseTempPath(output, start) {
   const dir = path2.dirname(path2.resolve(output));
-  const paths = [];
-  for (let index = 0; index < chunkCount; index++) {
-    paths.push({
-      index,
-      tempPath: path2.join(dir, getTempFileName(output, "chunk", index))
-    });
-  }
-  return paths;
+  return path2.join(dir, getRangeTempFileName(output, start));
 }
 function findResumableMerged(output, expectedSize) {
   const merged = path2.join(path2.dirname(path2.resolve(output)), getMergedTempFileName(output));
@@ -6996,16 +7049,17 @@ function findResumableMerged(output, expectedSize) {
     return null;
   }
 }
-async function mergeChunks(chunkFiles, mergedPath) {
-  const ordered = [...chunkFiles].sort((a, b) => a.index - b.index);
+async function mergeChunks(leaseFiles, mergedPath) {
+  const ordered = [...leaseFiles].sort((a, b) => a.start - b.start);
   const out = fs2.createWriteStream(mergedPath, { flags: "w" });
   let outError;
   out.on("error", (e2) => {
     outError = e2;
   });
   try {
-    for (const chunk of ordered) {
-      const src = fs2.createReadStream(chunk.tempPath);
+    for (const lease of ordered) {
+      const expected = lease.end - lease.start + 1;
+      const src = fs2.createReadStream(lease.tempPath, { end: expected - 1 });
       for await (const data of src) {
         if (outError)
           throw outError;
@@ -7104,19 +7158,43 @@ async function fileExists(filePath) {
 }
 
 // node_modules/justget/dist/core/downloader.js
+var DEFAULT_MIN_SLICE = 4 * 1024 * 1024;
+var DEFAULT_OVERTAKE_RATIO = 0.5;
 function sleep(ms) {
   return new Promise((resolve4) => setTimeout(resolve4, ms));
 }
+var LeaseResizedError = class extends Error {
+};
+var HANDOFF_QUIET_MS = 400;
+function minSliceOf(cfg) {
+  return cfg.minSliceSize ?? DEFAULT_MIN_SLICE;
+}
+function avgSpeed(w) {
+  const total = w.bytesWritten + (w.current ? w.current.downloaded - w.current.base : 0);
+  return total / Math.max(1, Date.now() - w.startedAt);
+}
+function leaseCursor(lease) {
+  const size = (() => {
+    try {
+      return fs4.statSync(lease.tempPath).size;
+    } catch {
+      return 0;
+    }
+  })();
+  return lease.start + Math.min(size, lease.end - lease.start + 1);
+}
 async function download(options) {
   const startedAt = Date.now();
-  const { url, output, mirrors = [] } = options;
+  const { url, output } = options;
   if (!url)
-    throw new Error("url is required / url \u5FC5\u586B");
+    throw new Error(t("url is required"));
   if (!output)
-    throw new Error("output is required / output \u5FC5\u586B");
+    throw new Error(t("output is required"));
+  const primary = url.trim();
+  const mirrors = [...new Set((options.mirrors ?? []).map((m2) => m2.trim()))].filter((m2) => m2.length > 0 && m2 !== primary);
   const cfg = mergeConfig(options.options);
   validateConfig(cfg);
-  const result = await runDownload(url, output, mirrors, cfg);
+  const result = await runDownload(primary, output, mirrors, cfg);
   const final = { ...result, duration: Date.now() - startedAt };
   if (cfg.onComplete)
     cfg.onComplete(final);
@@ -7146,29 +7224,23 @@ async function runDownload(url, output, mirrors, cfg) {
       return summarize(outPath, contentLength, [], startedAt, []);
     }
   }
-  const chunks = [];
+  const leases = [];
   if (supportsRange && contentLength !== void 0 && contentLength > 0) {
-    const chunkSize = calculateChunkSize(contentLength, cfg.chunks ?? "auto", cfg.minChunkSize);
-    const count = calculateChunkCount(contentLength, chunkSize);
-    const ranges = createChunkRanges(contentLength, count);
-    const tempPaths = buildChunkTempPaths(outPath, ranges.length);
-    for (let i2 = 0; i2 < ranges.length; i2++) {
-      const [start, end] = ranges[i2];
-      chunks.push({
-        index: i2,
-        start,
-        end,
-        size: end - start + 1,
-        tempPath: tempPaths[i2].tempPath,
-        status: "pending",
-        failures: 0
-      });
-    }
+    leases.push({
+      id: 0,
+      start: 0,
+      end: contentLength - 1,
+      tempPath: buildLeaseTempPath(outPath, 0),
+      status: "leased",
+      owner: "primary"
+    });
   }
   const ctx = {
     output: outPath,
     contentLength,
-    chunks,
+    leases,
+    nextLeaseId: leases.length,
+    maxLeases: typeof cfg.chunks === "number" ? Math.max(1, cfg.chunks) : Number.POSITIVE_INFINITY,
     workers: [],
     cfg,
     done: false,
@@ -7179,14 +7251,26 @@ async function runDownload(url, output, mirrors, cfg) {
   const emitProgress = () => {
     if (!cfg.onProgress)
       return;
-    const sources = ctx.workers.map((w) => ({
-      id: w.id,
-      url: w.url,
-      downloadedBytes: w.bytesWritten,
-      speed: w.monitor.getCurrentSpeed(),
-      status: w.status
-    }));
-    const downloadedBytes = ctx.chunks.length > 0 ? ctx.chunks.reduce((sum, c) => sum + (c.status === "done" ? c.size : 0), 0) : ctx.workers.reduce((sum, w) => sum + w.bytesWritten, 0);
+    const sources = ctx.workers.map((w) => {
+      const completed = ctx.leases.filter((l) => l.status === "done" && l.owner === w.id);
+      return {
+        id: w.id,
+        url: w.url,
+        downloadedBytes: w.bytesWritten,
+        speed: w.monitor.getCurrentSpeed(),
+        status: w.status,
+        completedRanges: completed.length > 0 ? completed.map((l) => ({ start: l.start, end: l.end })) : void 0,
+        activeRange: w.current ? { start: w.current.start, end: w.current.end, downloaded: w.current.downloaded } : void 0
+      };
+    });
+    const downloadedBytes = ctx.leases.length > 0 ? ctx.leases.reduce((sum, l) => {
+      let size = 0;
+      try {
+        size = fs4.statSync(l.tempPath).size;
+      } catch {
+      }
+      return sum + Math.min(size, l.end - l.start + 1);
+    }, 0) : ctx.workers.reduce((sum, w) => sum + w.bytesWritten, 0);
     const total = ctx.contentLength ?? downloadedBytes;
     const instant = ctx.workers.reduce((sum, w) => sum + w.monitor.getCurrentSpeed(), 0);
     const elapsedMs = Math.max(1, Date.now() - startedAt);
@@ -7206,12 +7290,12 @@ async function runDownload(url, output, mirrors, cfg) {
     const size = ctx.contentLength ?? 0;
     if (primarySpeed >= (cfg.fastPrimaryThreshold ?? 512 * 1024 * 4))
       return false;
-    if (size < (cfg.sizeThreshold ?? 50 * 1024 * 1024))
+    if (size < (cfg.sizeThreshold ?? 1024 * 1024))
       return false;
     if (primarySpeed < (cfg.speedThreshold ?? 512 * 1024))
       return true;
-    const downloaded = ctx.chunks.reduce((s2, c) => s2 + (c.status === "done" ? c.size : 0), 0);
-    if (size > 0 && downloaded / size < 0.3 && primarySpeed < (cfg.speedThreshold ?? 512 * 1024) * 1.5)
+    const doneBytes = ctx.leases.reduce((s2, l) => s2 + (l.status === "done" ? l.end - l.start + 1 : 0), 0);
+    if (size > 0 && doneBytes / size < 0.3 && primarySpeed < (cfg.speedThreshold ?? 512 * 1024) * 1.5)
       return true;
     return false;
   };
@@ -7248,7 +7332,7 @@ async function runDownload(url, output, mirrors, cfg) {
   };
   const startWorker = (w) => {
     ctx.workers.push(w);
-    w.monitor.startSampling(() => w.bytesWritten);
+    w.monitor.startSampling(() => w.bytesWritten + (w.current ? w.current.downloaded - w.current.base : 0));
     void runWorker(w, ctx, emitProgress).catch((err) => {
       w.error = err;
       w.status = "failed";
@@ -7278,29 +7362,51 @@ async function runDownload(url, output, mirrors, cfg) {
     if (ctx.done)
       return;
     const active = ctx.workers.filter((w) => w.status === "active" && !w.aborted);
-    if (active.length < 2)
+    const hasLease = (w) => ctx.leases.some((l) => l.status === "leased" && l.owner === w.id);
+    const holders = active.filter(hasLease);
+    const idle = active.filter((w) => !hasLease(w));
+    if (holders.length === 0)
       return;
-    const elapsedMs = Date.now() - startedAt;
-    if (elapsedMs < (cfg.minReplaceTime ?? 3e4))
+    const minReplaceTime = cfg.minReplaceTime ?? 3e4;
+    if (Date.now() - startedAt < minReplaceTime)
       return;
-    const fastest = active.reduce((a, b) => a.monitor.getCurrentSpeed() > b.monitor.getCurrentSpeed() ? a : b);
-    const fastestSpeed = fastest.monitor.getCurrentSpeed();
-    if (fastestSpeed <= 0)
-      return;
-    for (const w of active) {
-      if (w === fastest)
-        continue;
-      const ratio = w.monitor.getCurrentSpeed() / fastestSpeed;
-      if (ratio < REPLACEMENT_CONFIG.slowThresholdRatio) {
-        w.slowChecks += 1;
-        if (w.slowChecks >= REPLACEMENT_CONFIG.maxSlowChecks) {
-          w.aborted = true;
-          w.status = "failed";
-          w.controller.abort();
-          emitProgress();
+    const condemn = (w) => {
+      w.aborted = true;
+      w.status = "failed";
+      w.controller.abort();
+      const lease = ctx.leases.find((l) => l.owner === w.id && l.status === "leased");
+      if (lease) {
+        lease.status = "free";
+        lease.owner = void 0;
+        lease.releasedAt = Date.now();
+      }
+      emitProgress();
+    };
+    if (holders.length >= 2) {
+      const fastest = holders.reduce((a, b) => avgSpeed(a) > avgSpeed(b) ? a : b);
+      const fastestSpeed = avgSpeed(fastest);
+      if (fastestSpeed <= 0)
+        return;
+      for (const w of holders) {
+        if (w === fastest)
+          continue;
+        const ratio = avgSpeed(w) / fastestSpeed;
+        if (ratio < REPLACEMENT_CONFIG.slowThresholdRatio) {
+          w.slowChecks += 1;
+          if (w.slowChecks >= REPLACEMENT_CONFIG.maxSlowChecks)
+            condemn(w);
+        } else {
+          w.slowChecks = 0;
         }
+      }
+    } else if (idle.length > 0) {
+      const holder = holders[0];
+      if (avgSpeed(holder) < (cfg.speedThreshold ?? 512 * 1024)) {
+        holder.slowChecks += 1;
+        if (holder.slowChecks >= REPLACEMENT_CONFIG.maxSlowChecks)
+          condemn(holder);
       } else {
-        w.slowChecks = 0;
+        holder.slowChecks = 0;
       }
     }
   }, cfg.replaceCheckInterval ?? 1e4);
@@ -7308,37 +7414,47 @@ async function runDownload(url, output, mirrors, cfg) {
   try {
     await waitForCompletion(ctx, cfg);
     if (!ctx.done) {
-      throw ctx.lastError ?? new Error("Download failed: no source could complete / \u6240\u6709\u6E90\u5747\u5931\u8D25");
+      throw ctx.lastError ?? new Error(t("Download failed: no source could complete"));
     }
     for (const w of ctx.workers) {
       if (w.status === "active")
         w.status = "completed";
     }
     const mergedPath = path3.join(dir, getMergedTempFileName(outPath));
-    if (ctx.chunks.length > 0) {
-      const doneChunks = ctx.chunks.filter((c) => c.status === "done").map((c) => ({ index: c.index, tempPath: c.tempPath }));
-      if (doneChunks.length !== ctx.chunks.length) {
-        throw new Error(`Incomplete chunks: ${doneChunks.length}/${ctx.chunks.length} / \u5206\u5757\u672A\u5168\u90E8\u5B8C\u6210`);
+    if (ctx.leases.length > 0) {
+      const sorted = [...ctx.leases].sort((a, b) => a.start - b.start);
+      let pos = 0;
+      for (const l of sorted) {
+        if (l.status !== "done") {
+          throw new Error(`${t("Lease not done")}: ${l.id}`);
+        }
+        if (l.start !== pos) {
+          throw new Error(`${t("Lease gap")}: expected start ${pos}, got ${l.start}`);
+        }
+        pos = l.end + 1;
       }
-      await mergeChunks(doneChunks, mergedPath);
+      if (ctx.contentLength !== void 0 && pos !== ctx.contentLength) {
+        throw new Error(`${t("Lease coverage mismatch")}: ${pos}/${ctx.contentLength}`);
+      }
+      await mergeChunks(sorted.map((l) => ({ start: l.start, end: l.end, tempPath: l.tempPath })), mergedPath);
     } else {
       const winner = ctx.singleWinnerPath;
       if (!winner || !fs4.existsSync(winner)) {
-        throw new Error("No download produced output / \u672A\u4EA7\u751F\u8F93\u51FA\u6587\u4EF6");
+        throw new Error(t("No download produced output"));
       }
       fs4.renameSync(winner, mergedPath);
     }
     if (cfg.checksum) {
       const validation = await validateFile(mergedPath, cfg.checksum, cfg.checksumAlgorithm ?? "sha256");
       if (!validation.valid) {
-        throw new Error(`Checksum mismatch / \u6821\u9A8C\u548C\u4E0D\u5339\u914D: expected ${cfg.checksum}, got ${validation.actual ?? "n/a"}`);
+        throw new Error(`${t("Checksum mismatch")}: expected ${cfg.checksum}, got ${validation.actual ?? "n/a"}`);
       }
     }
     commitMerged(mergedPath, outPath);
     committed = true;
     removeAllTempFiles(outPath);
     const finalSize = contentLength ?? fs4.statSync(outPath).size;
-    return summarize(outPath, finalSize, ctx.workers, startedAt, ctx.chunks);
+    return summarize(outPath, finalSize, ctx.workers, startedAt, ctx.leases);
   } finally {
     clearTimeout(warmupTimer);
     clearInterval(replaceCheck);
@@ -7369,190 +7485,302 @@ async function waitForCompletion(ctx, cfg) {
   while (Date.now() < deadline) {
     if (ctx.done)
       return;
-    const active = ctx.workers.some((w) => w.status === "active" && !w.aborted);
-    if (ctx.chunks.length === 0) {
-      if (!active && ctx.workers.length > 0) {
-        throw ctx.lastError ?? new Error("All sources failed / \u6240\u6709\u6E90\u5747\u5931\u8D25");
-      }
-    } else {
-      if (ctx.chunks.every((c) => c.status === "done")) {
+    if (ctx.leases.length > 0) {
+      if (ctx.leases.every((l) => l.status === "done")) {
         ctx.done = true;
         return;
       }
-      if (!active && ctx.chunks.some((c) => c.status !== "done")) {
-        throw ctx.lastError ?? new Error("No active workers and chunks pending / \u65E0\u53EF\u7528\u6E90\u4E14\u4ECD\u6709\u5206\u5757\u672A\u5B8C\u6210");
+      const active = ctx.workers.some((w) => w.status === "active" && !w.aborted);
+      if (!active) {
+        throw ctx.lastError ?? new Error(t("No active workers and leases pending"));
+      }
+    } else {
+      const active = ctx.workers.some((w) => w.status === "active" && !w.aborted);
+      if (!active && ctx.workers.length > 0) {
+        throw ctx.lastError ?? new Error(t("All sources failed"));
       }
     }
     await sleep(100);
   }
-  throw new Error(`Download timeout / \u4E0B\u8F7D\u8D85\u65F6 (${(cfg.timeout ?? 3e5) * 3}ms)`);
+  throw new Error(`${t("Download timeout")} (${(cfg.timeout ?? 3e5) * 3}ms)`);
 }
 async function runWorker(w, ctx, emit) {
   const cfg = ctx.cfg;
-  if (ctx.chunks.length === 0) {
+  if (ctx.leases.length === 0) {
     await downloadSingle(w, ctx, emit);
     return;
   }
   for (; ; ) {
     if (w.aborted || ctx.done)
       return;
-    const chunk = acquireChunk(ctx, w);
-    if (!chunk) {
-      if (ctx.chunks.every((c) => c.status === "done")) {
+    let lease = ctx.leases.find((l) => l.status === "leased" && l.owner === w.id);
+    if (!lease)
+      lease = takeFreeLease(ctx, w);
+    if (!lease)
+      lease = tryOvertakeRightNeighbor(ctx, w);
+    if (!lease && ctx.leases.length < ctx.maxLeases)
+      lease = splitSlowestLease(ctx, w);
+    if (!lease) {
+      if (ctx.leases.every((l) => l.status === "done")) {
         w.status = "completed";
+        emit();
         return;
       }
       await sleep(150);
       continue;
     }
-    chunk.status = "assigned";
-    let succeeded = false;
+    let ok = false;
+    let resized = false;
+    let writtenNow = 0;
     for (let attempt = 0; attempt <= (cfg.retries ?? 0) && !w.aborted; attempt++) {
       if (attempt > 0)
         await sleep(cfg.retryDelay ?? 0);
       try {
-        await downloadChunkToFile(w, chunk, ctx);
-        succeeded = true;
+        const r2 = await downloadLeaseToFile(w, lease, ctx);
+        writtenNow = r2.written;
+        ok = r2.done;
+        resized = !r2.done;
         break;
       } catch (err) {
         const e2 = err;
+        if (w.aborted)
+          break;
         if (isImmediateFailure(e2, e2.status))
           break;
         if (attempt === (cfg.retries ?? 0))
           w.error = e2;
       }
     }
-    if (succeeded) {
-      chunk.status = "done";
-      w.bytesWritten += chunk.size;
+    if (ok) {
+      lease.status = "done";
+      w.lastLeaseEnd = lease.end;
+      w.bytesWritten += writtenNow;
       emit();
-    } else {
-      chunk.status = "pending";
-      chunk.failures += 1;
-      if (w.aborted) {
-        emit();
-        return;
-      }
-      w.status = "failed";
-      w.aborted = true;
-      w.controller.abort();
-      emit();
+      continue;
+    }
+    if (resized && !w.aborted && lease.owner === w.id && lease.status === "leased") {
+      w.bytesWritten += writtenNow;
+      continue;
+    }
+    if (lease.owner === w.id) {
+      lease.status = "free";
+      lease.owner = void 0;
+    }
+    emit();
+    if (w.aborted)
       return;
-    }
+    w.status = "failed";
+    w.aborted = true;
+    w.controller.abort();
+    emit();
+    return;
   }
 }
-function acquireChunk(ctx, w) {
-  if (w.isPrimary) {
-    for (const c of ctx.chunks) {
-      if (c.status === "pending")
-        return c;
-    }
-  } else {
-    for (let i2 = ctx.chunks.length - 1; i2 >= 0; i2--) {
-      if (ctx.chunks[i2].status === "pending")
-        return ctx.chunks[i2];
+function takeFreeLease(ctx, w) {
+  const frees = ctx.leases.filter((l) => l.status === "free").sort((a, b) => a.start - b.start);
+  const lease = frees[0];
+  if (!lease)
+    return void 0;
+  lease.status = "leased";
+  lease.owner = w.id;
+  return lease;
+}
+function tryOvertakeRightNeighbor(ctx, w) {
+  if (w.lastLeaseEnd === void 0)
+    return void 0;
+  const neighbor = ctx.leases.find((l) => l.status === "leased" && l.start === w.lastLeaseEnd + 1 && l.owner && l.owner !== w.id);
+  if (!neighbor)
+    return void 0;
+  const other = ctx.workers.find((x2) => x2.id === neighbor.owner);
+  if (!other || other.aborted)
+    return void 0;
+  const mySpeed = avgSpeed(w);
+  const otherSpeed = avgSpeed(other);
+  const ratio = ctx.cfg.overtakeSpeedRatio ?? DEFAULT_OVERTAKE_RATIO;
+  const otherWritten = other.current?.downloaded ?? 0;
+  if (mySpeed <= 0)
+    return void 0;
+  if (otherSpeed >= mySpeed * ratio)
+    return void 0;
+  if (otherWritten >= minSliceOf(ctx.cfg))
+    return void 0;
+  other.aborted = true;
+  other.status = "failed";
+  other.controller.abort();
+  neighbor.owner = w.id;
+  neighbor.releasedAt = Date.now();
+  return neighbor;
+}
+function splitSlowestLease(ctx, w) {
+  const minSlice = minSliceOf(ctx.cfg);
+  let best;
+  let bestEta = -1;
+  for (const l of ctx.leases) {
+    if (l.status !== "leased" || !l.owner)
+      continue;
+    const cursor2 = leaseCursor(l);
+    const remaining2 = l.end + 1 - cursor2;
+    if (remaining2 < minSlice * 2)
+      continue;
+    const owner = ctx.workers.find((x2) => x2.id === l.owner);
+    const speed = Math.max(1, owner ? owner.monitor.getCurrentSpeed() : 1);
+    const eta = remaining2 / speed;
+    if (eta > bestEta) {
+      bestEta = eta;
+      best = l;
     }
   }
-  return void 0;
+  if (!best)
+    return void 0;
+  const cursor = leaseCursor(best);
+  const remaining = best.end + 1 - cursor;
+  const mid = cursor + Math.floor(remaining / 2);
+  const lease = {
+    id: ctx.nextLeaseId++,
+    start: mid,
+    end: best.end,
+    tempPath: buildLeaseTempPath(ctx.output, mid),
+    status: "leased",
+    owner: w.id
+  };
+  best.end = mid - 1;
+  ctx.leases.push(lease);
+  return lease;
 }
-async function downloadChunkToFile(w, chunk, ctx) {
-  const stream = await openRangeStream(w.url, chunk.start, chunk.end, {
-    connectTimeout: ctx.cfg.connectTimeout,
-    timeout: ctx.cfg.timeout,
-    signal: w.controller.signal
-  });
-  const ws = createWriteStream2(chunk.tempPath, { flags: "w" });
-  let written = 0;
-  let skipped = 0;
-  const skipBytes = stream.supportsRange ? 0 : chunk.start;
+async function downloadLeaseToFile(w, lease, ctx) {
+  if (lease.releasedAt !== void 0) {
+    const quiet = HANDOFF_QUIET_MS - (Date.now() - lease.releasedAt);
+    if (quiet > 0)
+      await sleep(quiet);
+    lease.releasedAt = void 0;
+  }
+  const leaseSize = lease.end - lease.start + 1;
+  const endAtStart = lease.end;
+  let have = 0;
   try {
-    await consumeBody2(stream.body, async (value) => {
-      if (w.aborted)
-        throw new Error("Aborted");
-      let buffer;
-      if (skipBytes > skipped) {
-        const remain = skipBytes - skipped;
-        if (value.byteLength <= remain) {
-          skipped += value.byteLength;
-          return;
+    have = fs4.statSync(lease.tempPath).size;
+  } catch {
+  }
+  if (have > leaseSize)
+    have = 0;
+  if (have >= leaseSize)
+    return { done: true, written: 0 };
+  const reqStart = lease.start + have;
+  const append = have > 0;
+  w.current = { start: lease.start, end: lease.end, downloaded: have, base: have };
+  try {
+    const stream = await openRangeStream(w.url, reqStart, lease.end, {
+      connectTimeout: ctx.cfg.connectTimeout,
+      timeout: ctx.cfg.timeout,
+      signal: w.controller.signal
+    });
+    const ws = createWriteStream2(lease.tempPath, { flags: append ? "a" : "w" });
+    let written = have;
+    let skipped = 0;
+    const skipBytes = stream.supportsRange ? 0 : reqStart;
+    try {
+      await consumeBody2(stream.body, async (value) => {
+        if (w.aborted)
+          throw new Error("Aborted");
+        if (lease.end !== endAtStart)
+          throw new LeaseResizedError();
+        let buffer;
+        if (skipBytes > skipped) {
+          const remain = skipBytes - skipped;
+          if (value.byteLength <= remain) {
+            skipped += value.byteLength;
+            return;
+          }
+          buffer = Buffer.from(value.subarray(remain));
+          skipped = skipBytes;
+        } else {
+          buffer = Buffer.from(value);
         }
-        buffer = Buffer.from(value.subarray(remain));
-        skipped += remain;
-      } else {
-        buffer = Buffer.from(value);
+        if (buffer.length > 0) {
+          if (!ws.write(buffer)) {
+            await new Promise((resolve4) => ws.once("drain", resolve4));
+          }
+          written += buffer.length;
+          if (w.current)
+            w.current.downloaded = written;
+        }
+      }, w.controller.signal);
+      ws.end();
+      await new Promise((resolve4, reject) => {
+        ws.once("finish", resolve4);
+        ws.once("error", reject);
+      });
+    } catch (err) {
+      if (err instanceof LeaseResizedError) {
+        stream.cancel();
+        ws.end();
+        await new Promise((resolve4) => {
+          ws.once("finish", () => resolve4());
+          ws.once("error", () => resolve4());
+        });
+        return { done: false, written: written - have };
       }
-      if (buffer.length > 0) {
+      ws.destroy();
+      stream.cancel();
+      throw err;
+    }
+    if (written < leaseSize) {
+      throw new Error(`${t("Lease incomplete")}: ${written}/${leaseSize} bytes`);
+    }
+    return { done: true, written: written - have };
+  } finally {
+    w.current = void 0;
+  }
+}
+async function downloadSingle(w, ctx, emit) {
+  const tempPath = path3.join(path3.dirname(ctx.output), getMergedTempFileName(ctx.output) + ".single-" + w.id);
+  w.current = { start: 0, end: ctx.contentLength ?? 0, downloaded: 0, base: 0 };
+  try {
+    const stream = await openRangeStream(w.url, void 0, void 0, {
+      connectTimeout: ctx.cfg.connectTimeout,
+      timeout: ctx.cfg.timeout,
+      signal: w.controller.signal
+    });
+    const ws = createWriteStream2(tempPath, { flags: "w" });
+    let written = 0;
+    try {
+      await consumeBody2(stream.body, async (value) => {
+        if (w.aborted)
+          throw new Error("Aborted");
+        const buffer = Buffer.from(value);
         if (!ws.write(buffer)) {
           await new Promise((resolve4) => ws.once("drain", resolve4));
         }
         written += buffer.length;
-      }
-    }, w.controller.signal);
-    ws.end();
-    await new Promise((resolve4, reject) => {
-      ws.once("finish", resolve4);
-      ws.once("error", reject);
-    });
-  } catch (err) {
-    ws.destroy();
-    stream.cancel();
-    try {
-      fs4.unlinkSync(chunk.tempPath);
-    } catch {
-    }
-    throw err;
-  }
-  const expected = chunk.end - chunk.start + 1;
-  if (written < expected) {
-    try {
-      fs4.unlinkSync(chunk.tempPath);
-    } catch {
-    }
-    throw new Error(`Chunk ${chunk.index} incomplete: ${written}/${expected} bytes / \u5206\u5757\u4E0D\u5B8C\u6574`);
-  }
-}
-async function downloadSingle(w, ctx, emit) {
-  const tempPath = path3.join(path3.dirname(ctx.output), getTempFileName(ctx.output, w.id, 0));
-  const stream = await openRangeStream(w.url, void 0, void 0, {
-    connectTimeout: ctx.cfg.connectTimeout,
-    timeout: ctx.cfg.timeout,
-    signal: w.controller.signal
-  });
-  const ws = createWriteStream2(tempPath, { flags: "w" });
-  let written = 0;
-  try {
-    await consumeBody2(stream.body, async (value) => {
-      if (w.aborted)
-        throw new Error("Aborted");
-      const buffer = Buffer.from(value);
-      if (!ws.write(buffer)) {
-        await new Promise((resolve4) => ws.once("drain", resolve4));
-      }
-      written += buffer.length;
-    }, w.controller.signal);
-    ws.end();
-    await new Promise((resolve4, reject) => {
-      ws.once("finish", resolve4);
-      ws.once("error", reject);
-    });
-    w.bytesWritten = written;
-    w.status = "completed";
-    if (!ctx.done) {
-      ctx.done = true;
-      ctx.singleWinnerPath = tempPath;
-      for (const other of ctx.workers) {
-        if (other !== w && !other.aborted) {
-          other.aborted = true;
-          other.status = "failed";
-          other.controller.abort();
+        if (w.current)
+          w.current.downloaded = written;
+      }, w.controller.signal);
+      ws.end();
+      await new Promise((resolve4, reject) => {
+        ws.once("finish", resolve4);
+        ws.once("error", reject);
+      });
+      w.bytesWritten = written;
+      w.status = "completed";
+      if (!ctx.done) {
+        ctx.done = true;
+        ctx.singleWinnerPath = tempPath;
+        for (const other of ctx.workers) {
+          if (other !== w && !other.aborted) {
+            other.aborted = true;
+            other.status = "failed";
+            other.controller.abort();
+          }
         }
       }
+      emit();
+    } catch (err) {
+      ws.destroy();
+      stream.cancel();
+      throw err;
     }
-    emit();
-  } catch (err) {
-    ws.destroy();
-    stream.cancel();
-    throw err;
+  } finally {
+    w.current = void 0;
   }
 }
 var Downloader = class {
@@ -7560,12 +7788,12 @@ var Downloader = class {
   constructor(options) {
     this.options = options;
   }
-  /** 开始下载 / start download */
+  /** start download */
   start() {
     return download(this.options);
   }
 };
-function summarize(outPath, bytes, workers, startedAt, chunks) {
+function summarize(outPath, bytes, workers, startedAt, leases) {
   const sources = workers.map((w) => ({
     id: w.id,
     url: w.url,
@@ -7574,7 +7802,7 @@ function summarize(outPath, bytes, workers, startedAt, chunks) {
     averageSpeed: w.bytesWritten / Math.max(1, Date.now() - w.startedAt) * 1e3,
     status: w.status
   }));
-  const totalBytes = chunks.reduce((s2, c) => s2 + (c.status === "done" ? c.size : 0), 0) || bytes;
+  const totalBytes = leases.reduce((s2, l) => s2 + (l.status === "done" ? l.end - l.start + 1 : 0), 0) || bytes;
   const duration = Date.now() - startedAt;
   return {
     path: outPath,
@@ -7584,10 +7812,293 @@ function summarize(outPath, bytes, workers, startedAt, chunks) {
     sources
   };
 }
+
+// node_modules/justget/dist/chunks/strategy.js
+function calculateChunkStrategy(fileSize, primarySpeed, primaryProgress) {
+  const cfg = CHUNK_STRATEGY_CONFIG;
+  const sizeFactor = Math.min(fileSize / (100 * 1024 * 1024), 1);
+  const speedFactor = Math.min(primarySpeed / (1024 * 1024), 1);
+  const progressFactor = Math.min(primaryProgress, 1);
+  let primaryReserve = cfg.basePrimaryReserve + sizeFactor * cfg.sizeFactorMax + speedFactor * cfg.speedFactorMax + progressFactor * cfg.progressFactorMax;
+  primaryReserve = Math.max(cfg.minPrimaryReserve, Math.min(cfg.maxPrimaryReserve, primaryReserve));
+  return {
+    primaryReserve,
+    mirrorStart: primaryReserve
+  };
+}
+function calculateChunkSize(fileSize, chunks, minChunkSize) {
+  const min = minChunkSize ?? 1024 * 1024;
+  if (chunks === "auto") {
+    if (fileSize < 10 * 1024 * 1024) {
+      return fileSize;
+    } else if (fileSize < 100 * 1024 * 1024) {
+      return Math.max(min, Math.ceil(fileSize / 4));
+    } else if (fileSize < 1024 * 1024 * 1024) {
+      return Math.max(min, Math.ceil(fileSize / 8));
+    } else {
+      return Math.max(min * 2, Math.ceil(fileSize / 16));
+    }
+  } else {
+    return Math.max(min, Math.ceil(fileSize / chunks));
+  }
+}
+function calculateChunkCount(fileSize, chunkSize) {
+  if (chunkSize === "auto") {
+    chunkSize = calculateChunkSize(fileSize, "auto");
+  }
+  return Math.ceil(fileSize / chunkSize);
+}
+function createChunkRanges(fileSize, chunkCount) {
+  const chunks = [];
+  const chunkSize = Math.ceil(fileSize / chunkCount);
+  for (let i2 = 0; i2 < chunkCount; i2++) {
+    const start = i2 * chunkSize;
+    const end = Math.min(start + chunkSize - 1, fileSize - 1);
+    chunks.push([start, end]);
+  }
+  return chunks;
+}
+
+// node_modules/justget/dist/format.js
+function formatBytes(bytes) {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let value = bytes;
+  let unitIndex = 0;
+  while (value >= 1024 && unitIndex < units.length - 1) {
+    value /= 1024;
+    unitIndex++;
+  }
+  return unitIndex === 0 ? `${Math.round(value)} ${units[unitIndex]}` : `${value.toFixed(1)} ${units[unitIndex]}`;
+}
+function formatSpeed(bytesPerSecond) {
+  const units = ["B", "KB", "MB", "GB"];
+  let value = bytesPerSecond;
+  let unitIndex = 0;
+  while (value >= 1024 && unitIndex < units.length - 1) {
+    value /= 1024;
+    unitIndex++;
+  }
+  return `${value.toFixed(2)} ${units[unitIndex]}`;
+}
+function formatTime(milliseconds) {
+  const seconds = Math.ceil(milliseconds / 1e3);
+  if (seconds < 60) {
+    return `${seconds}s`;
+  }
+  const minutes = Math.floor(seconds / 60);
+  const remainingSeconds = seconds % 60;
+  if (minutes < 60) {
+    return `${minutes}m ${remainingSeconds}s`;
+  }
+  const hours = Math.floor(minutes / 60);
+  const remainingMinutes = minutes % 60;
+  return `${hours}h ${remainingMinutes}m`;
+}
+
+// node_modules/justget/dist/render.js
+var STATUS_KEY = {
+  active: "active",
+  waiting: "waiting",
+  completed: "completed",
+  failed: "failed"
+};
+function statusLabel(status) {
+  return t(STATUS_KEY[status]);
+}
+var ProgressRenderer = class {
+  stream;
+  errStream;
+  enabled;
+  minBarWidth;
+  maxBarWidth;
+  label;
+  quiet;
+  /** sourceId -> three-digit number ('000') */
+  byId = /* @__PURE__ */ new Map();
+  /** Next number to assign */
+  next = 0;
+  /** Row count of the previous frame (exact erase basis) */
+  prevLines = 0;
+  /** Sources whose finish log was already printed */
+  ended = /* @__PURE__ */ new Set();
+  /** Whether any progress was rendered (drives final clear) */
+  started = false;
+  constructor(options = {}) {
+    this.stream = options.stream ?? process.stdout;
+    this.errStream = options.errStream ?? process.stderr;
+    this.minBarWidth = options.minBarWidth ?? 10;
+    this.maxBarWidth = options.maxBarWidth ?? 60;
+    this.label = options.label ?? "";
+    this.quiet = options.quiet ?? false;
+    this.enabled = options.enabled ?? (!this.quiet && this.stream.isTTY === true);
+  }
+  /** render one progress frame */
+  render(progress) {
+    if (!this.enabled)
+      return;
+    const fresh = [];
+    for (const s2 of progress.sources) {
+      if (!this.byId.has(s2.id)) {
+        this.byId.set(s2.id, this.number(this.next++));
+        fresh.push(s2);
+      }
+    }
+    const events = [];
+    for (const s2 of fresh) {
+      events.push(`[${this.byId.get(s2.id)}] ${t("joined")}: ${s2.url}`);
+    }
+    for (const s2 of progress.sources) {
+      if ((s2.status === "completed" || s2.status === "failed") && !this.ended.has(s2.id)) {
+        this.ended.add(s2.id);
+        events.push(`[${this.byId.get(s2.id)}] ${statusLabel(s2.status)}  ${formatBytes(s2.downloadedBytes)}`);
+      }
+    }
+    const active = progress.sources.filter((s2) => s2.status === "active" || s2.status === "waiting");
+    const total = progress.totalBytes;
+    const frame = [
+      this.totalHead(progress),
+      this.totalBar(progress),
+      ...active.map((s2) => this.sourceLine(s2, total))
+    ];
+    this.clearRegion();
+    for (const line of events)
+      this.write(`\r${line}
+`);
+    frame.forEach((line, i2) => this.write(i2 === frame.length - 1 ? `\r${line}` : `\r${line}
+`));
+    this.prevLines = frame.length;
+    this.started = true;
+  }
+  /** finish: clear region, print summary */
+  complete(result, onDone) {
+    const lines = [];
+    if (this.started) {
+      this.clearRegion();
+      lines.push(`\u2713 ${t("Download complete")}!`);
+    } else {
+      lines.push("");
+      lines.push(`\u2713 ${t("Download complete")}!`);
+    }
+    if (!this.quiet && result && result.sources.length > 0) {
+      for (const s2 of result.sources) {
+        const num = this.byId.get(s2.id) ?? this.number(this.next++);
+        lines.push(`  [${num}] ${s2.url}  ${formatBytes(s2.bytes)}  ${formatSpeed(s2.averageSpeed)}/s  ${statusLabel(s2.status)}`);
+      }
+    }
+    this.prevLines = 0;
+    this.write(lines.map((l) => `${l}
+`).join(""), onDone);
+  }
+  /** fail: clear region, print error */
+  fail(message, onDone) {
+    if (this.started)
+      this.clearRegion();
+    this.prevLines = 0;
+    this.writeTo(this.errStream, `
+\u2717 ${t("Download failed")}: ${message}
+`, onDone);
+  }
+  // frame line builders ----
+  totalHead(p) {
+    const pct = p.percentage.toFixed(1);
+    const eta = p.eta > 0 ? `ETA ${formatTime(p.eta)}` : "ETA --";
+    return `${this.label}  ${pct}%  ${formatBytes(p.downloadedBytes)} / ${formatBytes(p.totalBytes)}  ${formatSpeed(p.speed)}/s  ${eta}`;
+  }
+  totalBar(p) {
+    const pct = p.percentage.toFixed(1);
+    const bar = this.bar(p.percentage / 100, this.barWidth(this.columns() - 12));
+    return `  ${bar}  ${pct}%`;
+  }
+  sourceLine(s2, total) {
+    const num = this.byId.get(s2.id) ?? this.number(this.next++);
+    const head = `  ${num}  `;
+    const tail = `  ${formatBytes(s2.downloadedBytes)}  ${formatSpeed(s2.speed)}/s`;
+    const width = this.barWidth(this.columns() - head.length - tail.length - 3);
+    return `${head}[${this.positionBar(s2, total, width)}]${tail}`;
+  }
+  /**
+   * Render a source bar by file position: the whole bar represents the
+   * whole file; '=' completed ranges (chunks this source finished),
+   * '.' in-flight range, '-' everything else. The primary fills from the
+   * front, mirrors from the back; together the bars tile the file.
+   */
+  positionBar(s2, total, width) {
+    if (!(total > 0) || !s2.completedRanges && !s2.activeRange) {
+      return this.bar(total > 0 ? Math.min(1, s2.downloadedBytes / total) : 0, width);
+    }
+    const chars = new Array(width).fill("-");
+    const fill = (from, to, ch) => {
+      if (!(to > from))
+        return;
+      const a = Math.max(0, Math.min(width - 1, Math.floor(from / total * width)));
+      const b = Math.max(a + 1, Math.min(width, Math.ceil(to / total * width)));
+      for (let i2 = a; i2 < b; i2++)
+        chars[i2] = ch;
+    };
+    const act = s2.activeRange;
+    if (act && act.end > 0) {
+      fill(act.start, act.start + act.downloaded, "=");
+      fill(act.start + act.downloaded, act.end + 1, ".");
+    }
+    for (const r2 of s2.completedRanges ?? [])
+      fill(r2.start, r2.end + 1, "=");
+    return chars.join("");
+  }
+  // low-level drawing ----
+  bar(fraction, width) {
+    const w = Math.max(1, width);
+    const filled = Math.min(w, Math.round(fraction * w));
+    if (filled >= w)
+      return `[${"=".repeat(w)}]`;
+    return `[${"=".repeat(filled)}>${" ".repeat(w - filled - 1)}]`;
+  }
+  columns() {
+    return this.stream.columns ?? 80;
+  }
+  barWidth(available) {
+    return Math.max(this.minBarWidth, Math.min(this.maxBarWidth, available));
+  }
+  number(n) {
+    return String(n).padStart(3, "0");
+  }
+  /**
+   * Erase the previous frame. Cursor protocol: the frame ends with the
+   * cursor at the end of the last line (no trailing newline), so every
+   * move is prevLines-1; the bottom of the screen never scrolls because of
+   * a trailing newline and the frame never drifts (fixes the off-by-one
+   * that used to eat one line of history per redraw).
+   */
+  clearRegion() {
+    if (this.prevLines <= 0)
+      return;
+    this.write("\r");
+    const up = this.prevLines - 1;
+    if (up > 0)
+      this.write(`\x1B[${up}A`);
+    for (let i2 = 0; i2 < this.prevLines; i2++) {
+      if (i2 > 0)
+        this.write("\x1B[1B");
+      this.write("\x1B[2K");
+    }
+    if (up > 0)
+      this.write(`\x1B[${up}A`);
+  }
+  write(chunk, cb) {
+    this.writeTo(this.stream, chunk, cb);
+  }
+  writeTo(target, chunk, cb) {
+    if (cb) {
+      target.write(chunk, void 0, cb);
+    } else {
+      target.write(chunk);
+    }
+  }
+};
 export {
   DEFAULT_CONFIG,
   Downloader,
   EWMA,
+  ProgressRenderer,
   SpeedMonitor,
   calculateAverageSpeed,
   calculateChecksum,
@@ -7598,11 +8109,16 @@ export {
   createChunkRanges,
   download,
   fileExists,
+  formatBytes,
+  formatSpeed,
+  formatTime,
   generateShortHash,
   getFileSize,
   getHashFromTemp,
   getMergedTempFileName,
   getOriginalFromTemp,
+  getRangeStartFromTemp,
+  getRangeTempFileName,
   getSpeedStats,
   getTempDir,
   getTempFileName,
