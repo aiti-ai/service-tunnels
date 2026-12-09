@@ -5,7 +5,7 @@
 # machinery is unnecessary — the version is bumped manually on release.
 #
 # Trigger: workflow_dispatch (manual)
-#   dry_run: true (default) — preflight + typecheck + tests + build + pack
+#   dry_run: true (default) — preflight + typecheck + build + tests + pack
 #   verification (dist/src/docs present, no test/node_modules leakage into the
 #   tarball); false — publish for real.
 #
@@ -22,7 +22,7 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "Dry run (preflight + tests + build + pack verification, no publish)"
+        description: "Dry run (preflight + typecheck + build + tests + pack verification, no publish)"
         required: false
         default: "true"
         type: choice
@@ -61,13 +61,15 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      - name: Tests (all green or no publish)
-        run: npm test
-
       # dist/ is gitignored — the tarball can only ship what CI builds here.
       # build = justget browser bundle + vendor copy + tsc + dts fixups.
+      # The schema contract test requires dist/tunnels.js, so the build must
+      # precede the tests (npm test also builds via its pretest script).
       - name: Build
         run: npm run build
+
+      - name: Tests (all green or no publish)
+        run: npm test
 
       - name: Pack — verify tarball contents (dist + src + docs present, no test/node_modules leakage)
         # npm 10 (node22 CI) prefixes files[].path with 'package/' and keeps

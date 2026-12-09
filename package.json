@@ -49,6 +49,7 @@
   "scripts": {
     "build": "npm run build:justget && npm run build:justget-browser && tsc -p tsconfig.build.json && node scripts/fix-dts.mjs && node scripts/copy-vendor.mjs",
     "prepack": "npm run build:justget && npm run build",
+    "pretest": "npm run build",
     "test": "node --test --test-force-exit \"test/**/*.test.mjs\"",
     "typecheck": "tsc --noEmit",
     "build:justget": "node scripts/build-justget.mjs",
