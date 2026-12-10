@@ -223,3 +223,9 @@ test("matchHostAlias: exact wins, wildcard covers subdomains but not the bare su
   assert.equal(matchHostAlias(aliases, "pi.alot.pw"), null);
   assert.equal(matchHostAlias(undefined, "st.alot.pw"), null);
 });
+
+test("shellLine refuses % (cmd.exe expands %VAR% even inside quotes)", () => {
+  assert.throws(() => shellLine({ cmd: "npx.cmd", args: ["-y", "pkg", "--env", "X=%PATH%"], shell: true }), /cmd\.exe expands %VAR%/);
+  // a normal Windows shim invocation is unaffected
+  assert.equal(shellLine({ cmd: "npx.cmd", args: ["-y", "@scope/pkg", "--port", "12345"], shell: true }), 'npx.cmd -y @scope/pkg --port 12345');
+});

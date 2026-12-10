@@ -1,3 +1,26 @@
+## 0.6.5 (2026-12-10)
+
+Security hardening found by an audit of the `run` / UI-gate / host-alias work:
+
+- **UI panel: a malformed `Origin` could kill the process.** `new URL(origin)` ran eagerly on
+  every POST, so `Origin: null` (what sandboxed iframes and `file://` pages send) rejected the
+  async handler and **took the whole admin panel down** — unauthenticated with `--auth none`,
+  and self-DoS for any signed-in user with the gate on. Parsing is now fail-closed (403), and a
+  regression test pins "must not throw / panel still alive".
+- **UI auth gate: hop-by-hop headers are no longer forwarded to the provider.** A client could
+  send `Connection: x-forwarded-proto` (making the provider drop our value) or an `Upgrade`
+  that never completes; a chunked request used to reach the provider as `400`. Per RFC 7230
+  §6.1 `connection/keep-alive/proxy-*/te/trailer/transfer-encoding/upgrade` are stripped, and
+  `x-forwarded-proto` now follows the socket instead of a request header.
+- **Host aliases require an auth backend.** An alias whose target binding was exposed with
+  `--auth none` used to blind-forward straight to the app — turning the "sts is only the auth
+  layer" feature into an anonymous proxy for that port. It now answers 403 with a hint to
+  expose with `--auth` (internal trusted bypass still passes).
+- **`run` on Windows refuses `%` in the command line.** cmd.exe expands `%VAR%` even inside
+  double quotes and command-line escaping does not exist for it, so `--app-env X=%PATH%` would
+  silently become the machine's PATH. It now fails closed with an explanatory error instead of
+  spawning.
+
 ## 0.6.4 (2026-12-10)
 
 - **Host aliases are checked before the vhost grammar.** A registered alias means "sts is only the

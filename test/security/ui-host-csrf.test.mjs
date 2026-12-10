@@ -106,3 +106,26 @@ test("the shared proxy transport binds loopback when asked (it carries open bind
     await new Promise((r) => srv.close(() => r()));
   }
 });
+
+test("a malformed Origin is rejected, never thrown (panel must survive)", async () => {
+  // "null" is what sandboxed iframes / file:// pages send. Feeding it to new URL() used
+  // to reject the async handler and KILL the whole panel — an unauthenticated POST to
+  // 127.0.0.1:<ui>/api/* was a remote DoS against the admin UI (auth none) and a
+  // self-DoS for any signed-in user (auth on).
+  // Loopback peers relax the Origin check by design (the CSRF token is the real gate),
+  // so what matters here is that a malformed Origin is never THROWN: the old code parsed
+  // it eagerly and the rejected async handler took the whole panel down.
+  for (const origin of ["null", "%%%%", "http://[", "file://"]) {
+    const r = await req(port, {
+      host: `127.0.0.1:${port}`,
+      path: "/api/expose",
+      method: "POST",
+      headers: { origin, "content-type": "application/json", "x-csrf-token": csrf },
+      body: "{}",
+    });
+    assert.ok(r.status < 500, `Origin ${JSON.stringify(origin)} must not throw (got ${r.status})`);
+  }
+  // ...and the server is still answering afterwards
+  const alive = await req(port, { host: `127.0.0.1:${port}`, path: "/" });
+  assert.equal(alive.status, 200, "the UI must still be alive after malformed Origins");
+});

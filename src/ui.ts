@@ -212,19 +212,32 @@ window.UI_CSRF = '${csrf}';
  * static assets) to the forward-auth service. Path and query stay untouched so
  * the provider's own routing applies; only the hop headers are adjusted.
  */
+/** RFC 7230 §6.1 hop-by-hop headers: never forwarded to the next hop. Forwarding them
+ *  let a client inject `Connection: x-forwarded-proto` (the provider then drops that
+ *  header) or an `Upgrade` that never completes on our plain request. */
+const HOP_BY_HOP = new Set([
+  "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
+  "te", "trailer", "transfer-encoding", "upgrade",
+]);
+
 function pipeToProvider(gate: UiAuthGate, req: import("http").IncomingMessage, res: import("http").ServerResponse): void {
+  const headers: Record<string, string | string[] | undefined> = {};
+  for (const [k, v] of Object.entries(req.headers)) {
+    if (!HOP_BY_HOP.has(k.toLowerCase())) headers[k] = v;
+  }
+  // The provider signs its cookie for this host; keep the browser's view.
+  headers.host = req.headers.host ?? `127.0.0.1:${gate.port}`;
+  // Never trust a request header for the scheme here (same rule as the login redirect):
+  // the socket decides, so a client cannot make the provider issue a Secure cookie over
+  // plain http or vice versa.
+  headers["x-forwarded-proto"] = (req.socket as { encrypted?: boolean }).encrypted ? "https" : "http";
   const upstream = httpRequest(
     {
       host: "127.0.0.1",
       port: gate.port,
       method: req.method,
       path: req.url ?? "/",
-      headers: {
-        ...req.headers,
-        // the provider signs its cookie for this host; keep the browser's view
-        host: req.headers.host ?? `127.0.0.1:${gate.port}`,
-        "x-forwarded-proto": "http",
-      },
+      headers,
       timeout: 10_000,
     },
     (up) => {
@@ -348,9 +361,19 @@ function createHandler(ctx: UiContext): RequestListener {
       // carry the origin the user used to reach the UI (public IP:port / LAN IP:port, not enumerable) —
       // so origin is not restricted (CSRF-token validation still applies; the essence of CSRF defense is the token, not origin).
       const origin = req.headers.origin;
-      const originHost = origin ? new URL(origin).host.replace(/:\d+$/, "").toLowerCase() : "";
-      const originOk = fromLocalTransport || !origin || originHost === "127.0.0.1" || originHost === "localhost" ||
-        (ctx.allowedHosts ?? []).includes(originHost);
+      // A malformed Origin ("null" is what sandboxed iframes send) must be REJECTED, not
+      // thrown: an uncaught URL error rejects the async handler and kills the whole panel
+      // (any POST reaching this gate could take the admin UI down).
+      const originOkay = (): boolean => {
+        if (!origin) return true;
+        try {
+          const h = new URL(origin).host.replace(/:\d+$/, "").toLowerCase();
+          return h === "127.0.0.1" || h === "localhost" || (ctx.allowedHosts ?? []).includes(h);
+        } catch {
+          return false;
+        }
+      };
+      const originOk = fromLocalTransport || originOkay();
       if (!originOk) {
         json(res, 403, { error: "cross-origin request rejected" });
         return;

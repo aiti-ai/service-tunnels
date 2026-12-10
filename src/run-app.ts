@@ -71,9 +71,24 @@ export function quoteWinArg(a: string): string {
   return `"${a.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1")}"`;
 }
 
-/** Single command line for shell mode (Node joins argv with spaces unquoted, which breaks paths with spaces). */
+/**
+ * Single command line for shell mode (Node joins argv with spaces unquoted, which breaks
+ * paths with spaces).
+ *
+ * `%` is rejected on purpose: cmd.exe expands `%VAR%` even INSIDE double quotes, and there
+ * is no escaping for it on a command line — a `--app-env X=%PATH%` would silently become
+ * the machine's PATH. Failing closed keeps "the argv you typed is the argv that runs".
+ */
 export function shellLine(spec: RunCommandSpec): string {
-  return [spec.cmd, ...spec.args].map(quoteWinArg).join(" ");
+  const tokens = [spec.cmd, ...spec.args];
+  const percent = tokens.find((t) => t.includes("%"));
+  if (percent !== undefined) {
+    throw new Error(
+      `cannot pass ${JSON.stringify(percent)} through the Windows shell: cmd.exe expands %VAR% even inside quotes. ` +
+        `Use a .exe entry point, or put the value in --app-env with no % in it.`,
+    );
+  }
+  return tokens.map(quoteWinArg).join(" ");
 }
 
 // ============================================================================

@@ -65,6 +65,25 @@ service-tunnels proxy stop | status
 
 proxy 只管传输层；把某个端口挂到认证之后要走 `expose --mode proxy`（见下）。
 
+### Host alias —— 把代理当成「只做认证」的一层
+
+不是 `<端口>[-<标签>].<后缀>` 形式的主机也能走代理：在 `<configDir>/host-aliases.json` 里声明后，
+请求先按 `site` 做认证，再**原样**（Host 不改）转发到固定端口——后面的应用继续用自己的路由。
+
+```json
+[{ "host": "app.example.com",  "port": 20341, "site": "public" },
+ { "host": "*.app.example.com", "port": 20341, "site": "public" }]
+```
+
+- alias **优先于** vhost 语法：应用自己服务的 `<端口>-<标签>.<域名>` 形式仍会到达应用（否则会被当成
+  代理虚拟主机并回 `403 not enrolled`）。
+- 精确主机优先于 `*.后缀`；通配**不覆盖**裸后缀。非法条目（主机名不合法、端口越界、site 为空）告警跳过。
+- **目标 binding 必须有认证后端**：`port`+`site` 需先用
+  `expose <port> --mode proxy --auth <provider> --site <site>` 登记；指向 `--auth none` 的 binding 会被
+  拒绝（`403 … has no auth backend`），避免变成为该端口做匿名开放代理。受信内部旁路仍然放行。
+- daemon 启动时读取该文件（重启后仍在）；修改后重启 daemon 生效。
+- 典型用法：前面放 nginx/隧道把原始 Host 透传进来，代理只负责登录门。
+
 ## expose —— 一键暴露（tunnel / proxy / both / portmap / ipv6）
 
 ```
@@ -190,7 +209,7 @@ service-tunnels run --no-expose -- npm start        # 只启动，不暴露
 | `--keep` | 子进程退出后保留隧道（打印记录名，便于之后手动停） |
 | `--no-expose` | 只启动不暴露（不需要 daemon） |
 | `--cwd <dir>` | 子进程工作目录 |
-| `--app-env k=v` | 子进程额外环境变量（可重复；省去 POSIX 才有的 `VAR=x cmd` 写法） |
+| `--app-env k=v` | 子进程额外环境变量（可重复；省去 POSIX 才有的 `VAR=x cmd` 写法）。Windows 下命令行含 `%` 会被拒绝：cmd.exe 在双引号内也会展开 `%VAR%`，所以 `run` 直接 fail-closed 而不是悄悄替换成机器环境变量 |
 
 ### 生命周期与收尾
 

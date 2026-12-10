@@ -516,6 +516,17 @@ export async function resolveServiceHost(
     if (!aliasBackend) {
       return { kind: "deny", status: 403, body: `host alias ${alias.host}: port ${alias.port} is not enrolled for site "${alias.site}"` };
     }
+    // An alias exists to put an auth gate in front of an app. A binding without any auth
+    // backend (exposed with --auth none) would turn the alias into an anonymous open
+    // proxy for port 20341 — refuse instead of silently forwarding.
+    const aliasHasAuth = Boolean(aliasBackend.forwardAuth || aliasBackend.basicGatewayPort || aliasBackend.tokenFile);
+    if (!internalBypass && !aliasHasAuth) {
+      return {
+        kind: "deny",
+        status: 403,
+        body: `host alias ${alias.host}: port ${alias.port} has no auth backend — expose it with --auth`,
+      };
+    }
     const aliasGate = await gate(aliasBackend, input);
     if (aliasGate) return aliasGate;
     const aliasPath = mapServicePath(input.url ?? "/", ctx.basePath, aliasBackend.serviceBasePath ?? ctx.serviceBasePath ?? "");

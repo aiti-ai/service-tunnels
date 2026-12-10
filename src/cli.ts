@@ -1447,7 +1447,14 @@ async function main(): Promise<void> {
         console.error(String(err instanceof Error ? err.message : err));
         process.exit(2);
       }
-      const shownCmd = spec.shell ? shellLine(spec) : [spec.cmd, ...spec.args].join(" ");
+      let shownCmd: string;
+      try {
+        shownCmd = spec.shell ? shellLine(spec) : [spec.cmd, ...spec.args].join(" ");
+      } catch (err) {
+        // shell mode can refuse an argument (cmd.exe %VAR% expansion) — fail closed, no spawn
+        console.error(String(err instanceof Error ? err.message : err));
+        process.exit(2);
+      }
       const waitMs = args.wait != null && Number.isFinite(args.wait) ? args.wait : 30_000;
       process.stderr.write(`[run] ${shownCmd}\n`);
       const app = spawnApp(spec, {

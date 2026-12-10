@@ -72,6 +72,32 @@ service-tunnels proxy stop | status
 Proxy management is transport-only; enrolling a port behind auth goes through
 `expose --mode proxy` (see below).
 
+### Host aliases — use the proxy as an auth-only layer
+
+A host that is **not** a `<port>[-<label>].<suffix>` virtual host can still be served through
+the proxy: declare it in `<configDir>/host-aliases.json` and the request is authenticated
+against the named site and then forwarded to a **fixed** port with the `Host` header left
+untouched — the app behind keeps doing its own routing.
+
+```json
+[{ "host": "app.example.com",  "port": 20341, "site": "public" },
+ { "host": "*.app.example.com", "port": 20341, "site": "public" }]
+```
+
+- Aliases are matched **before** the vhost grammar, so an app that serves its own
+  `<port>-<label>.<domain>` hosts still receives them (they would otherwise be parsed as
+  proxy vhosts and answered `403 not enrolled`).
+- Exact hosts win over `*.suffix`; the wildcard does **not** cover the bare suffix. Invalid
+  entries (bad host, port out of range, empty site) are skipped with a warning.
+- **The target binding must have an auth backend.** `port`+`site` must be enrolled with
+  `expose <port> --mode proxy --auth <provider> --site <site>`; an alias pointing at a
+  `--auth none` binding is refused with `403 … has no auth backend` rather than becoming an
+  anonymous open proxy. The internal trusted bypass still passes.
+- The daemon loads the file at start, so it survives restarts; edit it and restart the
+  daemon (or reload) to apply.
+- Typical use: front the panel/app with nginx or a tunnel that passes the original Host
+  through, and let the proxy be nothing but the login gate.
+
 ## expose — one-shot public exposure (tunnel / proxy / both / portmap / ipv6)
 
 ```
@@ -210,7 +236,7 @@ the same as `expose` (`--tunnel`, `--tunnel-set`, `--auth`, `--provider-set`, `-
 | `--keep` | Keep the tunnel after the app exits (prints the record name to stop it later) |
 | `--no-expose` | Launch only — no expose, no daemon needed |
 | `--cwd <dir>` | Child working directory |
-| `--app-env k=v` | Extra env for the child (repeatable; avoids POSIX-only `VAR=x cmd`) |
+| `--app-env k=v` | Extra env for the child (repeatable; avoids POSIX-only `VAR=x cmd`). On Windows a `%` in the command line is refused: cmd.exe expands `%VAR%` even inside quotes, so `run` fails closed instead of silently substituting the machine's environment |
 
 ### Lifetime and teardown
 

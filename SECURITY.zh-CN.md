@@ -54,7 +54,7 @@
 | 2 | **代理/隧道目标默认 loopback**（`127.0.0.1`；应用只绑 IPv6 时用 `::1`；embedder 可按 binding 覆盖），目标 authority 由 `proxyTarget` 锁定、路径无法改写；原始 Host 头会转发给应用 | `src/proxy.ts` `proxyTarget` |
 | 3 | **发现缓存即白名单**（低层 transport `st.proxy.create`）：代理端口必须命中调用方进程树的发现缓存（5s TTL），远程攻击者无法拿它当跳板访问同机 Redis/MySQL 等未暴露服务。文档主推的 D4 transport（`st.proxy.start` + `expose`，以及 embedder API `st.proxy.enroll`）改由**显式 enrollment** 把关：enroll 是进程内可信 embedder 的动作（容器经 root 的 `docker-proxy` 发布端口，监听进程归属校验不能拿来卡它），未 enroll 一律 403 | `src/discovery.ts` `src/proxy-manager.ts` |
 | 4 | **公网暴露默认要求认证**：`expose --auth auto` 默认开启（provider 按平台选 authelia/portal） | `src/expose.ts` |
-| 5 | **fail-closed 认证判定**：forward-auth probe 超时（3s）/连接失败/异常状态码一律 deny，绝不放行 | `src/proxy.ts` `checkForwardAuthReq` |
+| 5 | **fail-closed 认证判定**：forward-auth probe 超时（3s）/连接失败/异常状态码一律 deny，绝不放行 | `src/proxy.ts` `checkForwardAuthReq`。同一规则覆盖 host alias（「sts 只做认证」模式）：目标 binding **没有认证后端**（`--auth none` 暴露）时直接 403，而不是变成匿名开放代理；管理面板收到畸形 `Origin` 时拒绝而不是抛异常 | `src/proxy.ts` `checkForwardAuthReq` `resolveServiceHost`；`src/ui.ts` |
 
 ### 2.2 输入与注入防护
 
