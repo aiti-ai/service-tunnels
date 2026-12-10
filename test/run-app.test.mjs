@@ -207,3 +207,19 @@ test("stopAppTree: a SIGTERM-ignoring child is escalated to SIGKILL", { timeout:
   assert.equal(res.forced, true);
   assert.equal(await waitExit(proc), true, "escalated to SIGKILL and reaped");
 });
+// ── host-alias passthrough (sts as an auth-only layer in front of an app) ────
+
+test("matchHostAlias: exact wins, wildcard covers subdomains but not the bare suffix", async () => {
+  const { matchHostAlias } = await import("../src/proxy.ts");
+  const aliases = [
+    { host: "st.alot.pw", port: 20341, site: "st" },
+    { host: "*.st.alot.pw", port: 20341, site: "st" },
+  ];
+  assert.equal(matchHostAlias(aliases, "st.alot.pw")?.host, "st.alot.pw");
+  assert.equal(matchHostAlias(aliases, "20341-st.st.alot.pw")?.host, "*.st.alot.pw");
+  assert.equal(matchHostAlias(aliases, "foo.bar.st.alot.pw")?.host, "*.st.alot.pw");
+  // the wildcard alone does not cover the bare suffix
+  assert.equal(matchHostAlias([{ host: "*.st.alot.pw", port: 1, site: "st" }], "st.alot.pw"), null);
+  assert.equal(matchHostAlias(aliases, "pi.alot.pw"), null);
+  assert.equal(matchHostAlias(undefined, "st.alot.pw"), null);
+});

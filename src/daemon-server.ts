@@ -1164,6 +1164,7 @@ const proxy = new ProxyManager({
   // Shared transport: loopback only (it carries open bindings; the front proxy/tunnel
   // connects over 127.0.0.1). Portmap/ipv6 run their own dedicated dual-stack managers.
   listenHost: "127.0.0.1",
+  hostAliases: readHostAliases(configDir),
   suffixes: DEFAULT_SUFFIXES,
   baseDomain: resolveBaseDomains(configDir).primary,
   baseDomains: resolveBaseDomains(configDir).list,
@@ -1305,6 +1306,38 @@ for (const rec of exposeRegistry.values()) {
       } catch { /* best effort */ }
     }
   })();
+}
+
+/**
+ * Host-alias passthrough config (`<configDir>/host-aliases.json`): hosts that are not
+ * `<port>[-<label>]` vhosts — e.g. `st.alot.pw` / `*.st.alot.pw` — authenticate against a
+ * site and forward to a fixed port with the Host header untouched, so the app behind keeps
+ * its own routing. Invalid entries are skipped with a warning (never fail the daemon).
+ */
+function readHostAliases(dir: string): import("./proxy.ts").HostAlias[] {
+  const file = join(dir, "host-aliases.json");
+  try {
+    const raw = JSON.parse(readFileSync(file, "utf8")) as unknown;
+    const list = Array.isArray(raw) ? raw : [];
+    const out: import("./proxy.ts").HostAlias[] = [];
+    for (const e of list as Array<Record<string, unknown>>) {
+      const host = typeof e?.host === "string" ? e.host.trim().toLowerCase() : "";
+      const port = Number(e?.port);
+      const site = typeof e?.site === "string" ? e.site.trim() : "";
+      const okHost = /^(\*\.)?[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/.test(host) && host.length <= 253;
+      if (!okHost || !Number.isInteger(port) || port < 1 || port > 65535 || !site) {
+        console.error(`[service-tunnels] host-aliases: skipping invalid entry ${JSON.stringify(e)}`);
+        continue;
+      }
+      out.push({ host, port, site, label: typeof e?.label === "string" && e.label ? e.label : undefined });
+    }
+    return out;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") {
+      console.error(`[service-tunnels] host-aliases: cannot read ${file}: ${(err as Error).message}`);
+    }
+    return [];
+  }
 }
 
 const persistExposeRegistry = () => {

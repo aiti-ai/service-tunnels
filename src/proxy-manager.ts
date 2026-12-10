@@ -97,6 +97,9 @@ export interface ProxyManagerOptions {
    *  carries open (unauthenticated) bindings as well as the auth gateway, so remote
    *  exposure must go through a front proxy/tunnel on loopback. */
   listenHost?: string;
+  /** Host-alias passthrough entries: non-vhost hosts that authenticate and forward to a
+   *  fixed port with the Host header untouched (see HostAlias). */
+  hostAliases?: import("./proxy.ts").HostAlias[];
   /** Internal trusted-client token bypass (see ServiceHostResolveContext.verifyInternalToken).
    *  createServiceTunnels wires st.internal.verify automatically; custom managers pass it as needed. */
   verifyInternalToken?: (authorization: string | undefined) => boolean;
@@ -341,6 +344,7 @@ export class ProxyManager {
         allowIpDirect: this.#opts.allowIpDirect,
         targetHost: this.#opts.targetHost ?? "127.0.0.1",
         listenHost: this.#opts.listenHost, // default 127.0.0.1 inside createProxyServer
+        hostAliases: this.#opts.hostAliases,
         resolveIpDirectPort: (tp) => this.#resolveIpDirectPort(tp),
         resolveIpDirectVhost: (p) => this.#resolveIpDirectVhost(p),
         resolveIpDirectSite: (p, s, l, v) => this.#resolveIpDirectSite(p, s, l, v),

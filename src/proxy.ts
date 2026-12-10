@@ -191,6 +191,8 @@ export interface ProxyOptions {
   /** Local app upstream address (127.0.0.1 default; "::1" for IPv6-loopback-
    *  only apps). Forwarded into every pipe/forward decision. */
   targetHost?: string;
+  /** Host-alias passthrough entries (see HostAlias). */
+  hostAliases?: HostAlias[];
   /** Bind address of the proxy listener itself (default `127.0.0.1`).
    *
    *  This listener is the auth gateway for enrolled vhosts AND an open pipe for open
@@ -319,6 +321,40 @@ export type ServiceHostDecision =
   | { kind: "forward"; target: string }
   | { kind: "static"; status: 200; contentType: string; body: string };
 
+/**
+ * Host-alias passthrough: an operator-registered host (`st.alot.pw`, `*.st.alot.pw`) that is NOT
+ * a `<port>[-<label>].<suffix>` vhost. Such a host authenticates against `site` and forwards to a
+ * FIXED port with the Host header left untouched, so the app behind it keeps doing its own
+ * routing (the reason this exists: sts should be only the auth layer for such a domain).
+ */
+export interface HostAlias {
+  /** Exact host or `*.suffix` wildcard (the wildcard does not match the bare suffix itself). */
+  host: string;
+  /** App port to forward to. */
+  port: number;
+  /** Auth realm (site) whose provider gate applies. */
+  site: string;
+  /** Optional site label (defaults to none). */
+  label?: string;
+}
+
+/** Match `hostname` against the alias list (exact first, then the longest `*.suffix`). */
+export function matchHostAlias(aliases: HostAlias[] | undefined, hostname: string | undefined): HostAlias | null {
+  if (!aliases?.length || !hostname) return null;
+  const h = hostname.toLowerCase().replace(/\.$/, "");
+  const exact = aliases.find((a) => a.host.toLowerCase() === h);
+  if (exact) return exact;
+  let best: HostAlias | null = null;
+  for (const a of aliases) {
+    const pattern = a.host.toLowerCase();
+    if (!pattern.startsWith("*.")) continue;
+    const suffix = pattern.slice(1); // ".st.alot.pw"
+    if (!h.endsWith(suffix) || h === suffix.slice(1)) continue;
+    if (!best || pattern.length > best.host.length) best = a;
+  }
+  return best;
+}
+
 export interface ServiceHostResolveInput {
   host: string | undefined;
   url: string;
@@ -327,12 +363,16 @@ export interface ServiceHostResolveInput {
   cookie?: string;
   remoteAddress?: string;
   forwardedProto?: "http" | "https";
+  /** Original host as seen by the edge (X-Forwarded-Host, may carry the external port). */
+  forwardedHost?: string;
   /** Local port the request actually arrived on (the transport port after DNAT). The IP-direct mapping key. */
   localPort?: number;
 }
 
 export interface ServiceHostResolveContext {
   suffixes: string[];
+  /** Host-alias passthrough entries (see HostAlias). Consulted only when the Host is not a vhost. */
+  hostAliases?: HostAlias[];
   isAllowed: (port: number) => boolean;
   resolveSite?: SiteResolver;
   resolveSuffixSite?: (suffix: string) => string | null;
@@ -462,6 +502,24 @@ export async function resolveServiceHost(
     // Associate the result with a vhost: callers (logs/embedders) can see which vhost this IP:port maps to.
     const vhost = ctx.resolveIpDirectVhost?.(port) ?? undefined;
     return { kind: "pipe", port, host: openHost, url: mapServicePath(input.url ?? "/", ctx.basePath, sb), ...(vhost ? { vhost } : {}) };
+  }
+
+  // ── Host-alias passthrough FIRST ──
+  // An operator-registered host (e.g. `st.alot.pw`, `*.st.alot.pw`) means "sts is only the auth
+  // layer for this domain": authenticate, then forward to the fixed port with the Host header
+  // untouched, so the application behind keeps its own routing — including the vhosts it serves
+  // itself (`<port>-<label>.st.alot.pw` created inside the app). Checked BEFORE the vhost grammar:
+  // otherwise an app-owned `<port>-<label>` host would be swallowed by sts and 403'd.
+  const alias = matchHostAlias(ctx.hostAliases, hostname);
+  if (alias) {
+    const aliasBackend = ctx.resolveSite ? await ctx.resolveSite(alias.port, alias.site, alias.label, hostname) : null;
+    if (!aliasBackend) {
+      return { kind: "deny", status: 403, body: `host alias ${alias.host}: port ${alias.port} is not enrolled for site "${alias.site}"` };
+    }
+    const aliasGate = await gate(aliasBackend, input);
+    if (aliasGate) return aliasGate;
+    const aliasPath = mapServicePath(input.url ?? "/", ctx.basePath, aliasBackend.serviceBasePath ?? ctx.serviceBasePath ?? "");
+    return { kind: "forward", target: proxyTarget(alias.port, aliasPath, aliasBackend.targetHost ?? targetHost) };
   }
 
   const match = parseServiceHost(input.host, ctx.suffixes);
@@ -641,9 +699,14 @@ export async function checkForwardAuthReq(
 }
 
 function renderLoginRedirectReq(template: string, input: ServiceHostResolveInput): string {
+  // Prefer the edge-visible authority/protocol: behind nginx (or sts run behind a tunnel) the
+  // request arrives on loopback over http, so $host/$scheme from the raw request would send the
+  // browser to http://<inner-host>/ (wrong scheme AND no port).
+  const authority = input.forwardedHost || input.host || "";
+  const proto = input.forwardedProto ?? "http";
   const rendered = template
-    .replaceAll("$http_host", input.host ?? "")
-    .replaceAll("$host", input.host ?? "")
+    .replaceAll("$http_host", authority)
+    .replaceAll("$host", authority)
     .replaceAll("$request_uri", input.url ?? "/");
   // Mixed-content protection: the login redirect scheme follows the browser's actual protocol. The template cannot know
   // the public protocol at registration time (local http / reverse-proxy TLS), so upgrade http templates to https
@@ -840,6 +903,7 @@ export function createProxyServer(opts: ProxyOptions): Server {
       },
       {
         suffixes,
+        hostAliases: opts.hostAliases,
         isAllowed,
         resolveSite,
         resolveSuffixSite: opts.resolveSuffixSite,
@@ -971,6 +1035,7 @@ export function createProxyServer(opts: ProxyOptions): Server {
         },
         {
           suffixes,
+          hostAliases: opts.hostAliases,
           isAllowed,
           resolveSite,
           resolveSuffixSite: opts.resolveSuffixSite,

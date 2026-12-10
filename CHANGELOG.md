@@ -1,3 +1,33 @@
+## 0.6.4 (2026-12-10)
+
+- **Host aliases are checked before the vhost grammar.** A registered alias means "sts is only the
+  auth layer for this domain", so its hosts must reach the app untouched — including the app's own
+  `<port>-<label>.<domain>` vhosts. Previously such a host parsed as a service vhost, found no
+  binding and was 403'd, so an app that serves its own vhosts behind an alias (e.g. pi-web's
+  exposures under `*.st.alot.pw`) never saw the request. Exact host > `*.suffix`, then the normal
+  `<port>[-<label>]` resolution for everything else.
+
+## 0.6.3 (2026-12-10)
+
+**Host-alias passthrough** — lets sts be *only* the auth layer for a domain whose app keeps
+doing its own routing:
+
+```jsonc
+// ~/.config/service-tunnels/host-aliases.json
+[{ "host": "st.alot.pw", "port": 20341, "site": "st" },
+ { "host": "*.st.alot.pw", "port": 20341, "site": "st" }]
+```
+
+A request whose Host is neither `<port>.<suffix>` nor `<port>-<label>.<suffix>` is matched
+against these entries: it authenticates against the site's provider and is forwarded to the
+fixed port with the **Host header untouched**, so the application behind sees the real host
+and keeps serving its own virtual hosts (e.g. an app whose extension exposes
+`<port>-<label>.st.alot.pw` itself). Exact hosts win over `*.suffix`; the wildcard does not
+cover the bare suffix. Invalid entries are skipped with a warning.
+
+Also: the login redirect now prefers `X-Forwarded-Host` for the authority (still never for the
+scheme — a request header must not be able to upgrade a redirect, see the security suite).
+
 ## 0.6.2 (2026-12-10)
 
 - **The shared proxy transport now binds loopback.** It was created with a bare
