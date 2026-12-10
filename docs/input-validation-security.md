@@ -26,7 +26,7 @@
  UI (ui.ts, 127.0.0.1)  │  └ add() → #build() → start() │
  ├─ /api/tunnels/add    │       │  │          │         │
  └─ /tunnels/x/toggle   │       │  │          ▼         │
-   (无 CSRF 防护)       │       │  │  spawn(bin,args)   │
+   (P0-2 当时:无 CSRF)  │       │  │  spawn(bin,args)   │
                         │       │  │  shell:false  ← 关键安全性质
  tunnels.json (持久化)  │       │  └── command 类型: shell:true（显式）
  configDir/sites.json   │       ▼
@@ -84,7 +84,11 @@
 
 ### P0-2 UI 服务器 CSRF → RCE
 
-- **位置**：`src/ui.ts`（127.0.0.1:4181）。
+> **当前状态（0.6.1 起）**：面板默认要求 forward-auth 会话（内建 portal，未登录页面 302 / API 401、
+> provider 不可达 fail closed），Host 白名单**先于**认证门执行，每个 POST 仍要 CSRF token；
+> Host 白名单与绑定地址（`--listen`，默认回环）已拆成独立开关。本节保留当时的分析与修复记录。
+
+- **位置**：`src/ui.ts`（默认 127.0.0.1:4181）。
 - **机理**：`res.setHeader("Access-Control-Allow-Origin", "*")`、无 Origin/CSRF 校验。
   恶意网页用 `fetch(url, {method:"POST", body: JSON, headers:{"Content-Type":"text/plain"}})`
   发起**简单请求**（无需 CORS 预检）打到 `http://127.0.0.1:4181/api/tunnels/add`

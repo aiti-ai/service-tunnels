@@ -18,6 +18,17 @@ authzPath / providerPaths / setupConfig 等字段）。加一个新 provider =
   或 Node proxy 的门禁决策（proxy 模式）；
 - provider 只回答一个问题：**"这个请求是否已认证、是否放行"**。
 
+**三个消费方**共用同一套 provider 实例（同 `type#site` 缓存）：
+
+| 消费方 | 用法 |
+|---|---|
+| 隧道/proxy 暴露的应用 | `expose --auth auto/<provider>`（nginx `auth_request` 或 Node proxy 探针） |
+| 独立认证服务（给外部 nginx 用） | `st.auth.server.start({site, port})`（auth-only 模式，无管理界面） |
+| **管理面板 `st ui`** | 同一 auth-only 服务 + 面板内置探针门（0.6.0 起默认开启）：未登录页面 302 到登录页、`/api/*` 401、provider 不可达 fail closed；`--auth none` 才显式关闭 |
+
+面板只支持内建 **portal** 作为门（零依赖、无需二进制）；authelia/oauth2-proxy 这类需要各自协议适配，
+请改用 `expose --auth <provider>` 把它们挂在面板前面。
+
 三种**网关模式**（`gatewayMode`）决定认证协议形态：
 
 | gatewayMode | 认证协议 | 内置实现 | 说明 |

@@ -414,6 +414,10 @@ st.exposes() → 增加 site / localUrl / domainUrl 字段
 
 `ui` 提供站点管理：site 列表/增删、per-site 用户管理、per-site 暴露入口、绑定列表。
 
+**面板本身要登录（0.6.0 起）**：默认用同一套 portal provider 做 forward-auth 门（未登录页面 302 到
+登录页、`/api/*` 401、provider 不可达 fail closed）；`--auth none` 才显式关闭。Host 白名单
+（DNS rebinding 防御）与绑定地址（`--listen`）是两个独立开关。详见 `docs/cli.md` 的 ui 章节。
+
 ---
 
 ## 7. 风险与取舍

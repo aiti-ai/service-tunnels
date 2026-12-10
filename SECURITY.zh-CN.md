@@ -32,6 +32,13 @@
 - 关键防御：scrypt 口令哈希、HMAC 签名会话、限流防爆破、2FA、
   凭据只落 0600 目录
 
+### 边界 D：管理面板（`ui`，默认仅本机）
+- 攻击者：本机任意进程、DNS rebinding 页面、以及面板被绑到回环之外时的任何可达者
+- 攻击面：面板的 HTTP API——它能建用户、改密码、读 Bearer token、启停暴露
+- 关键防御：**默认要求 forward-auth 会话**（内建 portal 以 auth-only 服务运行；未登录页面 302 到登录页，
+  `/api/*` 返回 401 JSON，provider 不可达一律 fail closed）；Host 白名单在认证门**之前**执行；每个 POST
+  另需会话级 CSRF token；Host 白名单与绑定地址（`--listen`，默认回环）是**互相独立的开关**
+
 ---
 
 ## 2. 安全设计（Security Posture）
@@ -59,7 +66,7 @@
 | 9 | **端口合法性**：虚拟主机端口 2-5 位、10–65535 有效范围校验 | `src/proxy.ts` `parseServiceHost` |
 | 10 | **隧道参数输入验证**：所有用户输入在 `TunnelManager.start()`（库边界）与 daemon RPC `tunnel.add`/`expose`（IPC 边界）双入口 fail-closed 校验——ssh host/user 拒绝 `-` 开头（**选项注入 → 本机 RCE**）、token/server/domain 拒绝控制字符（**frpc INI 注入**）、隧道名拒绝路径分隔符（**路径穿越**）、端口 1–65535（expose 辅助端口 0=自动放行）、args/env 空字节拒绝、baseDomain 过 host[:port] 正则；内置隧道全部 `spawn` 无 shell，token 只经 env/单 argv 传递，shell 注入不可能成立；自定义命令隧道（`SERVICE_TUNNELS_TUNNEL_COMMAND_*`，env 注册即 opt-in）的**模板参数（插值进 shell 命令）做全字段控制字符扫描** + **POSIX 单引号转义**（`resolveCustomCommand`：占位符值 `'`→`'\''`，只作字面量——`;`/`|`/`$`/反引号/空格等元字符全部惰性化，无法改写命令结构） | `src/validation.ts` `src/tunnels-custom.ts` |
 | 11 | **`command` 类型显式 opt-in**：唯一 `shell: true` 的隧道类型标记 `dangerous`，经 daemon RPC 必须显式 `dangerous: true`（CLI/UI 均先向用户确认） | `src/daemon-server.ts` `tunnel.add` |
-| 12 | **UI CSRF 防护**：管理面板（127.0.0.1）对所有方法（含 GET）做 Host 白名单（DNS rebinding 无法读取 `/api/config`），所有 POST 另要求同源 Origin + 随机 CSRF token（`timingSafeEqual`）；不设置任何 CORS 放行头，JSON body 上限 1MB | `src/ui.ts` |
+| 12 | **管理面板加固**：面板**默认要求 forward-auth 会话**——内建 portal 以 auth-only 服务运行，每个请求都过它的 authz 探针；未登录页面 302 到 `<basePath>/login?next=…`，`/api/*` 返回 401 JSON（fetch 永远拿不到登录页 HTML），provider 自有路径（登录/2FA/登出）原样转发给它；provider 不可达或策略拒绝一律 **fail closed**（403/503，绝不放行成开放面板）；非 portal 的 `--auth` 直接拒绝而不是静默开放。叠加之上：对所有方法（含 GET）做 Host 白名单（DNS rebinding 无法读取 `/api/config`），且**先于认证门**执行（陌生 Host 进不到登录流程）；所有 POST 另要求同源 Origin + 随机 CSRF token（`timingSafeEqual`）；不设置任何 CORS 放行头，JSON body 上限 1MB。Host 白名单与绑定地址是**独立开关**（`--listen`，默认 `127.0.0.1`），放行外部 Host（反代/隧道转发到回环）不会顺带扩大监听面；`--auth none` 是显式退出 | `src/ui.ts` `src/proxy.ts` `checkForwardAuthReq` |
 | 13 | **Windows IPC 鉴权**：TCP IPC 要求每实例随机 secret 请求头（存 0600 state.json）；POSIX unix socket 0600 | `src/daemon-server.ts` `src/daemon.ts` |
 | 14 | **auth provider 参数验证**（与隧道同类的配置文件注入面）：用户名统一字符集门（`validateUserName`，YAML 键 / htpasswd 行 / totp 导出文件名的根修复，authelia/basic/portal 的 UserManager + daemon IPC 双入口）；oauth2-proxy OIDC 参数（issuerUrl 必须 http(s) URL、clientId/secret 拒控制字符）写入 TOML 前**转义**（TOML 注入同 frpc INI 类）；authelia users_database.yml 值 YAML 转义；`autheliaReloadCmd`（shell 命令）禁止经 IPC 传入（仅库/配置） | `src/validation.ts` `src/providers/oauth2-proxy.ts` `src/authelia.ts` `src/providers/basic.ts` `src/providers/portal.ts` `src/daemon-server.ts` |
 
@@ -67,32 +74,32 @@
 
 | # | 设计 | 实现 |
 |---|---|---|
-| 10 | **口令哈希**：scrypt（`node:crypto`，随机 16B salt，64B key） | `src/providers/portal.ts` |
-| 11 | **会话 cookie**：base64url(expiry.name) + HMAC-SHA256 签名，`timingSafeEqual` 验证，HttpOnly + SameSite=Strict | `src/providers/portal.ts` |
-| 12 | **登录防爆破**：按账号滑动窗口（5 次/5 分钟 → 封 15 分钟，指数升级）+ 持久化；仅在客户端 IP 可归因（`trustProxy`）时叠加 IP 维度——无法归因的 loopback 对端绝不按 IP 计数（否则会全站锁死）。登录/2FA/enroll 请求体内置 64KB 上限 | `src/providers/portal.ts` |
-| 13 | **传输加密**：登录密码 RSA-OAEP 前端加密，明文不出浏览器 | `src/providers/portal.ts` |
-| 14 | **2FA**：TOTP（RFC 6238）可选启用，pending 激活机制防止 API 静默替换用户 2FA | `src/providers/portal.ts` |
-| 14a | **记住我（可信设备）**：勾选后会话 TTL 365d（可配）；2FA 复验周期 = TTL/7（最小 1 天）——过期免密码直跳 2FA 步骤页；1FA 弱会话不延长 | `src/providers/portal.ts` |
-| 14b | **人脸 2FA（P1）**：客户端提取 128-d 向量（原始画面不出设备）；**混合加密**上传（一次性 AES-256-GCM 载荷 + RSA-OAEP 包裹密钥）；挑战 nonce 单次消费；眨眼断言（客户端证据，v1 残余风险见 §3.7）；锁定更严（3 次/15min）；模板 pending 首验门 + 与用户删除联动；资产 SHA-256 校验、静态路由白名单 | `src/providers/portal.ts` |
-| 14c | **语音 2FA（P2）**：浏览器 MFCC 78-d 提取（纯 JS，零依赖）；随机数字挑战 + nonce 单次消费；注册质量门（样本两两余弦 ≥ 0.85）；与 face 同严锁定；**两条注册路径**：管理 HMAC 票（单次使用，10min）与登录时自助（仅零方法账户——已有方法者须先过既有因子） | `src/providers/portal.ts` |
-| 15 | **服务绑定**：portal/authelia/redis/nginx 全部只绑定 127.0.0.1 | `src/providers/portal.ts` 等 |
-| 16 | **凭据目录加固**：config/cache 目录 0600（递归 harden），密钥只在 configDir；state.json 0600，仅 Windows TCP IPC 需要写入每实例临时 secret | `src/config.ts` `hardenDir`；`src/state.ts` |
+| 15 | **口令哈希**：scrypt（`node:crypto`，随机 16B salt，64B key） | `src/providers/portal.ts` |
+| 16 | **会话 cookie**：base64url(expiry.name) + HMAC-SHA256 签名，`timingSafeEqual` 验证，HttpOnly + SameSite=Strict | `src/providers/portal.ts` |
+| 17 | **登录防爆破**：按账号滑动窗口（5 次/5 分钟 → 封 15 分钟，指数升级）+ 持久化；仅在客户端 IP 可归因（`trustProxy`）时叠加 IP 维度——无法归因的 loopback 对端绝不按 IP 计数（否则会全站锁死）。登录/2FA/enroll 请求体内置 64KB 上限 | `src/providers/portal.ts` |
+| 18 | **传输加密**：登录密码 RSA-OAEP 前端加密，明文不出浏览器 | `src/providers/portal.ts` |
+| 19 | **2FA**：TOTP（RFC 6238）可选启用，pending 激活机制防止 API 静默替换用户 2FA | `src/providers/portal.ts` |
+| 20 | **记住我（可信设备）**：勾选后会话 TTL 365d（可配）；2FA 复验周期 = TTL/7（最小 1 天）——过期免密码直跳 2FA 步骤页；1FA 弱会话不延长 | `src/providers/portal.ts` |
+| 21 | **人脸 2FA（P1）**：客户端提取 128-d 向量（原始画面不出设备）；**混合加密**上传（一次性 AES-256-GCM 载荷 + RSA-OAEP 包裹密钥）；挑战 nonce 单次消费；眨眼断言（客户端证据，v1 残余风险见 §3.7）；锁定更严（3 次/15min）；模板 pending 首验门 + 与用户删除联动；资产 SHA-256 校验、静态路由白名单 | `src/providers/portal.ts` |
+| 22 | **语音 2FA（P2）**：浏览器 MFCC 78-d 提取（纯 JS，零依赖）；随机数字挑战 + nonce 单次消费；注册质量门（样本两两余弦 ≥ 0.85）；与 face 同严锁定；**两条注册路径**：管理 HMAC 票（单次使用，10min）与登录时自助（仅零方法账户——已有方法者须先过既有因子） | `src/providers/portal.ts` |
+| 23 | **服务绑定**：portal/authelia/redis/nginx 全部只绑定 127.0.0.1 | `src/providers/portal.ts` 等 |
+| 24 | **凭据目录加固**：config/cache 目录 0600（递归 harden），密钥只在 configDir；state.json 0600，仅 Windows TCP IPC 需要写入每实例临时 secret | `src/config.ts` `hardenDir`；`src/state.ts` |
 
 ### 2.4 进程与配置完整性
 
 | # | 设计 | 实现 |
 |---|---|---|
-| 17 | **配置写前预校验**：nginx 配置 `nginx -t` 校验失败抛错回滚 | `src/gateway.ts` |
-| 18 | **动态配置校验**：Authelia `config validate` 通过才重启 | `src/authelia.ts` |
-| 19 | **辅助进程隔离**：框架进程带 `SERVICE_TUNNELS_ROLE` 标记 + 内部端口注册表，双保险——发现结果与用户服务互不混同 | `src/discovery.ts` `src/internal.ts` |
-| 20 | **孤儿进程清理**：guardian 守护进程在宿主崩溃/SIGKILL 时清理全部辅助进程与隧道 | `src/guardian.ts` `src/cleanup.ts` |
-| 21 | **原子下载**：工具二进制下载后原子 rename，防止半成品文件被当作可用工具执行 | `src/tools.ts` `downloadTo` |
+| 25 | **配置写前预校验**：nginx 配置 `nginx -t` 校验失败抛错回滚 | `src/gateway.ts` |
+| 26 | **动态配置校验**：Authelia `config validate` 通过才重启 | `src/authelia.ts` |
+| 27 | **辅助进程隔离**：框架进程带 `SERVICE_TUNNELS_ROLE` 标记 + 内部端口注册表，双保险——发现结果与用户服务互不混同 | `src/discovery.ts` `src/internal.ts` |
+| 28 | **孤儿进程清理**：guardian 守护进程在宿主崩溃/SIGKILL 时清理全部辅助进程与隧道 | `src/guardian.ts` `src/cleanup.ts` |
+| 29 | **原子下载**：工具二进制下载后原子 rename，防止半成品文件被当作可用工具执行 | `src/tools.ts` `downloadTo` |
 
 ### 2.5 端口归属（Port Ownership）
 
 | # | 设计 | 实现 |
 |---|---|---|
-| 22 | **隧道目标端口归属校验**（`expose` 边界：proxy/both/portmap/ipv6）：`verifyPortOwner` 确认端口监听进程属于当前用户（UID/用户名比对），他人端口需 `--force` 显式放行。`st.proxy.enroll()`/`addBinding()` 是显式 embedder API，按设计跳过该校验（见 #3） | `src/discovery.ts` `verifyPortOwner` |
+| 30 | **隧道目标端口归属校验**（`expose` 边界：proxy/both/portmap/ipv6）：`verifyPortOwner` 确认端口监听进程属于当前用户（UID/用户名比对），他人端口需 `--force` 显式放行。`st.proxy.enroll()`/`addBinding()` 是显式 embedder API，按设计跳过该校验（见 #3） | `src/discovery.ts` `verifyPortOwner` |
 
 ---
 

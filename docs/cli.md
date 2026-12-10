@@ -186,6 +186,11 @@ so the child's own flags never collide with `service-tunnels`' flags. Expose opt
 the same as `expose` (`--tunnel`, `--tunnel-set`, `--auth`, `--provider-set`, `--mode`,
 `--site`, `--proxy-port`, `--base-domain`, `--bypass-path`, `--inject-html`, `--name`…).
 
+> **`--auth` is not implied by `--tunnel`.** Like `expose`, `run` without `--auth` exposes the
+> port **unauthenticated** (subject to the `allow-auth-none` switch). For anything reachable from
+> the internet, pass `--auth auto` (default provider) or a named provider — see the demo scripts in
+> [`examples/vue-demo`](../examples/vue-demo), which pair `--tunnel localtunnel` with `--auth auto`.
+
 ### How the port is chosen
 
 1. `--port <p>` — explicit, wins over detection (still waits until the socket accepts).
@@ -438,7 +443,7 @@ service-tunnels config get|set <key> [<value>]
 service-tunnels ui [--port <p>] [--no-browser] [--auth auto|none|<provider>] [--site <s>] [--ui-host <h>] [--listen <addr>]
 ```
 
-### ui — web admin panel (sign-in required by default)
+## ui — web admin panel (sign-in required by default)
 
 The panel can create users, change passwords and read tokens, so it is **behind a
 forward-auth gate by default**: the built-in `portal` provider runs as an auth-only service

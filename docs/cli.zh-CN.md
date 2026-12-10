@@ -169,6 +169,10 @@ service-tunnels run --no-expose -- npm start        # 只启动，不暴露
 `--tunnel-set`、`--auth`、`--provider-set`、`--mode`、`--site`、`--proxy-port`、
 `--base-domain`、`--bypass-path`、`--inject-html`、`--name`…）。
 
+> **`--tunnel` 不会自动带认证**。与 `expose` 一样，`run` 不写 `--auth` 就是**无认证**暴露
+> （受 `allow-auth-none` 开关约束）。凡是要上公网的，请显式加 `--auth auto`（默认 provider）或
+> 指定 provider——`examples/vue-demo` 的脚本就是 `--tunnel localtunnel` 配 `--auth auto`。
+
 ### 端口怎么定
 
 1. `--port <p>` —— 显式指定，优先于探测（仍会等端口可连）；
@@ -401,7 +405,7 @@ service-tunnels config get|set <key> [<value>]
 service-tunnels ui [--port <p>] [--no-browser] [--auth auto|none|<provider>] [--site <s>] [--ui-host <h>] [--listen <addr>]
 ```
 
-### ui —— 网页管理面板（默认必须登录）
+## ui —— 网页管理面板（默认必须登录）
 
 面板能建用户、改密码、读 token，所以**默认挂在 forward-auth 认证门后面**：内建 `portal`
 provider 以 auth-only 服务形式运行，每个请求都要过它的 authz 探针。
