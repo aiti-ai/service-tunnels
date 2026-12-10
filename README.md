@@ -34,6 +34,12 @@ service-tunnels expose 5173 --mode portmap --auth auto    # router port mapping 
 service-tunnels expose 5173 --mode proxy --auth none      # local only (explicit enrollment; --password optional)
 service-tunnels expose 5173 --auth authelia --bypass-path /health --bypass-path /metrics  # auth bypass allowlist (health checks/metrics)
 
+# run = launch + auto-detect the port + expose it (Ctrl-C tears down the child tree and the tunnel)
+service-tunnels run -- npx -y @aiti-ai/pi-web --port 12345     # child flags after `--` reach the child verbatim
+service-tunnels run --tunnel frpc --auth -- pnpm dev           # expose options are the same as `expose`
+service-tunnels run --port 5173 --wait 60000 -- vite --port 5173   # explicit port + longer readiness window
+service-tunnels run --no-expose -- npm start                   # launch only, nothing exposed
+
 # Sites (auth domains): host process vs child processes with separate user stores
 service-tunnels site add host --provider portal --domain web.example.com
 service-tunnels site add services --provider basic
@@ -233,6 +239,7 @@ proxy start|stop|status [--port] [--suffix] [--base-path] [--password] [--foregr
 tunnel list | add | start | stop | remove
 site list | show <name> | add <name> [--provider <p>] [--auth true|false] [--base-path <p>] [--policy <p>] [--domain <d>] | remove <name>
 expose <port> [--mode tunnel|proxy|both] [--site <s>] [--tunnel <t>] [--proxy-port <p>] [--base-domain <d>] [--auth [auto|none|<provider>]] [--name <n>] [--allow-auth-none <true|false>]
+run [--port <p>] [--wait <ms>] [--keep] [--no-expose] [--cwd <dir>] [--app-env k=v] [expose options] -- <command> [args...]   # launch a command, auto-detect its port, expose it
 auth provider list | register <host> | unregister <host>
 auth user list | add | set-password | remove [--site <s>] [--provider ...]   # user management (per site)
 auth totp enroll | disable | status <user> [--site <s>] [--provider ...]     # 2FA management

@@ -7,14 +7,17 @@ import { createServiceTunnels } from "./index.ts";
 import { InternalRegistry } from "./internal.ts";
 import { cachePaths, resolveDirs, readConfigFile, writeConfigFile, type ServiceTunnelsConfigFile } from "./config.ts";
 import { readState } from "./state.ts";
-import { readEnvToolPaths } from "./tools.ts";
+import { readEnvToolPaths, findOnPath } from "./tools.ts";
 import { TUNNEL_PARAM_SCHEMAS, tunnelParamSchema, applyParamSets, coerceParam, type TunnelType, type ParamSpec } from "./tunnels.ts";
 import { validateTunnelConfig } from "./validation.ts";
 import { translate, resolveLang, type Lang } from "./i18n.ts";
 import { upgradeRun, upgradeStatus, upgradePrefetch, serviceAction, upgradeVersion, servicePipelineRun, servicePipelineStatus } from "./upgrade/facade.ts";
-import { readFileSync } from "fs";
+import { readFileSync, existsSync } from "fs";
+import * as nodeOs from "os";
 import * as nodePath from "path";
 import { basename, join } from "path";
+import { listListeningPorts } from "./ports.ts";
+import { resolveRunCommand, shellLine, spawnApp, waitForAppPort, stopAppTree, type RunCommandSpec } from "./run-app.ts";
 
 function usage(lang: Lang = "en"): void {
   console.log(`service-tunnels <command>
@@ -41,6 +44,7 @@ function usage(lang: Lang = "en"): void {
   site list | show <name> | add <name> [--provider <p>] [--auth true|false] [--base-path <p>]
        [--policy <p>] [--domain <d>] [--suffix <s>] [--provider-set k=v ...] | remove <name>
   expose <port> [--tunnel <t>] [--tunnel-set k=v ...] [--auth [auto|none|<provider>]] [--provider-set k=v ...] [--portmap-set k=v ...] [--name <n>] [--nginx-port <p>] [--mode tunnel|proxy|both|portmap|ipv6] [--ipv6-address <addr>] [--site <s>] [--proxy-port <p>] [--base-domain <d>] [--bypass-path <path> ...] [--inject-html <fragment>] [--inject-position head|prepend] [--allow-tool-download <true|false>] [--allow-auth-none <true|false>] [--force]
+  run [--port <p>] [--wait <ms>] [--keep] [--no-expose] [--cwd <dir>] [--app-env k=v] [expose options] -- <command> [args...]   # launch a command, auto-detect its port, expose it
   portmap probe [--gateway <ip>] | list | stop <key>   # router UPnP/NAT-PMP mapping (mode portmap)
   ipv6 diagnose | list | stop <key>                    # public IPv6 diagnosis + direct-expose transports (mode ipv6, no tunnel)
   ssh domain list | create <name> --forward-port <p> [--ssh-port <p>] [--reverse-port <p>] [--host <h>] |
@@ -155,6 +159,14 @@ interface CliArgs {
   provider?: string;
   /** --force: skip port ownership check. */
   force?: boolean;
+  /** st run: readiness deadline in ms (default 30000). */
+  wait?: number;
+  /** st run: keep the tunnel after the app exits. */
+  keep?: boolean;
+  /** st run: child working directory. */
+  cwd?: string;
+  /** st run: extra KEY=VALUE env for the child (repeatable). */
+  appEnv?: Record<string, string>;
   /** --mode tunnel|proxy|both (expose): local vhost without/with tunnel. */
   mode?: string;
   /** --site <name> (expose): auth realm for the local vhost. */
@@ -221,12 +233,38 @@ interface CliArgs {
   [k: string]: unknown;
 }
 
-function parseArgs(argv: string[]): { cmd: string[]; args: CliArgs } {
+function parseArgs(argv: string[]): { cmd: string[]; args: CliArgs; rest: string[] } {
   const args: CliArgs = { json: false, refresh: false, foreground: false };
   const cmd: string[] = [];
+  let rest: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
+    // `--` terminates option parsing: everything after it is the CHILD's argv,
+    // verbatim (`sts run -- npx -y pkg --port 12345`). Existing commands never
+    // used `--`, so this only adds the standard POSIX terminator.
+    if (a === "--") {
+      rest = argv.slice(i + 1);
+      break;
+    }
     switch (a) {
+      case "--wait":
+        args.wait = Number(argv[++i]);
+        break;
+      case "--keep":
+        args.keep = true;
+        break;
+      case "--cwd":
+        args.cwd = argv[++i];
+        break;
+      case "--app-env": {
+        const kv = argv[++i];
+        if (kv === undefined || kv.indexOf("=") <= 0) {
+          console.error(`--app-env expects KEY=VALUE, got "${kv ?? ""}"`);
+          process.exit(2);
+        }
+        (args.appEnv ??= {})[kv.slice(0, kv.indexOf("="))] = kv.slice(kv.indexOf("=") + 1);
+        break;
+      }
       case "--json":
         args.json = true;
         break;
@@ -561,7 +599,7 @@ function parseArgs(argv: string[]): { cmd: string[]; args: CliArgs } {
         cmd.push(a!);
     }
   }
-  return { cmd, args };
+  return { cmd, args, rest };
 }
 
 /** Parse `--set key=value` into a per-namespace map. */
@@ -725,8 +763,169 @@ function parseCliConfigValue(key: keyof ServiceTunnelsConfigFile, value: string)
   }
 }
 
+/** Ensure the daemon is up — tunnel/gateway processes live there, so every
+ *  expose (incl. `run`) must go through it. */
+async function ensureDaemon(st: ReturnType<typeof createServiceTunnels>): Promise<void> {
+  if (st.daemon.status().running) return;
+  st.daemon.start();
+  const deadline = Date.now() + 5_000;
+  while (Date.now() < deadline && !st.daemon.status().running) {
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
+interface ExposeParamSets {
+  tunnelParams?: Record<string, unknown>;
+  providerParams?: Record<string, unknown>;
+  portmapParams?: Record<string, unknown>;
+}
+
+/** Schema-validate + assemble the expose parameter sets from CLI args.
+ *  `--name <saved>` reuses a tunnel declared with `st tunnel add`: its fields
+ *  (everything except the bookkeeping name/type) act as the defaults, and an
+ *  explicit --tunnel-set still wins. Without this, `--name` only labelled the
+ *  tunnel for stop/list, the saved params never reached the provider, and
+ *  publicUrl-based providers came back with url:null while frpc reported a
+ *  successful proxy start. Throws on invalid input. */
+async function buildExposeParams(
+  st: ReturnType<typeof createServiceTunnels>,
+  args: CliArgs,
+): Promise<ExposeParamSets> {
+  let savedTunnel: Record<string, unknown> | null = null;
+  if (args.name) {
+    // Declared tunnels live in tunnels.json (readTunnelConfigs); state().tunnels only lists
+    // RUNNING ones, so asking it made `--name <declared>` silently fall back to defaults.
+    const hit = readTunnelConfigs(st.dirs.configDir).find((x) => x.name === args.name) as Record<string, unknown> | undefined;
+    if (hit) savedTunnel = hit;
+    if (hit && !args.tunnel && typeof hit.type === "string") args.tunnel = hit.type;
+  }
+  let tunnelParams = await applyExposeSets(st, "tunnel", args.tunnel ?? "ngrok", args.tunnelSets ?? {});
+  if (savedTunnel) {
+    const { name: _savedName, type: _savedType, ...savedFields } = savedTunnel;
+    void _savedName; void _savedType;
+    tunnelParams = { ...savedFields, ...(tunnelParams ?? {}) };
+  }
+  const providerParams = await applyExposeSets(st, "provider", typeof args.auth === "string" ? args.auth : "", args.providerSets ?? {});
+  // portmap-set: numeric fields converted; dotted keys nested (sshRouter.host → {sshRouter:{host}})
+  let portmapParams: Record<string, unknown> | undefined;
+  const pm = args.portmapSets ?? {};
+  if (Object.keys(pm).length) {
+    portmapParams = {};
+    for (const [k, v] of Object.entries(pm)) {
+      const val = /^(externalPort|leaseSeconds|port|ssdpTimeoutMs)$/.test(k) ? Number(v) : v;
+      if (k.includes(".")) {
+        // sshRouter.host → { sshRouter: { host } } (merge multiple levels)
+        const parts = k.split(".");
+        let cur = portmapParams;
+        for (let i = 0; i < parts.length - 1; i++) {
+          const seg = parts[i]!;
+          if (typeof cur[seg] !== "object" || cur[seg] === null) cur[seg] = {};
+          cur = cur[seg] as Record<string, unknown>;
+        }
+        cur[parts[parts.length - 1]!] = val;
+      } else {
+        portmapParams[k] = val;
+      }
+    }
+  }
+  return { tunnelParams, providerParams, portmapParams };
+}
+
+type ExposeAttempt = {
+  /** Typed as the expose result shape (the daemon request is untyped): the
+   *  exit-code checks need url/localUrl/baseUrl/error/mode. */
+  res: (import("./expose.ts").ExposeResult & Record<string, unknown>) | null;
+  /** exit code when res is null (2 = invalid params, 1 = daemon failure). */
+  exitCode: number;
+};
+
+/** The one `expose` daemon call — shared by `expose` and `run` (run adds a child
+ *  process that must be torn down first, so the exit decision stays with the
+ *  caller). Prints the same failure diagnostics as `expose` always did. */
+async function exposeViaDaemon(
+  st: ReturnType<typeof createServiceTunnels>,
+  args: CliArgs,
+  port: number,
+  lang: Lang,
+): Promise<ExposeAttempt> {
+  await ensureDaemon(st);
+  let sets: ExposeParamSets;
+  try {
+    sets = await buildExposeParams(st, args);
+  } catch (err) {
+    console.error(String(err instanceof Error ? err.message : err));
+    return { res: null, exitCode: 2 };
+  }
+  const { tunnelParams, providerParams, portmapParams } = sets;
+  let res: ExposeAttempt["res"] = null;
+  try {
+    res = await st.daemon.requestOrThrow("expose", {
+      port,
+      // "auto" → expose resolves the default provider internally (portal, all platforms)
+      // "none" → explicitly unauthenticated (pure passthrough tunnel, uses the none gateway path)
+      auth: args.auth === "auto" || args.auth === true
+        ? "auto"
+        : args.auth === "none" ? false : Boolean(args.auth),
+      provider: typeof args.auth === "string" && args.auth !== "auto" ? args.auth : undefined,
+      mode: args.mode as "tunnel" | "proxy" | "both" | "portmap" | "ipv6" | undefined,
+      site: args.site,
+      proxyPort: args.proxyPort != null ? Number(args.proxyPort) : undefined,
+      baseDomain: args.baseDomain,
+      bypassPaths: args.bypassPaths,
+      ...(args.ipv6Address ? { ipv6: { address: args.ipv6Address } } : {}),
+      ...(args.injectHtml
+        ? { inject: { html: args.injectHtml, position: args.injectPosition === "prepend" ? "prepend" as const : "head" as const } }
+        : {}),
+      tunnelType: args.tunnel,
+      tunnelName: args.name,
+      protocol: args.sshGateway ? "tcp" as const : undefined,
+      // `--tunnel command` runs a raw shell command — this CLI invocation is
+      // the explicit opt-in (same gate as tunnel add).
+      dangerous: args.tunnel === "command",
+      nginxPort: args.nginxPort ? Number(args.nginxPort) : undefined,
+      basePath: args.basePath,
+      tunnelParams,
+      providerParams,
+      ...(portmapParams ? { portmap: portmapParams } : {}),
+      ...(args.ddnsProfile || args.ip || args.txt || args.cname || args.txtUrl || args.aaaa
+        ? { ddns: { profile: args.ddnsProfile, ip: args.ip, txt: args.txt, cname: args.cname, txtUrl: args.txtUrl, aaaa: args.aaaa } }
+        : {}),
+      sshGateway: args.sshGateway,
+      force: args.force,
+      allowToolDownload: args.allowToolDownload,
+      allowAuthNone: args.allowAuthNone,
+    }, 90_000);
+  } catch (err) {
+    console.error(`expose failed in daemon: ${(err as Error).message}`);
+    return { res: null, exitCode: 1 };
+  }
+  if (res === null) {
+    // daemon threw at its boundary — show the daemon log tail (firewall failures / auth disabled /
+    // invalid parameters all show up there; previously stderr was dropped and users only saw a generic hint).
+    console.error(translate(lang, "cli.expose.rejected"));
+    const { stateFile } = cachePaths(st.dirs.cacheDir);
+    try {
+      const lines = readFileSync(`${stateFile}.daemon.log`, "utf8").trim().split("\n");
+      // Prefer error message lines ([daemon] xxx failed: Error: ...); stack lines are omitted
+      const errLines = lines.filter((l) => /\[daemon\].*(failed|error)|Error:/i.test(l));
+      const shown = (errLines.length ? errLines : lines).slice(-4).join("\n");
+      console.error(shown || translate(lang, "cli.expose.daemonLogEmpty"));
+    } catch {
+      console.error(translate(lang, "cli.expose.daemonLogUnreadable"));
+    }
+    return { res: null, exitCode: 1 };
+  }
+  return { res, exitCode: 0 };
+}
+
+/** `run` default tunnel name: `run-<command base name>` (validated charset, ≤64). */
+function runTunnelLabel(cmd0: string): string {
+  const base = basename(cmd0).replace(/[^A-Za-z0-9._-]/g, "");
+  return `run-${base || "app"}`.slice(0, 64);
+}
+
 async function main(): Promise<void> {
-  const { cmd, args } = parseArgs(process.argv.slice(2));
+  const { cmd, args, rest } = parseArgs(process.argv.slice(2));
   const lang = resolveLang(args.lang);
   const st = createServiceTunnels({ configDir: args.configDir, cacheDir: args.cacheDir, guardian: false });
   const sub = cmd[0] ?? "";
@@ -1196,124 +1395,9 @@ async function main(): Promise<void> {
         console.error("expose <port>");
         process.exit(2);
       }
-      // daemon mode: tunnel processes live in the daemon → expose must too
-      let dstat = st.daemon.status();
-      if (!dstat.running) {
-        st.daemon.start();
-        const deadline = Date.now() + 5_000;
-        while (Date.now() < deadline && !st.daemon.status().running) {
-          await new Promise((r) => setTimeout(r, 100));
-        }
-      }
-      let tunnelParams: Record<string, unknown> | undefined;
-      let providerParams: Record<string, unknown> | undefined;
-      let portmapParams: Record<string, unknown> | undefined;
-      // `--name <saved>` reuses a tunnel declared with `st tunnel add`: its fields (everything
-      // except the bookkeeping name/type) act as the defaults, and an explicit --tunnel-set
-      // still wins. Without this, `--name` only labelled the tunnel for stop/list, the saved
-      // params never reached the provider, and publicUrl-based providers came back with
-      // url:null while frpc reported a successful proxy start.
-      let savedTunnel: Record<string, unknown> | null = null;
-      if (args.name) {
-        // Declared tunnels live in tunnels.json (readTunnelConfigs); state().tunnels only lists
-        // RUNNING ones, so asking it made `--name <declared>` silently fall back to defaults.
-        const hit = readTunnelConfigs(st.dirs.configDir).find((x) => x.name === args.name) as Record<string, unknown> | undefined;
-        if (hit) savedTunnel = hit;
-        if (hit && !args.tunnel && typeof hit.type === "string") args.tunnel = hit.type;
-      }
-      try {
-        tunnelParams = await applyExposeSets(st, "tunnel", args.tunnel ?? "ngrok", args.tunnelSets ?? {});
-        if (savedTunnel) {
-          const { name: _savedName, type: _savedType, ...savedFields } = savedTunnel;
-          void _savedName; void _savedType;
-          tunnelParams = { ...savedFields, ...(tunnelParams ?? {}) };
-        }
-        providerParams = await applyExposeSets(st, "provider", typeof args.auth === "string" ? args.auth : "", args.providerSets ?? {});
-        // portmap-set: numeric fields converted; dotted keys nested (sshRouter.host → {sshRouter:{host}})
-        const pm = args.portmapSets ?? {};
-        if (Object.keys(pm).length) {
-          portmapParams = {};
-          for (const [k, v] of Object.entries(pm)) {
-            const val = /^(externalPort|leaseSeconds|port|ssdpTimeoutMs)$/.test(k) ? Number(v) : v;
-            if (k.includes(".")) {
-              // sshRouter.host → { sshRouter: { host } } (merge multiple levels)
-              const parts = k.split(".");
-              let cur = portmapParams;
-              for (let i = 0; i < parts.length - 1; i++) {
-                const seg = parts[i]!;
-                if (typeof cur[seg] !== "object" || cur[seg] === null) cur[seg] = {};
-                cur = cur[seg] as Record<string, unknown>;
-              }
-              cur[parts[parts.length - 1]!] = val;
-            } else {
-              portmapParams[k] = val;
-            }
-          }
-        }
-      } catch (err) {
-        console.error(String(err instanceof Error ? err.message : err));
-        process.exit(2);
-      }
-      // Typed as the expose result shape (the daemon request is untyped): the exit-code
-      // check below needs url/localUrl/baseUrl/error/mode.
-      let res: (import("./expose.ts").ExposeResult & Record<string, unknown>) | null = null;
-      try {
-        res = await st.daemon.requestOrThrow("expose", {
-        port,
-        // "auto" → expose resolves the default provider internally (portal, all platforms)
-        // "none" → explicitly unauthenticated (pure passthrough tunnel, uses the none gateway path)
-        auth: args.auth === "auto" || args.auth === true
-          ? "auto"
-          : args.auth === "none" ? false : Boolean(args.auth),
-        provider: typeof args.auth === "string" && args.auth !== "auto" ? args.auth : undefined,
-        mode: args.mode as "tunnel" | "proxy" | "both" | "portmap" | "ipv6" | undefined,
-        site: args.site,
-        proxyPort: args.proxyPort != null ? Number(args.proxyPort) : undefined,
-        baseDomain: args.baseDomain,
-        bypassPaths: args.bypassPaths,
-        ...(args.ipv6Address ? { ipv6: { address: args.ipv6Address } } : {}),
-        ...(args.injectHtml
-          ? { inject: { html: args.injectHtml, position: args.injectPosition === "prepend" ? "prepend" as const : "head" as const } }
-          : {}),
-        tunnelType: args.tunnel,
-        tunnelName: args.name,
-        protocol: args.sshGateway ? "tcp" as const : undefined,
-        // `--tunnel command` runs a raw shell command — this CLI invocation is
-        // the explicit opt-in (same gate as tunnel add).
-        dangerous: args.tunnel === "command",
-        nginxPort: args.nginxPort ? Number(args.nginxPort) : undefined,
-        basePath: args.basePath,
-        tunnelParams,
-        providerParams,
-        ...(portmapParams ? { portmap: portmapParams } : {}),
-        ...(args.ddnsProfile || args.ip || args.txt || args.cname || args.txtUrl || args.aaaa
-          ? { ddns: { profile: args.ddnsProfile, ip: args.ip, txt: args.txt, cname: args.cname, txtUrl: args.txtUrl, aaaa: args.aaaa } }
-          : {}),
-        sshGateway: args.sshGateway,
-        force: args.force,
-        allowToolDownload: args.allowToolDownload,
-        allowAuthNone: args.allowAuthNone,
-      }, 90_000);
-      } catch (err) {
-        console.error(`expose failed in daemon: ${(err as Error).message}`);
-        process.exit(1);
-      }
-      if (res === null) {
-        // daemon threw at its boundary — show the daemon log tail (firewall failures / auth disabled /
-        // invalid parameters all show up there; previously stderr was dropped and users only saw a generic hint).
-        console.error(translate(lang, "cli.expose.rejected"));
-        const { stateFile } = cachePaths(st.dirs.cacheDir);
-        try {
-          const lines = readFileSync(`${stateFile}.daemon.log`, "utf8").trim().split("\n");
-          // Prefer error message lines ([daemon] xxx failed: Error: ...); stack lines are omitted
-          const errLines = lines.filter((l) => /\[daemon\].*(failed|error)|Error:/i.test(l));
-          const shown = (errLines.length ? errLines : lines).slice(-4).join("\n");
-          console.error(shown || translate(lang, "cli.expose.daemonLogEmpty"));
-        } catch {
-          console.error(translate(lang, "cli.expose.daemonLogUnreadable"));
-        }
-        process.exit(1);
-      }
+      const attempt = await exposeViaDaemon(st, args, port, lang);
+      const res = attempt.res;
+      if (!res) process.exit(attempt.exitCode);
       jsonOut(res);
       // A tunnel that produced no URL is a FAILURE, but this used to exit 0 — a caller
       // that only reads the exit code (the upgrade assistant's expose step, CI scripts)
@@ -1322,6 +1406,139 @@ async function main(): Promise<void> {
       if (!res.url && res.error && (res.mode === "tunnel" || (!res.localUrl && !res.baseUrl))) {
         process.exit(1);
       }
+      break;
+    }
+
+    case "run": {
+      if (!rest.length) {
+        console.error(translate(lang, "cli.run.usage"));
+        process.exit(2);
+      }
+      const cwd = args.cwd ? nodePath.resolve(args.cwd) : process.cwd();
+      if (!existsSync(cwd)) {
+        console.error(translate(lang, "cli.run.badCwd", { dir: cwd }));
+        process.exit(2);
+      }
+      // Warn early: pointing a tunnel at the pi-web host app itself bypasses
+      // its own gates (the extension's self-expose rules apply instead).
+      if (!args.noExpose && /pi-web|aiti-ai/.test(rest.join(" "))) {
+        console.error(translate(lang, "cli.run.selfExposeWarn"));
+      }
+      // Never claim a port that was already listening before we spawned —
+      // that is how a neighbour dev server would get exposed by mistake.
+      const baseline = args.port
+        ? []
+        : (await listListeningPorts("current-user", true)).map((p) => p.port);
+      let spec: RunCommandSpec;
+      try {
+        spec = resolveRunCommand(rest, { lookup: findOnPath });
+      } catch (err) {
+        console.error(String(err instanceof Error ? err.message : err));
+        process.exit(2);
+      }
+      const shownCmd = spec.shell ? shellLine(spec) : [spec.cmd, ...spec.args].join(" ");
+      const waitMs = args.wait != null && Number.isFinite(args.wait) ? args.wait : 30_000;
+      process.stderr.write(`[run] ${shownCmd}\n`);
+      const app = spawnApp(spec, {
+        cwd,
+        env: args.appEnv,
+        // --json: the child's output moves to stderr so stdout stays parseable.
+        pipe: Boolean(args.json),
+        pipeTarget: process.stderr,
+      });
+      // Teardown is wired BEFORE readiness/expose: a Ctrl-C during startup used
+      // to kill only this process and orphan the child tree.
+      let recordName: string | undefined;
+      let finished = false;
+      const finish = async (code: number | null, signal: NodeJS.Signals | null) => {
+        if (finished) return;
+        finished = true;
+        await stopAppTree(app.child);
+        if (recordName && !args.keep) {
+          try { await st.daemon.request("expose.stop", recordName); } catch { /* already gone */ }
+        } else if (recordName) {
+          console.error(translate(lang, "cli.run.keepHint", { name: recordName }));
+        }
+        // shell convention: killed by signal N → 128 + N (SIGINT 130, SIGTERM 143, SIGHUP 129)
+        const signalCode = signal ? 128 + (nodeOs.constants.signals[signal] ?? 0) : 0;
+        process.exit(code ?? signalCode);
+      };
+      process.once("SIGINT", () => { void finish(null, "SIGINT"); });
+      process.once("SIGTERM", () => { void finish(null, "SIGTERM"); });
+      // Closing the terminal sends SIGHUP to the foreground group only: without this
+      // handler the child (its own process group) would survive as an orphan.
+      process.once("SIGHUP", () => { void finish(null, "SIGHUP"); });
+
+      const wait = await waitForAppPort(
+        { child: app.child, explicitPort: args.port, baseline, waitMs },
+        {
+          // pid-scoped listening ports of the child subtree (child itself included)
+          discover: (rootPid) => listListeningPorts(`pid:${rootPid}`, true).then((rows) => rows.map((p) => p.port)),
+          log: (m) => process.stderr.write(`[run] ${m}\n`),
+        },
+      );
+      if (!wait.ready) {
+        if (wait.reason === "timeout") {
+          console.error(translate(lang, "cli.run.timeout", { ms: String(waitMs) }));
+        } else {
+          // The app exited before serving anything — pass its exit code through.
+          console.error(translate(lang, "cli.run.exitedEarly", { code: String(wait.exitCode ?? "?") }));
+        }
+        await finish(wait.reason === "timeout" ? 1 : wait.exitCode ?? 1, null);
+        return;
+      }
+      process.stderr.write(translate(lang, "cli.run.portReady", { port: String(wait.port) }) + "\n");
+
+      let res: ExposeAttempt["res"] = null;
+      if (!args.noExpose) {
+        await ensureDaemon(st);
+        // Registry names differ per mode (tunnel name / proxy:<port>:<label> / ipv6:...)
+        // — diffing expose.list around the call is the only mode-agnostic way.
+        const before = new Set<string>(((await st.daemon.request<{ name: string }[]>("expose.list")) ?? []).map((r) => r.name));
+        const attempt = await exposeViaDaemon(st, { ...args, name: args.name ?? runTunnelLabel(rest[0] ?? "") }, wait.port, lang);
+        res = attempt.res;
+        if (!res) {
+          await finish(attempt.exitCode, null);
+          return;
+        }
+        const after = (await st.daemon.request<{ name: string; port: number }[]>("expose.list")) ?? [];
+        recordName = after.find((r) => !before.has(r.name) && r.port === wait.port)?.name;
+      }
+
+      if (args.json) {
+        jsonOut({
+          run: true,
+          port: wait.port,
+          url: res?.url ?? null,
+          localUrl: res?.localUrl,
+          mode: res?.mode,
+          recordName: recordName ?? null,
+          keep: Boolean(args.keep),
+        });
+      } else if (res?.url) {
+        // the URL alone on its own stdout line — pipeable
+        process.stdout.write(`${res.url}\n`);
+        if (res.loginUrl) process.stderr.write(`[run] login: ${res.loginUrl}\n`);
+      } else if (res?.localUrl || res?.baseUrl) {
+        process.stdout.write(`${res.localUrl ?? res.baseUrl}\n`);
+      }
+      if (recordName) process.stderr.write(translate(lang, "cli.run.record", { name: recordName }) + "\n");
+
+      // A tunnel that produced no URL is a failure (same rule as `expose`).
+      if (res && !res.url && res.error && (res.mode === "tunnel" || (!res.localUrl && !res.baseUrl))) {
+        await finish(1, null);
+        return;
+      }
+
+      // Foreground lifetime: stay attached until the app exits / Ctrl-C.
+      const exit = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
+        if (app.child.exitCode !== null || app.child.signalCode !== null) {
+          resolve({ code: app.child.exitCode, signal: app.child.signalCode });
+          return;
+        }
+        app.child.once("exit", (code, signal) => resolve({ code, signal }));
+      });
+      await finish(exit.code, exit.signal);
       break;
     }
 

@@ -155,6 +155,51 @@ URL 声明：隧道输出中出现 `ST_TUNNEL_URL:<url>`（容忍 `=`/空格分�
 优先于输出解析；无 scheme 的 `host:port` 补 `http://`，`tcp://` 原样保留。典型写法
 `echo ST_TUNNEL_URL:https://myapp.example.com && <真实隧道命令>`。进程非零退出会撤销该 URL（不报假成功）。
 
+## run — 启动命令并暴露它监听的端口
+
+```
+service-tunnels run -- npx -y @aiti-ai/pi-web --port 12345
+service-tunnels run --tunnel frpc --auth -- pnpm dev
+service-tunnels run --port 5173 --wait 60000 -- vite --port 5173
+service-tunnels run --no-expose -- npm start        # 只启动，不暴露
+```
+
+**`--` 之后**的一切原样交给子进程（不做 shell 改写），所以子进程自己的参数不会和
+`service-tunnels` 的参数冲突。暴露相关选项与 `expose` 完全一致（`--tunnel`、
+`--tunnel-set`、`--auth`、`--provider-set`、`--mode`、`--site`、`--proxy-port`、
+`--base-domain`、`--bypass-path`、`--inject-html`、`--name`…）。
+
+### 端口怎么定
+
+1. `--port <p>` —— 显式指定，优先于探测（仍会等端口可连）；
+2. 否则在**子进程树**里找「启动前不存在」的监听端口（隔壁常驻 dev server 永远不会被误认领）；
+   `npx`/`pnpm` 会派生出多层子进程，整棵子树都会被扫描；
+3. 命中多个 → 取端口号最小的，完整候选列表打到 stderr；
+4. `--wait`（默认 30000ms）内等不到 → 杀掉子进程并以 1 退出；子进程先退出则透传它自己的退出码。
+
+### 选项
+
+| 选项 | 含义 |
+|---|---|
+| `--port <p>` | 应用端口（跳过探测） |
+| `--wait <ms>` | 就绪等待上限，默认 `30000` |
+| `--keep` | 子进程退出后保留隧道（打印记录名，便于之后手动停） |
+| `--no-expose` | 只启动不暴露（不需要 daemon） |
+| `--cwd <dir>` | 子进程工作目录 |
+| `--app-env k=v` | 子进程额外环境变量（可重复；省去 POSIX 才有的 `VAR=x cmd` 写法） |
+
+### 生命周期与收尾
+
+前台附随：命令与子进程同生共死。子进程退出或按 Ctrl-C 时，**整棵子进程树**会被杀掉
+（POSIX 进程组 → SIGTERM，必要时 SIGKILL；Windows `taskkill /T /F`），并停掉本次暴露
+（`--keep` 除外）。命令的退出码即子进程退出码（SIGINT 时为 `130`）。
+
+输出：带 `--json` 时子进程 stdout/stderr 转到 stderr，最终摘要（port / url / 记录名）以单个
+JSON 对象打到 stdout；否则公网（或本地）URL 单独占最后一行的 stdout，可直接管道使用。
+
+> 就绪等待是**一次性、有界**的启动窗口（不用 `setInterval`、不做常驻状态轮询）——
+> 设计说明见内部方案文档。
+
 ## tunnel —— 隧道清单管理
 
 ```

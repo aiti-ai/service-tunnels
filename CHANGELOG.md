@@ -1,3 +1,36 @@
+## 0.5.0 (2026-12-10)
+
+**`run`: launch a command and expose the port it binds** — one command instead of
+"start the app, find the port, expose it".
+
+```
+service-tunnels run -- npx -y @aiti-ai/pi-web --port 12345
+service-tunnels run --tunnel frpc --auth -- pnpm dev
+```
+
+- **`--` is a real terminator now.** Everything after it goes to the child verbatim, so
+  the child's own flags (`npx -y`, `--port 12345`) never collide with the CLI's.
+- **The port is discovered, not guessed.** `--port <p>` wins when given; otherwise the
+  child's whole process tree (`npx` → `node` → server) is scanned for a listening port
+  that was **not** listening before the spawn, so a neighbour dev server can never be
+  exposed by mistake. Several candidates → lowest port, full list on stderr.
+- **Bounded readiness wait** (`--wait`, default 30s): no listener in time → the child is
+  torn down and the command exits 1; a child that dies first passes its exit code
+  through instead of reporting a fake success.
+- **Foreground lifetime.** Ctrl-C or the app exiting kills the **whole child tree**
+  (POSIX process group → SIGTERM then SIGKILL; Windows `taskkill /T /F`, since
+  `process.kill` never reaches descendants) and stops the exposure. `--keep` leaves the
+  tunnel running and prints its record name.
+- **Same expose surface as `expose`**: `--tunnel`, `--tunnel-set`, `--auth`,
+  `--provider-set`, `--mode`, `--site`, `--proxy-port`, `--base-domain`,
+  `--bypass-path`, `--inject-html`, `--name`, `--force`… plus `--cwd`, `--app-env k=v`
+  (extra child env without POSIX-only `VAR=x cmd`) and `--no-expose` (launch only).
+- `--json` keeps stdout parseable: the child's output moves to stderr and the summary
+  (port / url / record name) is one JSON object. Otherwise the URL is printed alone on
+  the last stdout line.
+- Expose plumbing shared with `expose` (`ensureDaemon` / `buildExposeParams` /
+  `exposeViaDaemon`) — `expose` behaviour is unchanged.
+
 ## 0.4.1 (2026-12-10)
 
 - **upgrade assistant**: the status page now listens for the server's 15s SSE heartbeat

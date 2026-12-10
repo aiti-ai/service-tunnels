@@ -172,6 +172,55 @@ output parsing; a scheme-less `host:port` gets `http://` prepended, `tcp://` kep
 Typical: `echo ST_TUNNEL_URL:https://myapp.example.com && <real tunnel command>`. A
 non-zero process exit revokes the URL (no false success).
 
+## run — launch a command and expose the port it binds
+
+```
+service-tunnels run -- npx -y @aiti-ai/pi-web --port 12345
+service-tunnels run --tunnel frpc --auth -- pnpm dev
+service-tunnels run --port 5173 --wait 60000 -- vite --port 5173
+service-tunnels run --no-expose -- npm start        # launch only, nothing exposed
+```
+
+Everything **after `--`** is passed to the child process verbatim (no shell rewriting),
+so the child's own flags never collide with `service-tunnels`' flags. Expose options are
+the same as `expose` (`--tunnel`, `--tunnel-set`, `--auth`, `--provider-set`, `--mode`,
+`--site`, `--proxy-port`, `--base-domain`, `--bypass-path`, `--inject-html`, `--name`…).
+
+### How the port is chosen
+
+1. `--port <p>` — explicit, wins over detection (still waits until the socket accepts).
+2. Otherwise the **child's process tree** is scanned for a listening port that was **not
+   listening before the spawn** (a neighbour dev server can never be claimed by mistake).
+   `npx`/`pnpm` spawn several layers of children — the whole subtree is scanned.
+3. Several candidates → the lowest port is used and the full list is printed to stderr.
+4. Nothing before `--wait` (default 30000 ms) → the child is torn down and the command
+   exits 1. A child that exits first passes its own exit code through.
+
+### Options
+
+| Option | Meaning |
+|---|---|
+| `--port <p>` | App port (skips detection) |
+| `--wait <ms>` | Readiness deadline, default `30000` |
+| `--keep` | Keep the tunnel after the app exits (prints the record name to stop it later) |
+| `--no-expose` | Launch only — no expose, no daemon needed |
+| `--cwd <dir>` | Child working directory |
+| `--app-env k=v` | Extra env for the child (repeatable; avoids POSIX-only `VAR=x cmd`) |
+
+### Lifetime and teardown
+
+Foreground: the command stays attached to the child. When the child exits or you press
+Ctrl-C, the **whole child process tree** is killed (POSIX process group → SIGTERM, then
+SIGKILL; Windows `taskkill /T /F`) and the exposure is stopped — unless `--keep`. The
+command's exit code is the child's (`130` on SIGINT).
+
+Output: with `--json` the child's stdout/stderr are forwarded to stderr and the final
+summary (port / url / record name) is a single JSON object on stdout; otherwise the
+public (or local) URL is printed alone on the last stdout line and can be piped.
+
+> The readiness wait is a one-shot, bounded startup window (no `setInterval`, no
+> long-lived state poller) — see the design note in the internal plan document.
+
 ## tunnel — tunnel list management
 
 ```

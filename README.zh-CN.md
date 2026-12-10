@@ -34,6 +34,12 @@ service-tunnels expose 5173 --mode portmap --auth auto   # 路由器动态端口
 service-tunnels expose 5173 --mode proxy --auth none     # 本地开放（显式 enrollment，可选 --password）
 service-tunnels expose 5173 --auth authelia --bypass-path /health --bypass-path /metrics  # 白名单免认证（健康检查/指标）
 
+# run = 启动 + 自动认端口 + 暴露（Ctrl-C 一并收掉子进程树与隧道）
+service-tunnels run -- npx -y @aiti-ai/pi-web --port 12345     # `--` 之后原样交给子进程，与自身参数不冲突
+service-tunnels run --tunnel frpc --auth -- pnpm dev           # 暴露选项与 expose 完全一致
+service-tunnels run --port 5173 --wait 60000 -- vite --port 5173   # 显式端口 + 更长就绪窗口
+service-tunnels run --no-expose -- npm start                   # 只启动，不暴露
+
 # 站点（认证域）：宿主自身 vs 子进程各自独立用户库
 service-tunnels site add host --provider portal --domain web.example.com
 service-tunnels site add services --provider basic
@@ -232,6 +238,7 @@ proxy start|stop|status [--port] [--suffix] [--base-path] [--password] [--foregr
 tunnel list | add | start | stop | remove
 site list | show <name> | add <name> [--provider <p>] [--auth true|false] [--base-path <p>] [--policy <p>] [--domain <d>] | remove <name>
 expose <port> [--mode tunnel|proxy|both] [--site <s>] [--tunnel <t>] [--proxy-port <p>] [--base-domain <d>] [--auth [auto|none|<provider>]] [--name <n>] [--allow-auth-none <true|false>]
+run [--port <p>] [--wait <ms>] [--keep] [--no-expose] [--cwd <dir>] [--app-env k=v] [expose 选项] -- <命令> [参数...]   # 启动命令 → 自动认端口 → 暴露
 auth provider list | register <host> | unregister <host>
 auth user list | add | set-password | remove [--site <s>] [--provider ...]   # 用户管理（按站点）
 auth totp enroll | disable | status <user> [--site <s>] [--provider ...]     # 2FA 管理
