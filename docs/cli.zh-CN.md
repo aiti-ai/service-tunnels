@@ -398,7 +398,7 @@ service-tunnels config get|set <key> [<value>]
                                      #      | base-path | base-path-by-provider <prov:path>
                                      #      | base-domain <domain> | proxy-port <port>
                                      #      | tool-mirrors <tool:url>
-service-tunnels ui [--port <p>] [--no-browser] [--auth auto|none|<provider>] [--site <s>] [--ui-host <h>]
+service-tunnels ui [--port <p>] [--no-browser] [--auth auto|none|<provider>] [--site <s>] [--ui-host <h>] [--listen <addr>]
 ```
 
 ### ui —— 网页管理面板（默认必须登录）
@@ -428,7 +428,8 @@ UI server listening on http://127.0.0.1:4181
 | `--auth auto\|none\|<provider>` | 默认 `auto` = portal 认证门；`none` = **显式**关闭（仅回环 + Host 白名单 + CSRF）；其他 provider 会被拒绝——请用 `expose --auth <provider>` 把那种网关挂在面板前面 |
 | `--site <s>` | 认证域（默认 `default`） |
 | `--port <p>` / `--no-browser` | 面板端口（默认 4181）/ 不自动开浏览器 |
-| `--ui-host <h>` | 远程访问时额外允许的 `Host`；**它同时把监听地址切到 0.0.0.0**，别关掉认证门 |
+| `--ui-host <h>` | 额外允许的 `Host` 头。**它只是 Host 白名单，不会改监听地址**：反代/隧道转发到回环端口时会带上自己的外部 Host，正是这里要放行的对象 |
+| `--listen <addr>` | 绑定地址（默认 `127.0.0.1`）。写 `0.0.0.0`/`::`/具体 IP 才接受远程连接——刻意做成独立开关，让「接受哪个 Host」和「谁能连」互不牵连。绑到回环之外时请保持认证门开启 |
 ```
 
 ## upgrade —— 升级助手

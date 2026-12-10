@@ -63,7 +63,8 @@ function usage(lang: Lang = "en"): void {
   service install|uninstall|start|stop|restart|status|logs|enable|disable --config <upgrade.json>
        [--manager <id>] [--tail <n>]            # service-form verbs via the manager plugin chain
   upgrade version                              # vendored assistant core version
-  ui [--port <p>] [--no-browser] [--auth auto|none|<provider>] [--site <s>] [--ui-host <h>]   # web admin UI (auth gate ON by default)
+  ui [--port <p>] [--no-browser] [--auth auto|none|<provider>] [--site <s>] [--ui-host <h>] [--listen <addr>]
+     # web admin UI (loopback by default; --ui-host only allowlists the Host header)
   stop-all
   status [--json]
   config path | show
@@ -2212,6 +2213,7 @@ async function main(): Promise<void> {
         if (args.configDir) passThrough.push("--config-dir", args.configDir);
         if (args.port) passThrough.push("--port", String(args.port));
         if (args.uiHost) passThrough.push("--ui-host", args.uiHost);
+        if (args.listen) passThrough.push("--listen", args.listen);
         // the auth decision must survive the re-spawn (otherwise --auth none would
         // silently become the default gate, or a custom site would be dropped)
         passThrough.push("--auth", uiAuth === false ? "none" : uiAuth.provider);
@@ -2229,7 +2231,9 @@ async function main(): Promise<void> {
       const ui = await startUi(st, {
         port: args.port ? Number(args.port) : undefined,
         openBrowser: !args.noBrowser,
+        // --ui-host = Host-header allowlist ONLY; --listen = bind address (separate decisions)
         allowedHosts: args.uiHost ? [args.uiHost] : undefined,
+        listen: args.listen,
         auth: uiAuth,
       });
       // Close the auth gate together with the panel (it is a child of this process).

@@ -242,7 +242,8 @@ run [--port <p>] [--wait <ms>] [--keep] [--no-expose] [--cwd <dir>] [--app-env k
 auth provider list | register <host> | unregister <host>
 auth user list | add | set-password | remove [--site <s>] [--provider ...]   # 用户管理（按站点）
 auth totp enroll | disable | status <user> [--site <s>] [--provider ...]     # 2FA 管理
-ui [--port <p>] [--no-browser] [--auth auto|none] [--site <s>]   # 网页管理界面（127.0.0.1，默认必须登录）
+ui [--port <p>] [--no-browser] [--auth auto|none] [--site <s>] [--ui-host <h>] [--listen <addr>]
+                                        # 网页管理界面（默认仅回环 + 必须登录）
 gateway start|stop|status
 status [--json]
 stop-all
@@ -264,7 +265,17 @@ UI server listening on http://127.0.0.1:4181
 
 全新安装会在启动时打印一个 **break-glass** 用户（同时存到 `~/.config/service-tunnels/initial-user.txt`），
 用它完成首次登录；建好真实用户（`auth user add <name> --password <pw>`）后它就失效。单用户机器上
-可以用 `--auth none` 显式关闭认证门，`--site <s>` 选另一个认证域。详见 [CLI 文档](docs/cli.zh-CN.md)。
+可以用 `--auth none` 显式关闭认证门，`--site <s>` 选另一个认证域。
+
+暴露面刻意拆成两个互不牵连的开关：
+
+```bash
+service-tunnels ui --ui-host ui.example.com          # 只白名单这个 Host 头，仍然绑 127.0.0.1
+service-tunnels ui --listen 0.0.0.0 --ui-host 10.0.0.5   # 才真正接受远程连接，并放行该 Host
+```
+
+`--ui-host` 是 Host 白名单（DNS rebinding 防御 + POST 同源校验），**不改监听地址**；隧道/反代转发到
+回环端口是常规用法。`--listen` 才是绑定地址。详见 [CLI 文档](docs/cli.zh-CN.md)。
 
 ## 禁止无认证暴露（auth none 开关）
 

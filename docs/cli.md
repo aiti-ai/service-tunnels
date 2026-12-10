@@ -435,7 +435,7 @@ service-tunnels config get|set <key> [<value>]
                                      #      | base-path | base-path-by-provider <prov:path>
                                      #      | base-domain <domain> | proxy-port <port>
                                      #      | tool-mirrors <tool:url>
-service-tunnels ui [--port <p>] [--no-browser] [--auth auto|none|<provider>] [--site <s>] [--ui-host <h>]
+service-tunnels ui [--port <p>] [--no-browser] [--auth auto|none|<provider>] [--site <s>] [--ui-host <h>] [--listen <addr>]
 ```
 
 ### ui — web admin panel (sign-in required by default)
@@ -467,7 +467,8 @@ exposed apps, but cookies are per-host, so the panel and an exposed vhost ask se
 | `--auth auto\|none\|<provider>` | `auto` (default) = portal gate. `none` = **explicitly** disable the gate (loopback + Host allowlist + CSRF only). Any other provider is refused — use `expose --auth <provider>` to put that gate in front of the panel |
 | `--site <s>` | Auth realm the gate authenticates against (default `default`) |
 | `--port <p>` / `--no-browser` | Panel port (default 4181) / do not open a browser |
-| `--ui-host <h>` | Extra allowed `Host` for remote access; **it also switches the listener to 0.0.0.0**, so keep the auth gate on |
+| `--ui-host <h>` | Extra allowed `Host` header (repeatable via one value at a time). **Only a Host allowlist — it never moves the listener**: a reverse proxy or tunnel forwarding to the loopback port passes its own external Host, which is what you allowlist here |
+| `--listen <addr>` | Bind address (default `127.0.0.1`). `0.0.0.0` / `::` / a specific IP accepts remote connections — a deliberately separate switch, so "which Host is accepted" and "who may connect" stay independent. Keep the auth gate on when you bind beyond loopback |
 ```
 
 ## upgrade — upgrade assistant

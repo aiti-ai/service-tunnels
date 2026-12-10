@@ -32,11 +32,20 @@ export interface UiServerOptions {
   /** Open browser automatically (default true). */
   openBrowser?: boolean;
   /**
-   * Extra allowed Hosts (e.g. "61.149.239.106:41148" / "ui.example.com") — for remote access
-   * scenarios (e.g. exposing the UI through portmap) the POST loopback gate allows them by allowlist.
-   * When unset it stays loopback-only (the local-only security model is unchanged).
+   * Extra allowed Hosts (e.g. "61.149.239.106:41148" / "ui.example.com").
+   *
+   * ONLY a Host-header allowlist (DNS-rebinding defence + the POST same-origin check) — it does
+   * NOT change where the server listens. A reverse proxy or tunnel forwarding to the loopback
+   * listener passes its own external Host, which is exactly what this allowlists.
+   * To accept connections from other machines, pass `listen` as well.
    */
   allowedHosts?: string[];
+  /**
+   * Bind address (default "127.0.0.1"). Set "0.0.0.0" / "::" / a specific IP to accept remote
+   * connections — deliberately a separate switch from `allowedHosts`, so "which Host is
+   * accepted" and "who can connect" are decided independently.
+   */
+  listen?: string;
   /**
    * Forward-auth gate in front of the UI.
    *
@@ -399,6 +408,10 @@ export interface UiServer {
   close(): void;
   /** Actual listening port (resolves 0 → random at bind time). */
   port: number;
+  /** Actual bind address ("127.0.0.1" unless `listen` asked for more). */
+  listen: string;
+  /** Whether the forward-auth gate is active. */
+  auth: boolean;
 }
 
 /** Start the UI server. Resolves once the listener is up (with the actual
@@ -447,37 +460,44 @@ export async function startUi(st: ServiceTunnels, opts: UiServerOptions = {}): P
   server.headersTimeout = 20_000;
   server.requestTimeout = 60_000;
   server.maxConnections = 128;
+  // Bind address comes from `listen` ONLY (default loopback). The Host allowlist never moves the
+  // listener: "which Host header is accepted" and "who may connect" are separate decisions — an
+  // allowlisted external host normally arrives through a local proxy/tunnel, so no bind change
+  // is needed, and remote exposure must be requested explicitly.
+  const bindHost = opts.listen ?? "127.0.0.1";
+  let boundHost = bindHost;
   const actualPort = await new Promise<number>((resolve, reject) => {
-    // Without an allowlist bind IPv4 loopback only (secure default); with one (remote access) prefer
-    // dual-stack "::" so IPv6 clients can connect — falling back to 0.0.0.0 on IPv4-only hosts.
-    const bindHost = allowedHosts.length ? "::" : "127.0.0.1";
     const onError = (err: Error) => {
       const code = (err as NodeJS.ErrnoException).code;
+      // "::" is dual-stack when available; on IPv4-only hosts it fails. Fall back visibly
+      // (never silently — a bind address must not change behind the operator's back).
       if (bindHost === "::" && (code === "EADDRNOTAVAIL" || code === "EAFNOSUPPORT")) {
-        server.once("listening", () => {
-          const addr = server.address();
-          resolve(typeof addr === "object" && addr ? addr.port : port);
-        });
+        console.warn(`UI listen: "${bindHost}" is unavailable (${code}) — falling back to 0.0.0.0`);
+        boundHost = "0.0.0.0";
+        server.once("listening", onListening);
         server.once("error", reject);
         server.listen(port, "0.0.0.0");
         return;
       }
       reject(err);
     };
-    server.once("error", onError);
-    server.once("listening", () => {
+    const onListening = () => {
       const addr = server.address();
       resolve(typeof addr === "object" && addr ? addr.port : port);
-    });
+    };
+    server.once("error", onError);
+    server.once("listening", onListening);
     server.listen(port, bindHost);
   });
   server.on("request", createHandler({ st, port: actualPort, csrfToken, allowedHosts, auth }));
-  console.log(`UI server listening on http://127.0.0.1:${actualPort}`);
+  console.log(`UI server listening on http://${boundHost.includes(":") && !boundHost.startsWith("[") ? `[${boundHost}]` : boundHost}:${actualPort}`);
   if (opts.openBrowser !== false) {
     openBrowser(`http://127.0.0.1:${actualPort}`);
   }
   return {
     port: actualPort,
+    listen: boundHost,
+    auth: Boolean(auth),
     close: () => {
       server.close();
       console.log("UI server stopped");

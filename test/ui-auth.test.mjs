@@ -111,6 +111,25 @@ test("gate on: nothing is served without a session, and login unlocks it", { tim
   });
 });
 
+test("--ui-host allowlists the Host header but never moves the listener", { timeout: 30_000 }, async () => {
+  // the decoupling that used to be implicit: an allowlisted external host normally arrives
+  // through a local proxy/tunnel, so the socket stays on loopback; remote exposure must be
+  // requested explicitly with `listen`.
+  await withUi({ allowedHosts: ["ui.example.com"], auth: { site: "default" } }, async ({ ui }) => {
+    assert.equal(ui.listen, "127.0.0.1", "allowedHosts must not bind 0.0.0.0");
+    assert.equal(ui.auth, true);
+    const c = client(ui.port);
+    // the allowlisted Host passes the Host gate (it then hits the auth gate: 302, not 403)
+    const viaProxy = await c.req({ path: "/", headers: { host: "ui.example.com" } });
+    assert.equal(viaProxy.status, 302, "allowlisted Host must not be rejected by the Host gate");
+    assert.match(viaProxy.headers.location, /ui\.example\.com/);
+  });
+  // ...and an explicit listen is what changes the bind address
+  await withUi({ listen: "0.0.0.0", auth: false }, async ({ ui }) => {
+    assert.equal(ui.listen, "0.0.0.0");
+  });
+});
+
 test("gate on: a foreign Host is rejected before the auth flow", { timeout: 30_000 }, async () => {
   await withUi({ auth: { site: "default" } }, async ({ ui }) => {
     const c = client(ui.port);

@@ -1,3 +1,14 @@
+## 0.6.1 (2026-12-10)
+
+- **`--ui-host` no longer moves the listener; `--listen <addr>` does.** The Host allowlist used to
+  change the bind address implicitly (`allowedHosts` non-empty → bind `::`/`0.0.0.0`), so "accept
+  this Host header" silently meant "listen on every interface". The two are now separate switches:
+  `--ui-host` only allowlists the Host header (the normal case — a proxy or tunnel forwards to the
+  loopback port with its own external Host), `--listen` sets the bind address (default
+  `127.0.0.1`). `listen` is also a `startUi()` option, `UiServer` reports the resolved `listen`
+  address, and the `::` → `0.0.0.0` fallback on IPv4-only hosts now prints a warning instead of
+  happening silently.
+
 ## 0.6.0 (2026-12-10)
 
 **The admin panel now requires a sign-in.** `service-tunnels ui` serves a panel that can create

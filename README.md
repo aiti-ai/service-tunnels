@@ -247,7 +247,8 @@ run [--port <p>] [--wait <ms>] [--keep] [--no-expose] [--cwd <dir>] [--app-env k
 auth provider list | register <host> | unregister <host>
 auth user list | add | set-password | remove [--site <s>] [--provider ...]   # user management (per site)
 auth totp enroll | disable | status <user> [--site <s>] [--provider ...]     # 2FA management
-ui [--port <p>] [--no-browser] [--auth auto|none] [--site <s>]   # web admin UI (127.0.0.1, sign-in required by default)
+ui [--port <p>] [--no-browser] [--auth auto|none] [--site <s>] [--ui-host <h>] [--listen <addr>]
+                                        # web admin UI (loopback + sign-in by default)
 gateway start|stop|status
 status [--json]
 stop-all
@@ -271,7 +272,18 @@ UI server listening on http://127.0.0.1:4181
 A fresh install prints a **break-glass** user (also saved to `~/.config/service-tunnels/initial-user.txt`)
 so the first sign-in is possible; create a real user (`auth user add <name> --password <pw>`) and the
 break-glass one stops working. `--auth none` is the explicit opt-out for a single-user machine;
-`--site <s>` picks another realm. See the [CLI reference](docs/cli.md#ui--web-admin-panel-sign-in-required-by-default).
+`--site <s>` picks another realm.
+
+Two independent switches decide exposure, deliberately not one:
+
+```bash
+service-tunnels ui --ui-host ui.example.com          # only allowlists that Host header — still binds 127.0.0.1
+service-tunnels ui --listen 0.0.0.0 --ui-host 10.0.0.5   # accept remote connections AND allow that Host
+```
+
+`--ui-host` is a Host allowlist (DNS-rebinding defence + POST same-origin check) and never moves the
+listener; a tunnel/proxy forwarding to the loopback port is the normal case. `--listen` is the bind
+address. See the [CLI reference](docs/cli.md#ui--web-admin-panel-sign-in-required-by-default).
 
 ## Forbidding unauthenticated exposes (auth none switch)
 
