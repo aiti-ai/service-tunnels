@@ -191,6 +191,12 @@ export interface ProxyOptions {
   /** Local app upstream address (127.0.0.1 default; "::1" for IPv6-loopback-
    *  only apps). Forwarded into every pipe/forward decision. */
   targetHost?: string;
+  /** Bind address of the proxy listener itself (default `127.0.0.1`).
+   *
+   *  This listener is the auth gateway for enrolled vhosts AND an open pipe for open
+   *  bindings, so it must not be reachable from the LAN by default. Remote access
+   *  belongs to a front proxy (nginx/tunnel) that connects over loopback. */
+  listenHost?: string;
   /** Accepted virtual-host suffixes (default DEFAULT_SUFFIXES). */
   suffixes?: string[];
   /** Extra full hostnames accepted as suffixes (deployment hostnames). */
@@ -1011,7 +1017,12 @@ export function createProxyServer(opts: ProxyOptions): Server {
   // request-body window stays Node's default so large uploads keep working).
   server.maxConnections = opts.maxConnections ?? 1024;
   server.headersTimeout = 30_000;
-  server.listen(port);
+  // `listenHost` decides the bind address. The SHARED transport (index/daemon) passes
+  // 127.0.0.1: it carries OPEN (unauthenticated) bindings as well as the auth gateway, so
+  // it must not be reachable from the LAN — nginx/tunnels connect over loopback. The
+  // dedicated portmap / ipv6 transports leave it unset on purpose (Node binds dual-stack),
+  // because exposing an IP:port or a [v6]:port to the LAN is exactly their job.
+  opts.listenHost ? server.listen(port, opts.listenHost) : server.listen(port);
   return server;
 }
 

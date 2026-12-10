@@ -1,3 +1,13 @@
+## 0.6.2 (2026-12-10)
+
+- **The shared proxy transport now binds loopback.** It was created with a bare
+  `server.listen(port)` — the log said `127.0.0.1` but the socket actually listened on all
+  interfaces, so every enrolled vhost **and every open (unauthenticated) binding** was
+  reachable from the LAN. `createProxyServer` takes `listenHost` and the shared transport
+  (library and daemon) passes `127.0.0.1`; front proxies/tunnels connect over loopback as
+  before. The dedicated `portmap` / `ipv6` transports deliberately keep the dual-stack
+  default, since publishing an `IP:port` or `[v6]:port` to the LAN is their whole purpose.
+
 ## 0.6.1 (2026-12-10)
 
 - **`--ui-host` no longer moves the listener; `--listen <addr>` does.** The Host allowlist used to

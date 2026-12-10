@@ -779,6 +779,9 @@ export function createServiceTunnels(opts: ServiceTunnelsOptions = {}): ServiceT
     opts.verifyInternalProcess ??
     (opts.autoWireProcessProbe ? createProcessProbe() : undefined);
   const proxy = new ProxyManager({
+    // Shared transport: loopback only (it carries open bindings). Front proxies/tunnels
+    // reach it over 127.0.0.1; portmap/ipv6 use their own dedicated dual-stack managers.
+    listenHost: "127.0.0.1",
     suffixes: DEFAULT_SUFFIXES,
     baseDomain: primaryBase,
     baseDomains,

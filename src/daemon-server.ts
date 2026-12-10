@@ -1161,6 +1161,9 @@ const authRegistry = new AuthRegistry({
 // gate (resolveSite): expose already verified port ownership at enrollment
 // time; the daemon cannot see the caller's process tree anyway.
 const proxy = new ProxyManager({
+  // Shared transport: loopback only (it carries open bindings; the front proxy/tunnel
+  // connects over 127.0.0.1). Portmap/ipv6 run their own dedicated dual-stack managers.
+  listenHost: "127.0.0.1",
   suffixes: DEFAULT_SUFFIXES,
   baseDomain: resolveBaseDomains(configDir).primary,
   baseDomains: resolveBaseDomains(configDir).list,

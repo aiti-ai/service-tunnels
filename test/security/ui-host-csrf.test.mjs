@@ -92,3 +92,17 @@ test("static client files and log reads are path-traversal safe", async () => {
   assert.notEqual(logs.status, 200);
   assert.doesNotMatch(logs.body, /root:/);
 });
+
+test("the shared proxy transport binds loopback when asked (it carries open bindings)", async () => {
+  const { createProxyServer } = await import("../../src/proxy.ts");
+  // The shared transport (index.ts / daemon-server.ts) passes listenHost=127.0.0.1;
+  // portmap/ipv6 leave it unset on purpose (dual-stack is their job).
+  const srv = createProxyServer({ port: 0, listenHost: "127.0.0.1" });
+  await new Promise((r) => srv.once("listening", r));
+  try {
+    const addr = srv.address();
+    assert.equal(typeof addr === "object" && addr ? addr.address : null, "127.0.0.1");
+  } finally {
+    await new Promise((r) => srv.close(() => r()));
+  }
+});

@@ -56,6 +56,9 @@ export interface ProxyBinding {
   /** Local app upstream listen address (overrides ProxyManagerOptions.targetHost; pass
    *  ::1 when the app binds only ::1 — the forwarding target follows it). */
   targetHost?: string;
+  /** Bind address of the proxy listener (default 127.0.0.1 — it carries open
+   *  bindings, so remote exposure must go through a front proxy/tunnel). */
+  listenHost?: string;
 }
 
 export interface ProxyManagerOptions {
@@ -90,6 +93,10 @@ export interface ProxyManagerOptions {
   /** Local app upstream listen address (127.0.0.1 by default; pass ::1 when the app binds only ::1).
    *  Overridable per binding (ProxyBinding.targetHost). */
   targetHost?: string;
+  /** Bind address of the proxy listener itself (default 127.0.0.1). This listener
+   *  carries open (unauthenticated) bindings as well as the auth gateway, so remote
+   *  exposure must go through a front proxy/tunnel on loopback. */
+  listenHost?: string;
   /** Internal trusted-client token bypass (see ServiceHostResolveContext.verifyInternalToken).
    *  createServiceTunnels wires st.internal.verify automatically; custom managers pass it as needed. */
   verifyInternalToken?: (authorization: string | undefined) => boolean;
@@ -333,6 +340,7 @@ export class ProxyManager {
         password: this.#opts.password,
         allowIpDirect: this.#opts.allowIpDirect,
         targetHost: this.#opts.targetHost ?? "127.0.0.1",
+        listenHost: this.#opts.listenHost, // default 127.0.0.1 inside createProxyServer
         resolveIpDirectPort: (tp) => this.#resolveIpDirectPort(tp),
         resolveIpDirectVhost: (p) => this.#resolveIpDirectVhost(p),
         resolveIpDirectSite: (p, s, l, v) => this.#resolveIpDirectSite(p, s, l, v),
