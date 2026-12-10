@@ -295,7 +295,7 @@ function authHeader(password: string): string {
  * (http for the local proxy, https behind a TLS-terminating tunnel edge).
  */
 /** True when `pathname` is under the provider's base path (login page etc.). */
-function isBasePathPath(pathname: string, basePath: string): boolean {
+export function isBasePathPath(pathname: string, basePath: string): boolean {
   if (!basePath) return false;
   return pathname === basePath || pathname.startsWith(basePath.replace(/\/+$/, "") + "/");
 }
@@ -587,7 +587,7 @@ async function gateForwardAuthDecision(
   return { kind: "redirect", location: renderLoginRedirectReq(fw.loginRedirect, input) };
 }
 
-async function checkForwardAuthReq(
+export async function checkForwardAuthReq(
   auth: ProxyAuth,
   input: ServiceHostResolveInput,
 ): Promise<"ok" | "redirect" | "deny"> {

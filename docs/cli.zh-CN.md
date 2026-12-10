@@ -398,7 +398,37 @@ service-tunnels config get|set <key> [<value>]
                                      #      | base-path | base-path-by-provider <prov:path>
                                      #      | base-domain <domain> | proxy-port <port>
                                      #      | tool-mirrors <tool:url>
-service-tunnels ui [--port <p>] [--no-browser]   # 零依赖 Web 管理界面（127.0.0.1）
+service-tunnels ui [--port <p>] [--no-browser] [--auth auto|none|<provider>] [--site <s>] [--ui-host <h>]
+```
+
+### ui —— 网页管理面板（默认必须登录）
+
+面板能建用户、改密码、读 token，所以**默认挂在 forward-auth 认证门后面**：内建 `portal`
+provider 以 auth-only 服务形式运行，每个请求都要过它的 authz 探针。
+
+```
+$ service-tunnels ui
+UI auth: portal gate on 127.0.0.1:44733/portal-dizzy-dragon (site=default) — sign in before the panel opens
+UI server listening on http://127.0.0.1:4181
+```
+
+- 未登录的页面请求 → `302` 到 `<basePath>/login?next=<原页面>`；
+- 未登录的 `/api/*` → `401` JSON（带上同一个登录地址，fetch 永远拿不到登录页 HTML）；
+- 认证门 basePath 下的路径（登录页、`POST /login`、2FA、登出）原样转发给 provider，
+  它自己的表单防护与限流照旧生效；
+- provider 不可达 → **fail closed**（403/503），不会"降级成开放面板"；
+- Host 白名单（默认仅回环）与会话级 CSRF token 仍然叠加生效。
+
+全新安装首次登录用 portal 启动时打印的 **break-glass** 用户（也存到 `<configDir>/initial-user.txt`），
+一旦建了真实用户即失效（`service-tunnels auth user add <name> --password <pw>`）。用户库与被暴露
+应用共用，但 cookie 按 host 隔离——面板和 vhost 各登录一次。
+
+| 选项 | 含义 |
+|---|---|
+| `--auth auto\|none\|<provider>` | 默认 `auto` = portal 认证门；`none` = **显式**关闭（仅回环 + Host 白名单 + CSRF）；其他 provider 会被拒绝——请用 `expose --auth <provider>` 把那种网关挂在面板前面 |
+| `--site <s>` | 认证域（默认 `default`） |
+| `--port <p>` / `--no-browser` | 面板端口（默认 4181）/ 不自动开浏览器 |
+| `--ui-host <h>` | 远程访问时额外允许的 `Host`；**它同时把监听地址切到 0.0.0.0**，别关掉认证门 |
 ```
 
 ## upgrade —— 升级助手

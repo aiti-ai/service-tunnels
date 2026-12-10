@@ -21,7 +21,9 @@ import { join, basename, dirname } from "path";
 import { readFileSync } from "fs";
 import type { ServiceTunnels } from "./index.ts";
 import { translate, CATALOG, resolveLang, type Lang } from "./i18n.ts";
-import { isLoopbackHost, json, type UiContext } from "./ui-helpers.ts";
+import { isLoopbackHost, json, type UiAuthGate, type UiContext } from "./ui-helpers.ts";
+import { checkForwardAuthReq, isBasePathPath, type ProxyAuth } from "./proxy.ts";
+import { request as httpRequest } from "node:http";
 import { createApiHandler } from "./ui-api.ts";
 
 export interface UiServerOptions {
@@ -35,6 +37,16 @@ export interface UiServerOptions {
    * When unset it stays loopback-only (the local-only security model is unchanged).
    */
   allowedHosts?: string[];
+  /**
+   * Forward-auth gate in front of the UI.
+   *
+   * **Default (omitted): ON** — portal on the "default" site, so nothing is served
+   * without a session. This is the safe default for a library caller too: the panel
+   * can create users, change passwords and read tokens.
+   * `false` = explicitly disabled (`--auth none`) — loopback + Host allowlist + CSRF
+   * only, for a single-user machine that really does not want a login step.
+   */
+  auth?: { provider?: string; site?: string } | false;
 }
 
 /** Open the default browser. */
@@ -186,6 +198,91 @@ window.UI_CSRF = '${csrf}';
 // Request handler — CSRF/Host gate + static client + JSON API + SPA shell.
 // ─────────────────────────────────────────────────────────────────────────────
 
+/**
+ * Pipe a provider-owned request (login page, POST /login, 2FA, logout, its
+ * static assets) to the forward-auth service. Path and query stay untouched so
+ * the provider's own routing applies; only the hop headers are adjusted.
+ */
+function pipeToProvider(gate: UiAuthGate, req: import("http").IncomingMessage, res: import("http").ServerResponse): void {
+  const upstream = httpRequest(
+    {
+      host: "127.0.0.1",
+      port: gate.port,
+      method: req.method,
+      path: req.url ?? "/",
+      headers: {
+        ...req.headers,
+        // the provider signs its cookie for this host; keep the browser's view
+        host: req.headers.host ?? `127.0.0.1:${gate.port}`,
+        "x-forwarded-proto": "http",
+      },
+      timeout: 10_000,
+    },
+    (up) => {
+      res.writeHead(up.statusCode ?? 502, up.headers);
+      up.pipe(res);
+    },
+  );
+  upstream.on("error", () => {
+    if (!res.headersSent) json(res, 503, { error: "auth provider unreachable" });
+    else res.destroy();
+  });
+  upstream.on("timeout", () => {
+    upstream.destroy();
+    if (!res.headersSent) json(res, 504, { error: "auth provider timed out" });
+  });
+  req.pipe(upstream);
+}
+
+/**
+ * The gate itself. Returns true when the response was already handled.
+ *
+ *   1. provider-owned paths  → piped to the provider (login page / POST /login / 2FA / logout)
+ *   2. anything else         → authz probe with the request cookie
+ *        ok       → continue (false)
+ *        redirect → page: 302 to the login page (next = the original URL);
+ *                   API:  401 JSON (a fetch must not receive the login HTML)
+ *        deny     → 403 (policy denial or provider error — fail closed)
+ */
+async function runAuthGate(
+  gate: UiAuthGate,
+  req: import("http").IncomingMessage,
+  res: import("http").ServerResponse,
+  url: URL,
+): Promise<boolean> {
+  if (isBasePathPath(url.pathname, gate.basePath)) {
+    pipeToProvider(gate, req, res);
+    return true;
+  }
+  const proxyAuth: ProxyAuth = {
+    port: gate.port,
+    basePath: gate.basePath,
+    // `next` carries the UI path back, so signing in lands where the user aimed
+    loginRedirect: `http://$http_host${gate.basePath}/login?next=$request_uri`,
+  };
+  const verdict = await checkForwardAuthReq(proxyAuth, {
+    host: req.headers.host,
+    url: req.url ?? "/",
+    method: req.method,
+    cookie: req.headers.cookie,
+    remoteAddress: req.socket.remoteAddress,
+  });
+  if (verdict === "ok") return false;
+  if (verdict === "deny") {
+    json(res, 403, { error: "access denied by the auth provider" });
+    return true;
+  }
+  const next = encodeURIComponent(req.url ?? "/");
+  const login = `http://${req.headers.host ?? `127.0.0.1:${gate.port}`}${gate.basePath}/login?next=${next}`;
+  if (url.pathname.startsWith("/api/")) {
+    json(res, 401, { error: "unauthorized", login });
+    return true;
+  }
+  res.writeHead(302, { location: login, "cache-control": "no-store" });
+  res.end();
+  return true;
+}
+
 function createHandler(ctx: UiContext): RequestListener {
   return async (req, res) => {
     let url: URL;
@@ -203,6 +300,8 @@ function createHandler(ctx: UiContext): RequestListener {
     const path = url.pathname;
 
     // ── Host allowlist (DNS-rebinding defence) for EVERY method ──
+    // FIRST, before auth: a rebinding page must be turned away before it can even
+    // reach the login flow (its Host would otherwise end up in the redirect).
     // A rebinding page connects to 127.0.0.1 but sends Host = the attacker domain, so the
     // TCP peer alone proves nothing (every local/forwarded request has a loopback peer).
     // Remote forwarders must be listed in allowedHosts; loopback hosts always pass.
@@ -211,6 +310,18 @@ function createHandler(ctx: UiContext): RequestListener {
     if (!hostOk) {
       json(res, 403, { error: "host rejected (not loopback / not in allowedHosts)" });
       return;
+    }
+
+    // ── Forward-auth gate (default: portal) ──
+    // Runs for every request that passed the Host check: no UI page, API or asset is
+    // served without a session. Paths under the provider's base path (login page,
+    // POST /login, 2FA, logout, its assets) are piped to the provider verbatim; every
+    // other request is probed at its authz endpoint. Unreachable provider = fail closed.
+    // The CSRF gate below only applies to the UI's OWN POSTs — provider paths return
+    // before it, because the provider brings its own form protection.
+    if (ctx.auth) {
+      const gated = await runAuthGate(ctx.auth, req, res, url);
+      if (gated) return;
     }
 
     // ── POST CSRF / same-origin gate (allowedHosts remote allowance) ──
@@ -296,6 +407,38 @@ export interface UiServer {
 export async function startUi(st: ServiceTunnels, opts: UiServerOptions = {}): Promise<UiServer> {
   const port = opts.port ?? 4181;
   const csrfToken = randomBytes(32).toString("hex");
+  // Auth gate FIRST: nothing may be served before it exists (a provider that cannot
+  // start must fail the whole UI, never silently fall back to an open panel).
+  let auth: UiAuthGate | undefined;
+  if (opts.auth !== false) {
+    const site = opts.auth?.site ?? "default";
+    const provider = opts.auth?.provider ?? "auto";
+    if (provider !== "auto" && provider !== "portal") {
+      throw new Error(
+        `the UI auth gate runs the built-in portal (zero-dependency forward-auth); ` +
+        `"${provider}" is not supported there — use \`--auth none\` locally, or expose the UI through ` +
+        `\`expose --auth ${provider}\``,
+      );
+    }
+    let srv: { running: boolean; port?: number; basePath?: string };
+    try {
+      srv = await st.auth.server.start({ site, port: 0 });
+    } catch (err) {
+      throw new Error(
+        `cannot start the UI auth gate (portal, site=${site}): ${err instanceof Error ? err.message : String(err)}. ` +
+        `Fix the provider, or pass \`--auth none\` if this machine truly needs an unauthenticated panel.`,
+      );
+    }
+    if (!srv.running || !srv.port || !srv.basePath) {
+      throw new Error(`the UI auth gate (portal, site=${site}) did not report a listening port/basePath`);
+    }
+    auth = { port: srv.port, basePath: srv.basePath, type: "portal", site };
+    console.log(
+      `UI auth: portal gate on 127.0.0.1:${srv.port}${srv.basePath} (site=${site}) — sign in before the panel opens`,
+    );
+  } else {
+    console.log("UI auth: DISABLED (--auth none) — loopback + Host allowlist + CSRF only");
+  }
   const allowedHosts = (opts.allowedHosts ?? []).map((h) => h.replace(/:\d+$/, "").toLowerCase()).filter(Boolean);
   const server = createServer();
   // Slow-client hardening: the UI only serves small JSON/HTML. Bound the
@@ -328,7 +471,7 @@ export async function startUi(st: ServiceTunnels, opts: UiServerOptions = {}): P
     });
     server.listen(port, bindHost);
   });
-  server.on("request", createHandler({ st, port: actualPort, csrfToken, allowedHosts }));
+  server.on("request", createHandler({ st, port: actualPort, csrfToken, allowedHosts, auth }));
   console.log(`UI server listening on http://127.0.0.1:${actualPort}`);
   if (opts.openBrowser !== false) {
     openBrowser(`http://127.0.0.1:${actualPort}`);

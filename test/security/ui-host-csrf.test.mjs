@@ -15,7 +15,9 @@ let dir, st, ui, port, csrf;
 before(async () => {
   dir = sandbox("st-sec-ui-");
   st = await makeSt(dir);
-  ui = await startUi(st, { port: 0, openBrowser: false });
+  // These cases cover the Host/CSRF/traversal layers; the auth gate is exercised in
+  // test/ui-auth.test.mjs, so it is switched off here to reach them directly.
+  ui = await startUi(st, { port: 0, openBrowser: false, auth: false });
   port = ui.port;
   const shell = await req(port, { host: `127.0.0.1:${port}`, path: "/" });
   assert.equal(shell.status, 200);

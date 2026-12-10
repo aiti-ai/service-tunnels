@@ -242,12 +242,29 @@ run [--port <p>] [--wait <ms>] [--keep] [--no-expose] [--cwd <dir>] [--app-env k
 auth provider list | register <host> | unregister <host>
 auth user list | add | set-password | remove [--site <s>] [--provider ...]   # 用户管理（按站点）
 auth totp enroll | disable | status <user> [--site <s>] [--provider ...]     # 2FA 管理
-ui [--port <p>] [--no-browser]          # 网页管理界面（127.0.0.1，自动弹浏览器）
+ui [--port <p>] [--no-browser] [--auth auto|none] [--site <s>]   # 网页管理界面（127.0.0.1，默认必须登录）
 gateway start|stop|status
 status [--json]
 stop-all
 config path | show | get <key> | set <key> <value>   # base-domain / proxy-port / base-path / allow-auth-none / ...
 ```
+
+## 管理面板默认必须登录
+
+`service-tunnels ui` 的面板能建用户、改密码、读 token，所以**默认挂在 forward-auth 认证门后面**：
+内建 `portal` provider 以 auth-only 服务形式运行，每个请求都过它的 authz 探针（未登录页面 `302` 到
+登录页，`/api/*` 直接 `401`）。Host 白名单与会话级 CSRF token 依旧叠加生效，provider 不可达时
+fail closed（不会降级成开放面板）。
+
+```
+$ service-tunnels ui
+UI auth: portal gate on 127.0.0.1:44733/portal-dizzy-dragon (site=default) — sign in before the panel opens
+UI server listening on http://127.0.0.1:4181
+```
+
+全新安装会在启动时打印一个 **break-glass** 用户（同时存到 `~/.config/service-tunnels/initial-user.txt`），
+用它完成首次登录；建好真实用户（`auth user add <name> --password <pw>`）后它就失效。单用户机器上
+可以用 `--auth none` 显式关闭认证门，`--site <s>` 选另一个认证域。详见 [CLI 文档](docs/cli.zh-CN.md)。
 
 ## 禁止无认证暴露（auth none 开关）
 

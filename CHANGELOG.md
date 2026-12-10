@@ -1,3 +1,29 @@
+## 0.6.0 (2026-12-10)
+
+**The admin panel now requires a sign-in.** `service-tunnels ui` serves a panel that can create
+users, change passwords and read tokens; it used to rely on "binds 127.0.0.1" alone. It is now
+behind a forward-auth gate by default — the built-in `portal` provider runs as an auth-only
+service and every request is probed against it:
+
+- unauthenticated page → `302` to `<basePath>/login?next=<the page asked for>`
+- unauthenticated `/api/*` → `401` JSON carrying that login URL (a fetch never gets login HTML)
+- paths under the gate base path (login page, `POST /login`, 2FA, logout) are piped to the
+  provider, so its own rate limiting and form protection apply unchanged
+- provider unreachable → **fail closed** (`403`/`503`); no "degrade to an open panel"
+- the loopback Host allowlist and the per-session CSRF token still apply on top (Host is checked
+  FIRST, so a DNS-rebinding request never reaches the login flow)
+- a fresh install prints a **break-glass** user (also `~/.config/service-tunnels/initial-user.txt`)
+  for the first sign-in; it dies as soon as a real user exists
+
+New flags: `--auth auto|none|<provider>` (default `auto` = portal; `none` is the explicit opt-out;
+any other provider is refused with a pointer to `expose --auth <provider>`) and `--site <s>` for the
+realm. `--daemonize` forwards both. `startUi()` defaults to the gate being ON as well — a library
+caller must pass `auth: false` to keep the old open panel.
+
+Tests: new `test/ui-auth.test.mjs` (unauthenticated page/API, break-glass login, session unlock,
+CSRF still enforced after login, foreign Host rejected before the gate, `auth: false` parity,
+non-portal provider refused).
+
 ## 0.5.3 (2026-12-10)
 
 - **`auth user add` / `set-password` no longer swallow a positional password.**

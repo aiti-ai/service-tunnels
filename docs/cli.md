@@ -435,7 +435,39 @@ service-tunnels config get|set <key> [<value>]
                                      #      | base-path | base-path-by-provider <prov:path>
                                      #      | base-domain <domain> | proxy-port <port>
                                      #      | tool-mirrors <tool:url>
-service-tunnels ui [--port <p>] [--no-browser]   # zero-dep web UI on 127.0.0.1
+service-tunnels ui [--port <p>] [--no-browser] [--auth auto|none|<provider>] [--site <s>] [--ui-host <h>]
+```
+
+### ui — web admin panel (sign-in required by default)
+
+The panel can create users, change passwords and read tokens, so it is **behind a
+forward-auth gate by default**: the built-in `portal` provider runs as an auth-only service
+and every request is probed against it.
+
+```
+$ service-tunnels ui
+UI auth: portal gate on 127.0.0.1:44733/portal-dizzy-dragon (site=default) — sign in before the panel opens
+UI server listening on http://127.0.0.1:4181
+```
+
+- Unauthenticated page requests → `302` to `<basePath>/login?next=<the page asked for>`.
+- Unauthenticated `/api/*` → `401` JSON carrying that login URL (a fetch never receives HTML).
+- Paths under the gate's base path (login page, `POST /login`, 2FA, logout) are piped to the
+  provider, so its own form protection and rate limiting apply unchanged.
+- Provider unreachable → fail closed (`403`/`503`); there is no "degrade to open".
+- The Host allowlist (loopback by default) and the per-session CSRF token still apply on top.
+
+First sign-in on a fresh install uses the **break-glass** user the portal prints at startup and
+saves to `<configDir>/initial-user.txt`; it stops working as soon as a real user exists
+(`service-tunnels auth user add <name> --password <pw>`). Sign-in uses the same user store as
+exposed apps, but cookies are per-host, so the panel and an exposed vhost ask separately.
+
+| Option | Meaning |
+|---|---|
+| `--auth auto\|none\|<provider>` | `auto` (default) = portal gate. `none` = **explicitly** disable the gate (loopback + Host allowlist + CSRF only). Any other provider is refused — use `expose --auth <provider>` to put that gate in front of the panel |
+| `--site <s>` | Auth realm the gate authenticates against (default `default`) |
+| `--port <p>` / `--no-browser` | Panel port (default 4181) / do not open a browser |
+| `--ui-host <h>` | Extra allowed `Host` for remote access; **it also switches the listener to 0.0.0.0**, so keep the auth gate on |
 ```
 
 ## upgrade — upgrade assistant

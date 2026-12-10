@@ -247,12 +247,31 @@ run [--port <p>] [--wait <ms>] [--keep] [--no-expose] [--cwd <dir>] [--app-env k
 auth provider list | register <host> | unregister <host>
 auth user list | add | set-password | remove [--site <s>] [--provider ...]   # user management (per site)
 auth totp enroll | disable | status <user> [--site <s>] [--provider ...]     # 2FA management
-ui [--port <p>] [--no-browser]          # web admin UI (127.0.0.1, opens the browser automatically)
+ui [--port <p>] [--no-browser] [--auth auto|none] [--site <s>]   # web admin UI (127.0.0.1, sign-in required by default)
 gateway start|stop|status
 status [--json]
 stop-all
 config path | show | get <key> | set <key> <value>   # base-domain / proxy-port / base-path / allow-auth-none / ...
 ```
+
+## The admin panel requires a sign-in
+
+`service-tunnels ui` serves a panel that can create users, change passwords and read tokens, so it is
+**behind a forward-auth gate by default**: the built-in `portal` provider runs as an auth-only service
+and every request is probed against it (unauthenticated pages `302` to the login page, `/api/*`
+answers `401`). The Host allowlist and the per-session CSRF token still apply on top, and an
+unreachable provider fails closed.
+
+```
+$ service-tunnels ui
+UI auth: portal gate on 127.0.0.1:44733/portal-dizzy-dragon (site=default) — sign in before the panel opens
+UI server listening on http://127.0.0.1:4181
+```
+
+A fresh install prints a **break-glass** user (also saved to `~/.config/service-tunnels/initial-user.txt`)
+so the first sign-in is possible; create a real user (`auth user add <name> --password <pw>`) and the
+break-glass one stops working. `--auth none` is the explicit opt-out for a single-user machine;
+`--site <s>` picks another realm. See the [CLI reference](docs/cli.md#ui--web-admin-panel-sign-in-required-by-default).
 
 ## Forbidding unauthenticated exposes (auth none switch)
 

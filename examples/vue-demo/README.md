@@ -20,28 +20,35 @@ cd ../.. && npm run build   # build the CLI (the scripts use ../../dist/cli.js)
 cd examples/vue-demo
 ```
 
-## 1. Create a user first (otherwise nobody can sign in)
+## 1. Create a user first (the panel itself asks you to sign in)
 
 ```bash
 npm run sts:ui              # web admin UI → http://127.0.0.1:4181
 ```
 
-In the browser, open **Users** → add a user (pick the `portal` provider, site `default`) and
-set a password. The same thing from the CLI:
+The panel is **behind a sign-in gate by default** (it can create users and change passwords), so the
+first visit redirects to the portal login page. On a fresh install the gateway prints a **break-glass**
+account when it starts — use it for this first sign-in:
+
+```
+UI auth: portal gate on 127.0.0.1:44733/portal-dizzy-dragon (site=default) — sign in before the panel opens
+[service-tunnels] portal initial (break-glass) user armed (site=default):
+  username=bootstrap-quirky-narwhal  password=<random>   (also in ~/.config/service-tunnels/initial-user.txt)
+```
+
+Then open **Users** → add a real user (provider `portal`, site `default`) and set a password. From the
+CLI instead:
 
 ```bash
 node ../../dist/cli.js auth user add demo --password 'DemoPass123!' --site default
 node ../../dist/cli.js auth user list --site default          # verify
 ```
 
-> `sts:ui` itself has **no login**: it binds `127.0.0.1` only, rejects foreign `Host` headers
-> (DNS rebinding) and requires a per-session CSRF token on every POST — the local loopback is the
-> trust boundary. Do not expose that port as-is: if you need to manage users remotely, put auth in
-> front of it (`sts run --ui-host <host> -- auth …` via the proxy, or a tunnel with `--auth auto`).
+As soon as a real user exists the break-glass account stops working — sign in with `demo` from then on.
+The panel and an exposed app share the same user store, but cookies are per-host, so each asks once.
 
-> On a brand-new install, `portal` also arms a **break-glass** user (printed when the gateway
-> starts, saved to `~/.config/service-tunnels/initial-user.txt`) so the very first sign-in is
-> possible before any user exists. It stops working the moment a real user is created.
+> The gate can be switched off for a single-user machine with `node ../../dist/cli.js ui --auth none`
+> (`npm run sts:ui -- --auth none`); the panel is then protected only by loopback + Host allowlist + CSRF.
 
 ## 2. Expose it
 

@@ -20,27 +20,33 @@ cd ../.. && npm run build   # 构建 CLI（脚本用的是 ../../dist/cli.js）
 cd examples/vue-demo
 ```
 
-## 1. 先建用户（否则谁也登录不进去）
+## 1. 先建用户（面板本身就要登录）
 
 ```bash
 npm run sts:ui              # 网页管理界面 → http://127.0.0.1:4181
 ```
 
-浏览器里打开 **Users** → 加一个用户（provider 选 `portal`，site 用 `default`）并设密码。
-命令行等价做法：
+面板**默认在登录门后面**（它能建用户、改密码），所以首次访问会被重定向到 portal 登录页。全新安装时
+网关启动会打印一个 **break-glass** 账号，用它完成这次登录：
+
+```
+UI auth: portal gate on 127.0.0.1:44733/portal-dizzy-dragon (site=default) — sign in before the panel opens
+[service-tunnels] portal initial (break-glass) user armed (site=default):
+  username=bootstrap-quirky-narwhal  password=<随机>   （同时存到 ~/.config/service-tunnels/initial-user.txt）
+```
+
+登录后打开 **Users** → 加一个真实用户（provider `portal`，site `default`）并设密码。命令行等价做法：
 
 ```bash
 node ../../dist/cli.js auth user add demo --password 'DemoPass123!' --site default
 node ../../dist/cli.js auth user list --site default          # 确认
 ```
 
-> `sts:ui` 本身**没有登录**：只绑 `127.0.0.1`，拒绝陌生 `Host`（防 DNS rebinding），每个 POST 要带
-> 会话级 CSRF token —— 信任边界就是本机回环。所以别把这个端口裸暴露出去：要远程管理用户，就在它
-> 前面挂认证（经代理用 `sts run --ui-host <host> -- auth …`，或隧道 + `--auth auto`）。
+真实用户一旦存在，break-glass 账号立即失效，之后用 `demo` 登录。面板与被暴露应用共用同一套用户库，
+但 cookie 按 host 隔离，所以两处各登录一次。
 
-> 全新安装时 `portal` 还会准备一个 **break-glass** 初始用户（网关启动时打印，也存到
-> `~/.config/service-tunnels/initial-user.txt`），让「一个用户都没有」时也能首次登录；
-> 一旦建了真实用户它就失效。
+> 单用户机器可以用 `node ../../dist/cli.js ui --auth none`（或 `npm run sts:ui -- --auth none`）关闭
+> 认证门；那时面板只靠回环 + Host 白名单 + CSRF 保护。
 
 ## 2. 暴露出去
 

@@ -317,7 +317,7 @@ test("UI: CSRF/same-origin protection on mutating requests", { timeout: 30_000 }
   const { startUi } = await import("../src/ui.ts");
   const base = mkdtempSync(join(tmpdir(), "st-valid-ui-"));
   const st = createServiceTunnels({ configDir: join(base, "cfg"), cacheDir: join(base, "cache"), guardian: false });
-  const ui = await startUi(st, { port: 0, openBrowser: false });
+  const ui = await startUi(st, { port: 0, openBrowser: false, auth: false }); // auth gate: test/ui-auth.test.mjs
   const port = ui.port;
   try {
     // GET / renders the page with the CSRF token meta

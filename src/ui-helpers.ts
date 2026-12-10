@@ -10,6 +10,27 @@ export interface UiContext {
   csrfToken: string;
   /** Host allowlist for remote access (no port; empty = loopback-only). */
   allowedHosts?: string[];
+  /**
+   * Forward-auth gate in front of the whole UI (default: portal on the "default"
+   * site). `undefined` = no gate (only when the caller passed `--auth none`).
+   * The provider runs as the auth-only forward-auth service; the UI probes it per
+   * request and pipes `{basePath}/*` (login page, POST /login, 2FA, logout) there.
+   */
+  auth?: UiAuthGate;
+}
+
+/** Resolved forward-auth gate: where the provider listens and which paths it owns. */
+export interface UiAuthGate {
+  /** Provider listen port (127.0.0.1). */
+  port: number;
+  /** Provider base path, e.g. "/portal-misty-otter" (login page + authz live under it). */
+  basePath: string;
+  /** Provider type, for logging/state only. */
+  type: string;
+  /** Auth realm the gate authenticates against. */
+  site: string;
+  /** Best-effort stop (only needed when the UI started the provider itself). */
+  stop?: () => void | Promise<void>;
 }
 
 export function isLoopbackHost(host: string | undefined): boolean {

@@ -63,7 +63,7 @@ function usage(lang: Lang = "en"): void {
   service install|uninstall|start|stop|restart|status|logs|enable|disable --config <upgrade.json>
        [--manager <id>] [--tail <n>]            # service-form verbs via the manager plugin chain
   upgrade version                              # vendored assistant core version
-  ui [--port <p>] [--no-browser]
+  ui [--port <p>] [--no-browser] [--auth auto|none|<provider>] [--site <s>] [--ui-host <h>]   # web admin UI (auth gate ON by default)
   stop-all
   status [--json]
   config path | show
@@ -2198,6 +2198,12 @@ async function main(): Promise<void> {
     }
 
     case "ui": {
+      // Auth gate: ON by default (forward-auth through the built-in portal), because
+      // this panel can create users / change passwords / read tokens. `--auth none`
+      // is the explicit opt-out for a single-user machine.
+      const uiAuth = args.auth === "none" || args.auth === false
+        ? false
+        : { provider: typeof args.auth === "string" && args.auth !== "auto" ? args.auth : "auto", site: args.site ?? "default" };
       if (args.daemonize) {
         // Detached re-spawn: survives the shell session (like `daemon start`).
         const { spawn } = await import("child_process");
@@ -2206,21 +2212,33 @@ async function main(): Promise<void> {
         if (args.configDir) passThrough.push("--config-dir", args.configDir);
         if (args.port) passThrough.push("--port", String(args.port));
         if (args.uiHost) passThrough.push("--ui-host", args.uiHost);
+        // the auth decision must survive the re-spawn (otherwise --auth none would
+        // silently become the default gate, or a custom site would be dropped)
+        passThrough.push("--auth", uiAuth === false ? "none" : uiAuth.provider);
+        if (uiAuth !== false) passThrough.push("--site", uiAuth.site);
         const child: import("child_process").ChildProcess = spawn(
           process.execPath,
           [process.argv[1]!, "ui", "--no-browser", ...passThrough],
           { detached: true, stdio: "ignore" },
         );
         child.unref();
-        console.log(JSON.stringify({ ui: "daemonized", pid: child.pid ?? null }));
+        console.log(JSON.stringify({ ui: "daemonized", pid: child.pid ?? null, auth: uiAuth === false ? "none" : uiAuth.provider }));
         break;
       }
       const { startUi } = await import("./ui.ts");
-      const ui = startUi(st, {
+      const ui = await startUi(st, {
         port: args.port ? Number(args.port) : undefined,
         openBrowser: !args.noBrowser,
         allowedHosts: args.uiHost ? [args.uiHost] : undefined,
+        auth: uiAuth,
       });
+      // Close the auth gate together with the panel (it is a child of this process).
+      const shutdown = () => {
+        try { ui.close(); } catch { /* already closed */ }
+        process.exit(0);
+      };
+      process.once("SIGINT", shutdown);
+      process.once("SIGTERM", shutdown);
       // Keep the process alive
       await new Promise(() => {});
       break;

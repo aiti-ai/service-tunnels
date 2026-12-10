@@ -24,7 +24,7 @@ test("UI: SPA shell + site-scoped ssh-keys API (add/generate/revoke/list)", { ti
     assert.ok(await requestDaemon(cacheDir, "ping"), "daemon must respond");
 
     const st = createServiceTunnels({ configDir: join(base, "cfg"), cacheDir, guardian: false });
-    ui = await startUi(st, { port: 0, openBrowser: false });
+    ui = await startUi(st, { port: 0, openBrowser: false, auth: false }); // auth gate: test/ui-auth.test.mjs
     const port = ui.port;
     const origin = `http://127.0.0.1:${port}`;
 
