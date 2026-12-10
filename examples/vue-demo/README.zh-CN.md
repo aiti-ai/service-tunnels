@@ -34,6 +34,10 @@ node ../../dist/cli.js auth user add demo --password 'DemoPass123!' --site defau
 node ../../dist/cli.js auth user list --site default          # 确认
 ```
 
+> `sts:ui` 本身**没有登录**：只绑 `127.0.0.1`，拒绝陌生 `Host`（防 DNS rebinding），每个 POST 要带
+> 会话级 CSRF token —— 信任边界就是本机回环。所以别把这个端口裸暴露出去：要远程管理用户，就在它
+> 前面挂认证（经代理用 `sts run --ui-host <host> -- auth …`，或隧道 + `--auth auto`）。
+
 > 全新安装时 `portal` 还会准备一个 **break-glass** 初始用户（网关启动时打印，也存到
 > `~/.config/service-tunnels/initial-user.txt`），让「一个用户都没有」时也能首次登录；
 > 一旦建了真实用户它就失效。

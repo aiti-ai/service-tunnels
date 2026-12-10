@@ -34,6 +34,11 @@ node ../../dist/cli.js auth user add demo --password 'DemoPass123!' --site defau
 node ../../dist/cli.js auth user list --site default          # verify
 ```
 
+> `sts:ui` itself has **no login**: it binds `127.0.0.1` only, rejects foreign `Host` headers
+> (DNS rebinding) and requires a per-session CSRF token on every POST — the local loopback is the
+> trust boundary. Do not expose that port as-is: if you need to manage users remotely, put auth in
+> front of it (`sts run --ui-host <host> -- auth …` via the proxy, or a tunnel with `--auth auto`).
+
 > On a brand-new install, `portal` also arms a **break-glass** user (printed when the gateway
 > starts, saved to `~/.config/service-tunnels/initial-user.txt`) so the very first sign-in is
 > possible before any user exists. It stops working the moment a real user is created.
