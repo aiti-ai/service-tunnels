@@ -1453,21 +1453,34 @@ async function main(): Promise<void> {
       const finish = async (code: number | null, signal: NodeJS.Signals | null) => {
         if (finished) return;
         finished = true;
-        await stopAppTree(app.child);
-        if (recordName && !args.keep) {
-          try { await st.daemon.request("expose.stop", recordName); } catch { /* already gone */ }
-        } else if (recordName) {
-          console.error(translate(lang, "cli.run.keepHint", { name: recordName }));
-        }
         // shell convention: killed by signal N → 128 + N (SIGINT 130, SIGTERM 143, SIGHUP 129)
         const signalCode = signal ? 128 + (nodeOs.constants.signals[signal] ?? 0) : 0;
-        process.exit(code ?? signalCode);
+        const exitCode = code ?? signalCode;
+        // Backstop: teardown must never hang the terminal (a stuck daemon RPC would).
+        const hardStop = setTimeout(() => process.exit(exitCode), 8_000);
+        hardStop.unref();
+        // Stop the exposure FIRST: the tunnel must not stay reachable pointing at a
+        // process we are about to kill (a "kept" tunnel is the explicit exception).
+        if (recordName && !args.keep) {
+          try { await st.daemon.request("expose.stop", recordName); } catch { /* already gone */ }
+        }
+        await stopAppTree(app.child);
+        if (recordName && args.keep) {
+          console.error(translate(lang, "cli.run.keepHint", { name: recordName }));
+        }
+        clearTimeout(hardStop);
+        process.exit(exitCode);
       };
-      process.once("SIGINT", () => { void finish(null, "SIGINT"); });
-      process.once("SIGTERM", () => { void finish(null, "SIGTERM"); });
+      // `on`, not `once`: `npm run` re-sends the signal to its child after its own
+      // handler fires. A second SIGINT must NOT fall through to Node's default
+      // terminate-now behaviour — that aborted the cleanup half way (the exposure
+      // stayed registered). Repeated signals are absorbed while teardown runs.
+      const onSignal = (sig: NodeJS.Signals) => { void finish(null, sig); };
+      process.on("SIGINT", onSignal);
+      process.on("SIGTERM", onSignal);
       // Closing the terminal sends SIGHUP to the foreground group only: without this
       // handler the child (its own process group) would survive as an orphan.
-      process.once("SIGHUP", () => { void finish(null, "SIGHUP"); });
+      process.on("SIGHUP", onSignal);
 
       const wait = await waitForAppPort(
         { child: app.child, explicitPort: args.port, baseline, waitMs },

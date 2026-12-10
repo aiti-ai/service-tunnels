@@ -1,3 +1,13 @@
+## 0.5.1 (2026-12-10)
+
+- **`run`: teardown survives repeated signals.** `npm run sts` (or `pnpm`, `yarn`) forwards
+  Ctrl-C to the child *after* its own handler fires, so `run` received a second SIGINT
+  right in the middle of its cleanup — Node's default terminate-now behaviour won and the
+  exposure stayed registered (`proxy:<port>` still listed, requests answered with
+  "upstream connection failed"). Signals are now absorbed for the whole teardown, an 8s
+  backstop guarantees the terminal always comes back, and the exposure is stopped
+  *before* the child tree is killed so a dead tunnel can never stay publicly reachable.
+
 ## 0.5.0 (2026-12-10)
 
 **`run`: launch a command and expose the port it binds** — one command instead of
