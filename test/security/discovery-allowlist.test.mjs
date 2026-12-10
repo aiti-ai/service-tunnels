@@ -86,12 +86,20 @@ test("the caller's own process is never a discovered service", () => {
   assert.ok(!ids.includes(process.pid), "sanity: process pid is not a port");
 });
 
-/** Child whose argv merely CONTAINS "service-tunnels" must be treated as own (excluded). */
-test("a cmdline impostor is excluded (no false-positive service)", async () => {
+/**
+ * Only the framework's OWN entry points are excluded — the bin name at the command
+ * position, or `…/service-tunnels/{dist,src}/cli.js|ts` / the daemon entry.
+ *
+ * A command line that merely CONTAINS the string (a script comment, an argument, or
+ * anything started inside a directory named `service-tunnels`) stays discoverable:
+ * matching the bare substring hid every service run from such a tree, so
+ * `st run -- npm run dev` in `examples/vue-demo` timed out with "no listening port".
+ */
+test("a cmdline that only mentions the package name is still discoverable", async () => {
   const imp = await spawnChildApp({ script: 'const h=require("http").createServer((q,s)=>s.end("imp"));h.listen(0,"127.0.0.1",()=>{require("fs").writeSync(1,h.address().port+"\\n")});setTimeout(()=>{},1e9)//service-tunnels' });
   cleanup.push(() => killQuietly(imp.child));
   const ids = st.discovery.discoverPorts({ force: true }).map((p) => p.port);
-  assert.ok(!ids.includes(imp.port));
+  assert.ok(ids.includes(imp.port), `a service that only NAMES the package must be discovered: [${ids.join(",")}]`);
 });
 
 /** Double-forked listener that INHERITS the library marker (survives re-parenting). */

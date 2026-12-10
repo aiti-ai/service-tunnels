@@ -64,6 +64,14 @@ test("identifies service-tunnels own command lines", async () => {
   assert.equal(isOwnProcess("node /app/src/daemon-server.ts"), true);
   assert.equal(isOwnProcess("node /usr/lib/node_modules/service-tunnels/bin/service-tunnels.mjs"), true);
   assert.equal(isOwnProcess("python3 /app/server.py"), false);
+  // A project that merely LIVES in a directory named service-tunnels is NOT ours —
+  // matching the directory name hid every service started from this repo's examples/.
+  assert.equal(isOwnProcess("node /home/me/service-tunnels/examples/vue-demo/node_modules/.bin/vite"), false);
+  assert.equal(isOwnProcess("node /home/me/service-tunnels/examples/app/server.mjs"), false);
+  assert.equal(isOwnProcess("npm run dev --prefix service-tunnels"), false);
+  // ... while the real entry points stay recognized
+  assert.equal(isOwnProcess("node /home/me/service-tunnels/dist/cli.js run -- npm run dev"), true);
+  assert.equal(isOwnProcess("node /home/me/service-tunnels/src/cli.ts expose 5173"), true);
   assert.equal(isOwnProcess("node server.js"), false);
   assert.equal(isOwnProcess(""), false);
 });

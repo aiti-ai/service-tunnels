@@ -1,3 +1,20 @@
+## 0.5.2 (2026-12-10)
+
+- **Port detection no longer hides services started from a `service-tunnels`
+  directory.** The framework's own-process filter matched the *package name anywhere in
+  the command line*, so a dev server run from a checkout (or any project living in a
+  directory with that name — including this repo's own `examples/`) was treated as
+  framework plumbing and skipped. `st run -- npm run dev` inside `examples/vue-demo`
+  therefore reported "no listening port found" and timed out at 30s.
+  The filter now anchors on the **command position** (`service-tunnels …`, `sts …`,
+  `node …/service-tunnels/dist/cli.js`) plus the daemon entry, so a path that merely
+  contains the name stays discoverable.
+- **New example: `examples/vue-demo`** — a real Vue 3 + Vite app (15×15 gomoku, four
+  locales, `node --test` suites) used as the running target for `run`. Three scripts:
+  `npm run sts` (local vhost), `sts:public` (localtunnel, no account), `sts:auth`
+  (localtunnel + portal login). Port detection is dynamic, so Vite moving from 5173 to
+  5174 is followed automatically.
+
 ## 0.5.1 (2026-12-10)
 
 - **`run`: teardown survives repeated signals.** `npm run sts` (or `pnpm`, `yarn`) forwards

@@ -192,7 +192,17 @@ function isFrameworkProcess(cmd: string): boolean {
   const c = cmd.toLowerCase();
   return (
     /nginx/.test(c) ||
-    /daemon-server|service-tunnels|src\/ssh|cli\.ts/.test(c) ||
+    // The framework's OWN processes only — never merely a path that contains the
+    // package name. A service started from a directory called `service-tunnels`
+    // (this repo's examples/, any checkout) must stay discoverable, otherwise
+    // port detection silently finds nothing (`st run -- npm run dev` in such a
+    // tree reported "no listening port found").
+    /daemon-server\.(ts|js)/.test(c) ||
+    // bin name at the command position only (see discovery.ts isOwnProcess)
+    /^\s*(\S*[/\\])?(service-tunnels|aiti-service-tunnels|sts)(\.mjs|\.js)?(\s|$)/.test(c) ||
+    /^\s*\S*(node|bun|deno)(\.exe)?\s+(\S*[/\\])?(service-tunnels|aiti-service-tunnels|sts)(\.mjs|\.js)?(\s|$)/.test(c) ||
+    /(service-tunnels|aiti-service-tunnels)[/\\].*[/\\]cli\.(ts|js)(\s|$)/.test(c) ||
+    /src[/\\]ssh[/\\]/.test(c) ||
     /chrome|chromium|gnome-remote|microsoft-edge/.test(c) ||
     /relay\.cjs|gobare|bore server/.test(c) ||
     // authelia port-probing scripts (waiting on s.accept) and similar temporary probes

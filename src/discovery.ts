@@ -56,15 +56,29 @@ const DISCOVERY_TTL_MS = 5_000;
 const CHILD_MARKER = ensureMarker();
 
 /** Command lines that identify service-tunnels' own processes. */
+/** The tool's own binaries when invoked by NAME, anchored at the command position:
+ *  `service-tunnels …`, `sts …`, `node …/service-tunnels/bin/service-tunnels.mjs`.
+ *  Anchoring matters: `npm run dev --prefix service-tunnels` merely NAMES the
+ *  directory and must stay discoverable. */
+const OWN_BIN_RE = /^\s*(\S*[/\\])?(service-tunnels|aiti-service-tunnels|sts)(\.mjs|\.js)?(\s|$)/;
+const OWN_INTERP_RE = /^\s*\S*(node|bun|deno)(\.exe)?\s+(\S*[/\\])?(service-tunnels|aiti-service-tunnels|sts)(\.mjs|\.js)?(\s|$)/;
+/** The package entry point in ANY directory layout (dist/cli.js, src/cli.ts). */
+const OWN_ENTRY_RE = /(^|[/\\])(service-tunnels|aiti-service-tunnels)[/\\].*[/\\]cli\.(ts|js)([\s"']|$)/;
+const OWN_DAEMON_RE = /daemon-server\.(ts|js)([\s"']|$)/;
+
+/**
+ * Whether a command line belongs to service-tunnels itself.
+ *
+ * Deliberately NARROW: a project that merely LIVES in a directory named
+ * `service-tunnels` (this repo's own `examples/`, a user's checkout) must stay
+ * discoverable/exposable. Only the bin name at the command position or the
+ * package's cli/daemon entry counts — matching just the directory name used to
+ * hide every service started from such a tree (`st run -- npm run dev` in
+ * `examples/vue-demo` found no listening port at all).
+ */
 export function isOwnProcess(cmdline: string): boolean {
   if (!cmdline) return false;
-  return (
-    // Narrow: only the tool's own path/name (a user's project directory that merely
-    // CONTAINS "service-tunnels" must stay discoverable).
-    /(^|[/\\\s])service-tunnels([/\\\s"']|$)/.test(cmdline) ||
-    /(^|[/\\])(service-tunnels|st)(\.mjs|\.js)?([\s"']|$)/.test(cmdline) ||
-    /daemon-server\.ts/.test(cmdline)
-  );
+  return OWN_BIN_RE.test(cmdline) || OWN_INTERP_RE.test(cmdline) || OWN_ENTRY_RE.test(cmdline) || OWN_DAEMON_RE.test(cmdline);
 }
 
 // ── /proc helpers (Linux) ────────────────────────────────────────────────────

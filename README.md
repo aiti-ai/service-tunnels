@@ -145,6 +145,10 @@ registers a binding); anything not enrolled gets 403 (not enrolled).
 - **No-account LAN tunneling** (bore): zero-config tunneling between LAN machines (self-hosted bore server).
 - **Fixed public domain, hidden port** (baseDomain): own wildcard domain `*.example.com → this machine`; after
   proxy + `config set base-domain`, access `http://<port>-portal.example.com` (no port number).
+- **Launch and expose in one command** (`run`): `service-tunnels run -- npm run dev` starts the dev server, detects
+  the port it binds and exposes it; Ctrl-C tears the whole child tree down. See
+  [`examples/vue-demo`](examples/vue-demo) for a complete Vue 3 + Vite app wired to three npm scripts
+  (local vhost / public tunnel / public + auth).
 - **Embedding in your own app** (library mode): use service-tunnels as a library and make vhost decisions in-process
   with `st.proxy.resolve()` / `st.proxy.parseHost()`; `expose(..., { startTransport: false })` uses no extra port —
   your middleware *is* the gateway.

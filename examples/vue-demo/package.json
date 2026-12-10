@@ -1,0 +1,33 @@
+{
+  "name": "service-tunnels-example-vue",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Vue 3 + Vite demo (15x15 gomoku) used as the running target for `service-tunnels run` — one command starts the dev server and exposes the port it binds.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "node --test",
+    "sts": "node ../../dist/cli.js run --mode proxy --auth none -- npm run dev",
+    "sts:public": "node ../../dist/cli.js run --tunnel localtunnel --auth none -- npm run dev",
+    "sts:auth": "node ../../dist/cli.js run --tunnel localtunnel --auth auto -- npm run dev"
+  },
+  "dependencies": {
+    "vue": "^3.5.13"
+  },
+  "devDependencies": {
+    "@aiti-ai/aiti-devtools-vite": "^0.1.4",
+    "@vitejs/plugin-vue": "^5.2.1",
+    "vite": "^6.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/service-tunnels.git",
+    "directory": "examples/vue-demo"
+  }
+}
