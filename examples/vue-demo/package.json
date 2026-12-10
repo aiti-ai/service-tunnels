@@ -13,9 +13,10 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "node --test",
-    "sts": "node ../../dist/cli.js run --mode proxy --auth none -- npm run dev",
-    "sts:public": "node ../../dist/cli.js run --tunnel localtunnel --auth none -- npm run dev",
-    "sts:auth": "node ../../dist/cli.js run --tunnel localtunnel --auth auto -- npm run dev"
+    "sts": "node ../../dist/cli.js run --mode proxy --auth auto -- npm run dev",
+    "sts:open": "node ../../dist/cli.js run --mode proxy --auth none -- npm run dev",
+    "sts:public": "node ../../dist/cli.js run --tunnel localtunnel --auth auto -- npm run dev",
+    "sts:ui": "node ../../dist/cli.js ui"
   },
   "dependencies": {
     "vue": "^3.5.13"

@@ -1,3 +1,15 @@
+## 0.5.3 (2026-12-10)
+
+- **`auth user add` / `set-password` no longer swallow a positional password.**
+  `service-tunnels auth user add demo Passw0rd!` (no `--password`) used to generate a RANDOM
+  password and exit 0 — the account looked created and every login then failed with no hint.
+  The positional argument is now rejected with the correct usage.
+- **The Vue example exposes with auth by default.** `examples/vue-demo` scripts are now
+  `sts` (local vhost **+ portal sign-in**), `sts:open` (local vhost, no auth, for comparison),
+  `sts:public` (localtunnel + sign-in) and `sts:ui` (web admin UI on 127.0.0.1:4181, where you
+  create the user before the first sign-in). The READMEs walk the whole flow: create a user →
+  expose → sign in, plus the break-glass initial user a fresh install arms.
+
 ## 0.5.2 (2026-12-10)
 
 - **Port detection no longer hides services started from a `service-tunnels`

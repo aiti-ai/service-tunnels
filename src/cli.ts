@@ -694,6 +694,16 @@ function randomCliPassword(len = 16): string {
   return out;
 }
 
+/** `auth user add <name> <pw>`: a stray positional password is a trap — it was
+ *  silently dropped and a random password generated instead, so the account looked
+ *  created but every login failed. Fail closed and point at the flag. */
+function requirePasswordFlag(positional: string | undefined, flag: string | undefined, usage: string): void {
+  if (positional !== undefined && flag === undefined) {
+    console.error(`password must be passed as --password <pw> (a stray positional argument is dropped): ${usage}`);
+    process.exit(2);
+  }
+}
+
 function jsonOut(v: unknown): void {
   process.stdout.write(JSON.stringify(v, null, 2) + "\n");
 }
@@ -1632,6 +1642,9 @@ async function main(): Promise<void> {
           console.error("auth user add <name> [--password <pw>] [--display-name <n>] [--provider basic|authelia|all] [--site <s>]");
           process.exit(2);
         }
+        // `auth user add demo Pass123` used to SILENTLY generate a random password
+        // and ignore the positional one — the user then wonders why the login fails.
+        requirePasswordFlag(cmd[4], args.password, "auth user add <name> --password <pw>");
         const password = args.password ?? randomCliPassword();
         const providers = await st.auth.addUser(name, password, {
           provider: args.provider,
@@ -1645,6 +1658,7 @@ async function main(): Promise<void> {
           console.error("auth user set-password <name> [--password <pw>] [--provider ...] [--site <s>]");
           process.exit(2);
         }
+        requirePasswordFlag(cmd[4], args.password, "auth user set-password <name> --password <pw>");
         const password = args.password ?? randomCliPassword();
         const providers = await st.auth.setUserPassword(name, password, args.provider, site);
         jsonOut({ updated: name, site, providers, password: args.password ? undefined : password });
