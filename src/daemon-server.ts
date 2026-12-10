@@ -1310,7 +1310,7 @@ for (const rec of exposeRegistry.values()) {
 
 /**
  * Host-alias passthrough config (`<configDir>/host-aliases.json`): hosts that are not
- * `<port>[-<label>]` vhosts — e.g. `st.alot.pw` / `*.st.alot.pw` — authenticate against a
+ * `<port>[-<label>]` vhosts — e.g. `app.example.com` / `*.app.example.com` — authenticate against a
  * site and forward to a fixed port with the Host header untouched, so the app behind keeps
  * its own routing. Invalid entries are skipped with a warning (never fail the daemon).
  */

@@ -212,16 +212,16 @@ test("stopAppTree: a SIGTERM-ignoring child is escalated to SIGKILL", { timeout:
 test("matchHostAlias: exact wins, wildcard covers subdomains but not the bare suffix", async () => {
   const { matchHostAlias } = await import("../src/proxy.ts");
   const aliases = [
-    { host: "st.alot.pw", port: 20341, site: "st" },
-    { host: "*.st.alot.pw", port: 20341, site: "st" },
+    { host: "app.example.com", port: 20341, site: "st" },
+    { host: "*.app.example.com", port: 20341, site: "st" },
   ];
-  assert.equal(matchHostAlias(aliases, "st.alot.pw")?.host, "st.alot.pw");
-  assert.equal(matchHostAlias(aliases, "20341-st.st.alot.pw")?.host, "*.st.alot.pw");
-  assert.equal(matchHostAlias(aliases, "foo.bar.st.alot.pw")?.host, "*.st.alot.pw");
+  assert.equal(matchHostAlias(aliases, "app.example.com")?.host, "app.example.com");
+  assert.equal(matchHostAlias(aliases, "20341-st.app.example.com")?.host, "*.app.example.com");
+  assert.equal(matchHostAlias(aliases, "foo.bar.app.example.com")?.host, "*.app.example.com");
   // the wildcard alone does not cover the bare suffix
-  assert.equal(matchHostAlias([{ host: "*.st.alot.pw", port: 1, site: "st" }], "st.alot.pw"), null);
+  assert.equal(matchHostAlias([{ host: "*.app.example.com", port: 1, site: "st" }], "app.example.com"), null);
   assert.equal(matchHostAlias(aliases, "pi.alot.pw"), null);
-  assert.equal(matchHostAlias(undefined, "st.alot.pw"), null);
+  assert.equal(matchHostAlias(undefined, "app.example.com"), null);
 });
 
 test("shellLine refuses % (cmd.exe expands %VAR% even inside quotes)", () => {

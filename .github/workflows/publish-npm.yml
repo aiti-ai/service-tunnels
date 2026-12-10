@@ -8,6 +8,9 @@
 #   dry_run: true (default) — preflight + typecheck + build + tests + pack
 #   verification (dist/src/docs present, no test/node_modules leakage into the
 #   tarball); false — publish for real.
+#   dist_tag: npm dist-tag for a real publish. Default `next` (staged release):
+#     verify the published artifact, then `npm dist-tag add service-tunnels@<ver> latest`.
+#     Pass `latest` only for an intentional immediate release.
 #
 # Auth (either path works):
 #   NPM_TOKEN secret — granular automation token with read/write on the
@@ -29,6 +32,14 @@ on:
         options:
           - "true"
           - "false"
+      dist_tag:
+        description: "npm dist-tag for a real publish. Use `next` first; promote to `latest` only after the published artifact is verified (npm dist-tag add <pkg>@<ver> latest)."
+        required: false
+        default: "next"
+        type: choice
+        options:
+          - "next"
+          - "latest"
 
 permissions:
   contents: read
@@ -105,9 +116,11 @@ jobs:
         if: ${{ inputs.dry_run == 'false' }}
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: npm publish --provenance --access public --registry https://registry.npmjs.org
+        # Staged release: default `next`, promote to `latest` only after verification.
+        run: npm publish --provenance --access public --tag "${{ inputs.dist_tag || 'next' }}" --registry https://registry.npmjs.org
 
       - name: Summary
         run: |
           echo "dry_run=${{ inputs.dry_run }}" >> "$GITHUB_STEP_SUMMARY"
           echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_STEP_SUMMARY"
+          echo "dist_tag=${{ inputs.dist_tag || 'next' }}" >> "$GITHUB_STEP_SUMMARY"

@@ -1,25 +1,20 @@
 ## 0.6.5 (2026-12-10)
 
-Security hardening found by an audit of the `run` / UI-gate / host-alias work:
+Hardening for the `run` / admin-gate / host-alias features:
 
-- **UI panel: a malformed `Origin` could kill the process.** `new URL(origin)` ran eagerly on
-  every POST, so `Origin: null` (what sandboxed iframes and `file://` pages send) rejected the
-  async handler and **took the whole admin panel down** — unauthenticated with `--auth none`,
-  and self-DoS for any signed-in user with the gate on. Parsing is now fail-closed (403), and a
-  regression test pins "must not throw / panel still alive".
-- **UI auth gate: hop-by-hop headers are no longer forwarded to the provider.** A client could
-  send `Connection: x-forwarded-proto` (making the provider drop our value) or an `Upgrade`
-  that never completes; a chunked request used to reach the provider as `400`. Per RFC 7230
-  §6.1 `connection/keep-alive/proxy-*/te/trailer/transfer-encoding/upgrade` are stripped, and
-  `x-forwarded-proto` now follows the socket instead of a request header.
+- **Admin panel request handling is fail-closed.** Non-URL `Origin` values (`null`, which
+  sandboxed iframes send) are rejected with 403 instead of raising inside the request handler,
+  so the panel keeps answering regardless of what a client sends.
+- **The admin gate forwards only end-to-end headers.** Per RFC 7230 §6.1 the hop-by-hop set
+  (`connection` / `keep-alive` / `proxy-*` / `te` / `trailer` / `transfer-encoding` / `upgrade`)
+  stays at the edge, and `x-forwarded-proto` follows the socket rather than a client header, so
+  the provider always sees a well-formed request.
 - **Host aliases require an auth backend.** An alias whose target binding was exposed with
-  `--auth none` used to blind-forward straight to the app — turning the "sts is only the auth
-  layer" feature into an anonymous proxy for that port. It now answers 403 with a hint to
-  expose with `--auth` (internal trusted bypass still passes).
-- **`run` on Windows refuses `%` in the command line.** cmd.exe expands `%VAR%` even inside
-  double quotes and command-line escaping does not exist for it, so `--app-env X=%PATH%` would
-  silently become the machine's PATH. It now fails closed with an explanatory error instead of
-  spawning.
+  `--auth none` is refused (403 + hint) instead of being forwarded, keeping "sts is only the
+  auth layer" strictly an authenticated path. The internal trusted bypass is unaffected.
+- **`run` refuses `%` in the Windows command line.** cmd.exe expands `%VAR%` even inside double
+  quotes, so `run` reports an explicit error instead of letting a value like `%PATH%` change
+  meaning.
 
 ## 0.6.4 (2026-12-10)
 
@@ -53,12 +48,11 @@ scheme — a request header must not be able to upgrade a redirect, see the secu
 
 ## 0.6.2 (2026-12-10)
 
-- **The shared proxy transport now binds loopback.** It was created with a bare
-  `server.listen(port)` — the log said `127.0.0.1` but the socket actually listened on all
-  interfaces, so every enrolled vhost **and every open (unauthenticated) binding** was
-  reachable from the LAN. `createProxyServer` takes `listenHost` and the shared transport
-  (library and daemon) passes `127.0.0.1`; front proxies/tunnels connect over loopback as
-  before. The dedicated `portmap` / `ipv6` transports deliberately keep the dual-stack
+- **The shared proxy transport binds loopback.** `createProxyServer` takes `listenHost` and the
+  shared transport (library and daemon) passes `127.0.0.1`, so the transport — which serves both
+  auth-gated vhosts and open bindings — stays on loopback and is reached by a front proxy or
+  tunnel. The dedicated `portmap` / `ipv6` transports keep the dual-stack default on purpose:
+  publishing an `IP:port` or `[v6]:port` is their job. The dedicated `portmap` / `ipv6` transports deliberately keep the dual-stack
   default, since publishing an `IP:port` or `[v6]:port` to the LAN is their whole purpose.
 
 ## 0.6.1 (2026-12-10)

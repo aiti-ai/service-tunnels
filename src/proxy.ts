@@ -322,7 +322,7 @@ export type ServiceHostDecision =
   | { kind: "static"; status: 200; contentType: string; body: string };
 
 /**
- * Host-alias passthrough: an operator-registered host (`st.alot.pw`, `*.st.alot.pw`) that is NOT
+ * Host-alias passthrough: an operator-registered host (`app.example.com`, `*.app.example.com`) that is NOT
  * a `<port>[-<label>].<suffix>` vhost. Such a host authenticates against `site` and forwards to a
  * FIXED port with the Host header left untouched, so the app behind it keeps doing its own
  * routing (the reason this exists: sts should be only the auth layer for such a domain).
@@ -348,7 +348,7 @@ export function matchHostAlias(aliases: HostAlias[] | undefined, hostname: strin
   for (const a of aliases) {
     const pattern = a.host.toLowerCase();
     if (!pattern.startsWith("*.")) continue;
-    const suffix = pattern.slice(1); // ".st.alot.pw"
+    const suffix = pattern.slice(1); // ".app.example.com"
     if (!h.endsWith(suffix) || h === suffix.slice(1)) continue;
     if (!best || pattern.length > best.host.length) best = a;
   }
@@ -505,10 +505,10 @@ export async function resolveServiceHost(
   }
 
   // ── Host-alias passthrough FIRST ──
-  // An operator-registered host (e.g. `st.alot.pw`, `*.st.alot.pw`) means "sts is only the auth
+  // An operator-registered host (e.g. `app.example.com`, `*.app.example.com`) means "sts is only the auth
   // layer for this domain": authenticate, then forward to the fixed port with the Host header
   // untouched, so the application behind keeps its own routing — including the vhosts it serves
-  // itself (`<port>-<label>.st.alot.pw` created inside the app). Checked BEFORE the vhost grammar:
+  // itself (`<port>-<label>.app.example.com` created inside the app). Checked BEFORE the vhost grammar:
   // otherwise an app-owned `<port>-<label>` host would be swallowed by sts and 403'd.
   const alias = matchHostAlias(ctx.hostAliases, hostname);
   if (alias) {

@@ -278,7 +278,7 @@ Two independent switches decide exposure, deliberately not one:
 
 ```bash
 service-tunnels ui --ui-host ui.example.com          # only allowlists that Host header — still binds 127.0.0.1
-service-tunnels ui --listen 0.0.0.0 --ui-host 10.0.0.5   # accept remote connections AND allow that Host
+service-tunnels ui --listen 0.0.0.0 --ui-host 203.0.113.10   # accept remote connections AND allow that Host
 ```
 
 `--ui-host` is a Host allowlist (DNS-rebinding defence + POST same-origin check) and never moves the

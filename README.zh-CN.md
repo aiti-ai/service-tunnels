@@ -271,7 +271,7 @@ UI server listening on http://127.0.0.1:4181
 
 ```bash
 service-tunnels ui --ui-host ui.example.com          # 只白名单这个 Host 头，仍然绑 127.0.0.1
-service-tunnels ui --listen 0.0.0.0 --ui-host 10.0.0.5   # 才真正接受远程连接，并放行该 Host
+service-tunnels ui --listen 0.0.0.0 --ui-host 203.0.113.10   # 才真正接受远程连接，并放行该 Host
 ```
 
 `--ui-host` 是 Host 白名单（DNS rebinding 防御 + POST 同源校验），**不改监听地址**；隧道/反代转发到
