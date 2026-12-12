@@ -22,7 +22,7 @@ const { createHttpd } = require("./lib/httpd");
 const { tryLoadPty } = require("./lib/proc");
 const { copyAssistant, pruneRunDirs } = require("./lib/selfcopy");
 const { BASE_DIR, readLock, writeLock, clearLock, lockIsStale } = require("./lib/state-files");
-const { runCapture, sleep, ts, writeAtomic, isLocalSystem, isAccountMappingError, batHandoffContent } = require("./lib/util");
+const { runCapture, sleep, ts, writeAtomic, isLocalSystem, isAccountMappingError, batHandoffContent, isHighestLevelDenied } = require("./lib/util");
 
 const VERSION = "0.1.0-st";
 const ASSISTANT_ROOT = __dirname;

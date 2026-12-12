@@ -1,3 +1,21 @@
+## 0.6.6 (2026-12-12)
+
+Two upgrades that only died at runtime on a real host, plus the guard that would have
+caught them:
+
+- **`upgrade run` no longer dies with `ReferenceError`.** 0.6.5's handoff degraded to a
+  task without `/RL HIGHEST` by calling `isHighestLevelDenied()`, which was exported by
+  `lib/util.js` but never imported in `core.js` — every non-elevated host lost the
+  upgrade at task create instead of degrading.
+- **The manual manager can write to its parent again.** `lib/plugins/manual.js` called
+  `writeParentInput()` without importing it, so piping input through a manually
+  supervised service threw the same `ReferenceError`.
+- **New gate: `npm run check:vendor`** (wired into `typecheck` and `pretest`). The
+  vendored core is plain CommonJS that `tsc` never sees and whose Windows branches Linux
+  CI cannot execute, so a helper used but not imported used to survive every check and
+  fail mid-upgrade. The gate runs `node --check` over the tree and fails when a file
+  calls a helper the module it requires exports but the file never imports.
+
 ## 0.6.5 (2026-12-10)
 
 Hardening for the `run` / admin-gate / host-alias features:

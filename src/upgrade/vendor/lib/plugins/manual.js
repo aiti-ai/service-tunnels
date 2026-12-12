@@ -2,7 +2,7 @@
 // stop by port (pid lookup + TERM->KILL), status by port. Not an npm package.
 "use strict";
 
-const { stopByPort, spawnOpts } = require("../proc");
+const { stopByPort, spawnOpts, writeParentInput } = require("../proc");
 
 function createManualPlugin(ctx) {
   // ctx: { log(), onLine(), ptyModule }

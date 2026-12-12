@@ -1,6 +1,6 @@
 {
   "name": "service-tunnels",
-  "version": "0.6.5",
+  "version": "0.6.6",
   "description": "Service port discovery + wildcard-host proxy + tunnels (ngrok/frpc/ssh/cloudflared/localtunnel) + nginx/Authelia/Redis auth orchestration. Library + CLI.",
   "type": "module",
   "bin": {
@@ -49,12 +49,13 @@
   "scripts": {
     "build": "npm run build:justget && npm run build:justget-browser && tsc -p tsconfig.build.json && node scripts/fix-dts.mjs && node scripts/copy-vendor.mjs",
     "prepack": "npm run build:justget && npm run build",
-    "pretest": "npm run build",
+    "pretest": "npm run check:vendor && npm run build",
     "test": "node --test --test-force-exit \"test/**/*.test.mjs\"",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && npm run check:vendor",
     "build:justget": "node scripts/build-justget.mjs",
     "test:serial": "node --test --test-force-exit --test-concurrency=1 \"test/**/*.test.mjs\"",
-    "build:justget-browser": "node scripts/build-justget-browser.mjs"
+    "build:justget-browser": "node scripts/build-justget-browser.mjs",
+    "check:vendor": "node scripts/check-vendor-imports.mjs"
   },
   "keywords": [
     "tunnel",

@@ -796,3 +796,15 @@ test("systemd: install fails loudly when enable fails (no silent half-install)",
     /enable failed/,
   );
 });
+
+// Regression: 4c96bd0 added isHighestLevelDenied() to lib/util and called it from
+// core.js's handoff without importing it, so every non-elevated Windows host died at
+// "ReferenceError" instead of degrading. 0.6.6 fixes that plus the same class in
+// manual.js (writeParentInput). The guard is scripts/check-vendor-imports.mjs, run by
+// `npm run typecheck` and `pretest`; this test keeps it honest.
+test("vendored upgrade core imports every helper it calls", async () => {
+  const { checkVendorImports } = await import("../scripts/check-vendor-imports.mjs");
+  const { findings, files } = checkVendorImports();
+  assert.ok(files.length > 10, `expected the whole vendored tree, got ${files.length} file(s)`);
+  assert.deepEqual(findings, [], findings.join("\n"));
+});
