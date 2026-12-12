@@ -2,7 +2,6 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:recommended", ":dependencyDashboard"],
   "timezone": "Asia/Shanghai",
-  "prCreation": "approval",
   "minimumReleaseAge": "1 day",
   "labels": ["dependencies"],
   "packageRules": [
