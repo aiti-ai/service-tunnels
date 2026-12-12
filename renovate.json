@@ -1,6 +1,12 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": [
-    "config:recommended"
+  "extends": ["config:recommended", ":dependencyDashboard"],
+  "timezone": "Asia/Shanghai",
+  "prCreation": "approval",
+  "minimumReleaseAge": "1 day",
+  "labels": ["dependencies"],
+  "packageRules": [
+    { "matchManagers": ["github-actions"], "groupName": "github-actions" },
+    { "matchUpdateTypes": ["minor", "patch"], "groupName": "minor and patch dependencies" }
   ]
 }
