@@ -1,0 +1,28 @@
+name: Skills
+
+on:
+  push:
+    paths:
+      - "skills/**"
+      - "scripts/check-skills.mjs"
+      - ".github/workflows/skills.yml"
+      - "package.json"
+  pull_request:
+    paths:
+      - "skills/**"
+      - "scripts/check-skills.mjs"
+      - ".github/workflows/skills.yml"
+      - "package.json"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/check-skills.mjs

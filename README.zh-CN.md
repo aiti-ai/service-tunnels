@@ -8,7 +8,7 @@
 
 ## 关于 aiti
 
-本包是 **aiti** 生态的组成部分——以 [pi](https://pi.dev) 为引擎的个人 AI 开发工作台与本地调试注入生态：**aiti-agent**（自托管 Web 工作台，基于开源项目 [pi-web](https://github.com/aiti-ai/aiti-ai) 构建，浏览器为主操作面）+ 各开发工具内的调试注入（aiti-devtools）+ 丰富的扩展体系。在 aiti 中负责带认证的端口分享——把本地端口安全地暴露出去，用于预览与远程访问。
+本包是 **aiti** 生态（<https://aiti.pw>）的组成部分——以 [pi](https://pi.dev) 为引擎的个人 AI 开发工作台与本地调试注入生态：**aiti-agent**（自托管 Web 工作台，基于开源项目 [pi-web](https://github.com/aiti-ai/aiti-ai) 构建，浏览器为主操作面）+ 各开发工具内的调试注入（aiti-devtools）+ 丰富的扩展体系。在 aiti 中负责带认证的端口分享——把本地端口安全地暴露出去，用于预览与远程访问。
 
 - 工作台 / 生态仓库（aiti-agent，基于 pi-web）: <https://github.com/aiti-ai/aiti-ai>
 - 官网: <https://aiti.pw>
@@ -295,6 +295,16 @@ service-tunnels ui --listen 0.0.0.0 --ui-host 203.0.113.10   # 才真正接受�
 - 一切无认证暴露直接失败：`expose <port>`（不带 `--auth`）、`--auth none`、
   `--mode proxy` 开放绑定、`protocol tcp`（tcp 本身无认证），错误信息提示
   改用 `--auth auto/<provider>`。
+
+## Agent skills
+
+`service-tunnels` agent skill 教会编码 agent 安全地暴露端口（公网 URL 必带认证）、选择隧道并排查 daemon/网关/代理问题。可从 [skills.sh](https://skills.sh) 生态安装：
+
+```sh
+npx skills add aiti-ai/service-tunnels
+```
+
+npm 包在 `skills/` 下同样携带该 skill：`npm install -D service-tunnels skills` 后也可运行 `npx skills sync`。
 
 ## 文档
 

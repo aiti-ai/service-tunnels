@@ -8,7 +8,7 @@ Service port discovery + wildcard reverse proxy + tunnel management (ngrok/frpc/
 
 ## About aiti
 
-This package is part of the **aiti** ecosystem — a personal AI development workbench powered by [pi](https://pi.dev): **aiti-agent** (a self-hosted web workbench built on the open-source [pi-web](https://github.com/aiti-ai/aiti-ai)) plus debug injection into mainstream dev tools (aiti-devtools) and a rich extension system. Inside aiti it powers authenticated port sharing — exposing local ports for previews and remote access.
+This package is part of the **aiti** ecosystem (<https://aiti.pw>) — a personal AI development workbench powered by [pi](https://pi.dev): **aiti-agent** (a self-hosted web workbench built on the open-source [pi-web](https://github.com/aiti-ai/aiti-ai)) plus debug injection into mainstream dev tools (aiti-devtools) and a rich extension system. Inside aiti it powers authenticated port sharing — exposing local ports for previews and remote access.
 
 - Workbench & monorepo: <https://github.com/aiti-ai/aiti-ai>
 - Site: <https://aiti.pw>
@@ -302,6 +302,16 @@ Once forbidden:
 - Every unauthenticated expose fails outright: `expose <port>` (without `--auth`), `--auth none`,
   `--mode proxy` open bindings, `protocol tcp` (TCP has no auth). The error message suggests
   `--auth auto/<provider>` instead.
+
+## Agent skills
+
+The `service-tunnels` agent skill teaches coding agents to expose ports safely (public URLs always get auth), choose a tunnel, and troubleshoot the daemon/gateway/proxy. It is installable from the [skills.sh](https://skills.sh) ecosystem:
+
+```sh
+npx skills add aiti-ai/service-tunnels
+```
+
+The npm package ships the skill under `skills/`, so after `npm install -D service-tunnels skills` you can also run `npx skills sync`.
 
 ## Documentation
 
