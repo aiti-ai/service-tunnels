@@ -34,6 +34,7 @@ import { spawnGuardian } from "./guardian-spawn.ts";
 import { ensureMarker } from "./marker.ts";
 import { expose as exposeFlow, listIpv6Transports, stopIpv6Transport, closeLocalMirror } from "./expose.ts";
 import type { ExposeOptions } from "./expose.ts";
+import { normalizeUpstreamOverride } from "./upstream.ts";
 import { AuthRegistry, authProviderSchemas, authProviderMetas, AUTH_SCHEMAS_VERSION } from "./auth-registry.ts";
 import { localizeSchemas, resolveLang } from "./i18n.ts";
 import { listPresets, getPreset, savePreset, removePreset, loadPresetsKey, type PresetKind } from "./presets.ts";
@@ -658,6 +659,15 @@ const methods = new Map<string, Handler>([
           }
         }
       }
+      // upstream request override reaches nginx config / forwarded headers: validate the whole shape here as well
+      // (exposeFlow normalizes again; this is the IPC boundary's own fail-closed check).
+      if (o?.upstream !== undefined && o?.upstream !== null) {
+        try {
+          normalizeUpstreamOverride(o.upstream);
+        } catch (err) {
+          throw new Error(`expose: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
       // auth-none ban at the IPC boundary (defense in depth; exposeFlow
       // re-checks): the effective auth is none and the daemon's resolution
       // (env SERVICE_TUNNELS_ALLOW_AUTH_NONE / config file, sticky — a per-call
@@ -742,6 +752,7 @@ const methods = new Map<string, Handler>([
             host: r.url ? new URL(r.url).host : undefined,
             portmap: r.portmap,
             ipv6: r.ipv6 ? { address: r.ipv6.address, addresses: r.ipv6.addresses } : undefined,
+            upstream: o.upstream,
             startedAt: Date.now(),
           });
         } else if (r && (r.localUrl || r.mode)) {
@@ -763,6 +774,7 @@ const methods = new Map<string, Handler>([
             tunnelType: o.tunnelType,
             portmap: r.portmap,
             ipv6: r.ipv6 ? { address: r.ipv6.address, addresses: r.ipv6.addresses } : undefined,
+            upstream: o.upstream,
             startedAt: Date.now(),
           });
         }

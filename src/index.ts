@@ -36,6 +36,7 @@ import {
   type DaemonStatus,
 } from "./daemon.ts";
 import { readState } from "./state.ts";
+import type { UpstreamRequestOverride } from "./upstream.ts";
 import { platform } from "os";
 import { join } from "path";
 import { ensureTool, resolveToolPath, findOnPath, TOOLS, mergeToolPaths, type ToolRegistryOptions } from "./tools.ts";
@@ -147,6 +148,23 @@ export { readRegistryConfig, writeRegistryConfig, type DdnsRegistryConfig } from
 export { enrichWithIdentity, identifyPort, peekIdentity, type PortIdentity, type IdentityTarget } from "./port-identity.ts";
 export { createProxyServer, parseServiceHost, validBasicAuth, authHeader, proxyTarget, DEFAULT_SUFFIXES } from "./proxy.ts";
 export type { ProxyOptions, ServiceHostMatch } from "./proxy.ts";
+export {
+  normalizeUpstreamOverride,
+  applyUpstreamRewrite,
+  applyUpstreamRequestHeaders,
+  applyUpstreamResponseFixes,
+  expandUpstreamVariables,
+  upstreamPrefixMap,
+  externalPrefixPath,
+  mapUpstreamLocation,
+  mapUpstreamCookiePath,
+  UpstreamOverrideError,
+  type UpstreamRequestOverride,
+  type UpstreamRewrite,
+  type UpstreamResponseFixes,
+  type UpstreamPrefixMap,
+  type UpstreamTemplateVars,
+} from "./upstream.ts";
 
 export { InternalRegistry } from "./internal.ts";
 export { InternalTokenRing, type InternalTokenRingOptions } from "./internal-token.ts";
@@ -594,7 +612,7 @@ export interface ServiceTunnels {
   /** Exposes made in this process lifecycle with their metadata (port, tunnel
    *  type, auth provider, url, running, pid, startedAt). For display; not
    *  persisted (the daemon persists its own registry for the UI). */
-  exposes(): Array<{ name: string; port: number; tunnelType?: string; provider?: string; loginUrl?: string; protocol?: string; url: string | null; running: boolean; pid: number | null; accessLog: string | null; errorLog: string | null; site?: string; label?: string; localUrl?: string; baseUrl?: string; domainUrl?: string; startedAt?: number | null }>;
+  exposes(): Array<{ name: string; port: number; tunnelType?: string; provider?: string; loginUrl?: string; protocol?: string; url: string | null; running: boolean; pid: number | null; accessLog: string | null; errorLog: string | null; site?: string; label?: string; localUrl?: string; baseUrl?: string; domainUrl?: string; upstream?: UpstreamRequestOverride; startedAt?: number | null }>;
 }
 
 /**
@@ -938,6 +956,7 @@ exposes.set(r.tunnel || `proxy:${port}:${r.label ?? ""}`, {
   domainUrl: r.domainUrl,
   portmap: r.portmap,
   ipv6: r.ipv6,
+  upstream: o.upstream,
   startedAt: Date.now(),
   });
   // DDNS dimension 2: registration bound to THIS expose — if the expose
@@ -979,7 +998,7 @@ exposes.set(r.tunnel || `proxy:${port}:${r.label ?? ""}`, {
 
   // Exposes made in this process lifecycle (port + tunnel type + auth
   // provider + url), for display. Not persisted across restarts.
-  const exposes = new Map<string, { port: number; mode?: string; tunnelName?: string; tunnelType?: string; provider?: string; loginUrl?: string; protocol?: string; host?: string; site?: string; label?: string; localUrl?: string; baseUrl?: string; domainUrl?: string; portmap?: { backend: string; gateway: string; externalIp: string; externalPort: number; internalPort: number; leaseSeconds: number }; ipv6?: { address: string; transportPort: number; addresses: string[] }; ddns?: { profile?: string; actions: Array<{ type: string; name: string; value: string; ok: boolean; error?: string }> }; startedAt?: number }>();
+  const exposes = new Map<string, { port: number; mode?: string; tunnelName?: string; tunnelType?: string; provider?: string; loginUrl?: string; protocol?: string; host?: string; site?: string; label?: string; localUrl?: string; baseUrl?: string; domainUrl?: string; portmap?: { backend: string; gateway: string; externalIp: string; externalPort: number; internalPort: number; leaseSeconds: number }; ipv6?: { address: string; transportPort: number; addresses: string[] }; upstream?: UpstreamRequestOverride; ddns?: { profile?: string; actions: Array<{ type: string; name: string; value: string; ok: boolean; error?: string }> }; startedAt?: number }>();
 
   /** Unregister the gateway host an expose registered (so stopping one expose
    *  doesn't leave a stale nginx server block — localhost:PORT hosts would
@@ -1628,6 +1647,7 @@ exposes.set(r.tunnel || `proxy:${port}:${r.label ?? ""}`, {
           mode: m.mode ?? null,
           ddns: m.ddns,
           portmap: m.portmap ?? null,
+          upstream: m.upstream,
           startedAt: m.startedAt ?? null,
         };
       }),

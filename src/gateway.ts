@@ -6,6 +6,7 @@ import { join, dirname } from "path";
 import { roleEnv } from "./marker.ts";
 import { validateSetupEntry } from "./auth-provider.ts";
 import { bracketHost, hostnameOnly, unbracketHost } from "./net-utils.ts";
+import { externalPrefixPath, upstreamPrefixMap, type UpstreamRequestOverride } from "./upstream.ts";
 
 /**
  * nginx gateway — the local host that owns auth (design.md §5).
@@ -77,6 +78,9 @@ export interface GatewayHost {
    *  (there is no session to show). Coexists with a user-provided inject
    *  (concatenated: user inject first). */
   loginInfoButton?: boolean;
+  /** Per-host upstream request override (Host/headers/path rewrite + response
+   *  header fixes). Absent = historical passthrough behavior. */
+  upstream?: UpstreamRequestOverride;
 }
 
 /** Static response injection (implemented with nginx sub_filter / add_before_body). */
@@ -185,6 +189,115 @@ export async function detectProtocol(port: number, timeoutMs = 1500, host = "127
 /** @deprecated use detectProtocol — kept as an http/https alias. */
 export async function detectScheme(port: number, timeoutMs = 1500): Promise<"http" | "https"> {
   return (await detectProtocol(port, timeoutMs)) === "https" ? "https" : "http";
+}
+
+/** Escape a literal for nginx's PCRE (rewrite/map/proxy_redirect patterns). */
+function escapeRegexLiteral(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** Origin the nginx gateway dials for this host (no trailing slash). */
+function appUpstreamOrigin(h: GatewayHost): string {
+  return `${h.scheme === "https" ? "https" : "http"}://${bracketHost(h.targetHost ?? "127.0.0.1")}:${h.port}`;
+}
+
+/** nginx `rewrite` directives for the upstream path override ("" = none).
+ *  Pipeline order matches applyUpstreamRewrite(): strip -> add -> regex. */
+function upstreamRewritePlan(h: GatewayHost): { maps: string; uriVar: string } | null {
+  const r = h.upstream?.rewrite;
+  if (!r || (!r.stripPrefix && !r.addPrefix && !r.pattern)) return null;
+  const id = createHash("sha256").update(`up:${h.host}:${h.port}`).digest("hex").slice(0, 12);
+  const steps: string[] = [`st_up_${id}_0`];
+  const maps: string[] = [
+    // Raw path only (the rewrite pipeline never touches the query): $request_uri
+    // keeps the original percent-encoding, unlike the decoded $uri.
+    `map $request_uri $${steps[0]} {\n  ~^([^?]*) $1;\n}\n`,
+  ];
+  let n = 0;
+  const push = (lines: string[]) => {
+    const from = steps[n]!;
+    n += 1;
+    const to = `st_up_${id}_${n}`;
+    steps.push(to);
+    maps.push(`map $${from} $${to} {\n${lines.join("\n")}\n}\n`);
+  };
+  if (r.stripPrefix || r.addPrefix) {
+    const strip = r.stripPrefix;
+    const add = r.addPrefix ?? "";
+    const escaped = strip ? escapeRegexLiteral(strip) : "";
+    const pattern = strip ? `^${escaped}(?:/(.*))?$` : "^(.*)$";
+    const replacement = strip ? `${add}/$1` : `${add}$1`;
+    push([`  default $${steps[n]};`, `  ~${pattern} ${replacement};`]);
+  }
+  if (r.pattern) {
+    push([`  default $${steps[n]};`, `  ~${r.pattern} ${r.replacement ?? ""};`]);
+  }
+  return { maps: maps.join(""), uriVar: `$${steps[steps.length - 1]}` };
+}
+
+/** App-location request headers with the upstream override applied. Returns
+ *  null when the default literal block should be kept (byte-identical default). */
+function upstreamHeaderLines(h: GatewayHost, injectActive: boolean): string | null {
+  const u = h.upstream;
+  const map = upstreamPrefixMap(u?.rewrite);
+  const entries = Object.entries(u?.headers ?? {});
+  const hasXfp = entries.some(([k]) => k.toLowerCase() === "x-forwarded-prefix");
+  const autoXfp = Boolean(map) && u?.response?.forwardedPrefix !== false && map!.externalPrefix !== "/" && !hasXfp;
+  if (!u?.host && !entries.length && !autoXfp) return null;
+  const pending = new Map<string, { name: string; value: string | null }>();
+  for (const [name, value] of entries) pending.set(name.toLowerCase(), { name, value });
+  // Injection owns Accept-Encoding: it must stay identity or injected bytes
+  // poison a gzip stream (the inject block emits its own empty header).
+  if (injectActive) pending.delete("accept-encoding");
+  if (autoXfp) pending.set("x-forwarded-prefix", { name: "X-Forwarded-Prefix", value: externalPrefixPath(map!) });
+  const lines: string[] = [];
+  const emit = (name: string, fallback: string) => {
+    const o = pending.get(name.toLowerCase());
+    if (o) {
+      pending.delete(name.toLowerCase());
+      if (o.value === null) return;
+      lines.push(`      proxy_set_header ${name} ${nginxQuote(o.value)};`);
+      return;
+    }
+    lines.push(`      proxy_set_header ${name} ${fallback};`);
+  };
+  // Host is managed through upstream.host (user headers cannot carry it).
+  lines.push(`      proxy_set_header Host ${u?.host ? nginxQuote(u.host) : "$host"};`);
+  emit("X-Forwarded-For", "$proxy_add_x_forwarded_for");
+  emit("X-Forwarded-Proto", "$scheme");
+  emit("X-Forwarded-Host", "$host");
+  emit("X-Real-IP", "$remote_addr");
+  lines.push("      # WebSocket + SSE through the tunnel: HTTP/1.1 keep-alive + Upgrade");
+  lines.push("      # (WS would break on the default HTTP/1.0) + no buffering for SSE.");
+  lines.push("      proxy_http_version 1.1;");
+  emit("Upgrade", "$http_upgrade");
+  emit("Connection", '"upgrade"');
+  emit("X-Accel-Buffering", "no");
+  for (const [, o] of pending) {
+    if (o.value !== null) lines.push(`      proxy_set_header ${o.name} ${nginxQuote(o.value)};`);
+  }
+  return lines.join("\n") + "\n";
+}
+
+/** nginx `proxy_redirect` / `proxy_cookie_path` derived from the prefix map. */
+function upstreamResponseDirectives(h: GatewayHost): string {
+  const u = h.upstream;
+  const map = upstreamPrefixMap(u?.rewrite);
+  if (!map) return "";
+  const lines: string[] = [];
+  if (u?.response?.redirect !== false) {
+    const origin = appUpstreamOrigin(h);
+    const up = map.upstreamPrefix.replace(/\/+$/, "");
+    lines.push(`      proxy_redirect ${origin}${up}/ ${map.externalPrefix};`);
+    lines.push(`      proxy_redirect ${origin}${up} ${map.externalPrefix};`);
+    // Relative upstream Location (e.g. a base-path-aware app answering 302 /bar/x):
+    // proxy_redirect only rewrites absolute URLs by default, so match the path form.
+    lines.push(`      proxy_redirect ~^${escapeRegexLiteral(map.upstreamPrefix)}(.*)$ ${map.externalPrefix}$1;`);
+  }
+  if (u?.response?.cookiePath !== false) {
+    lines.push(`      proxy_cookie_path ${map.upstreamPrefix} ${map.externalPrefix};`);
+  }
+  return lines.length ? lines.join("\n") + "\n" : "";
 }
 
 /** Generate ONE host's server block — written to conf.d/<host>.conf so each
@@ -511,7 +624,11 @@ ${injectLoc}    }
 `;
     })
     .join("");
-  return `${injectMap}  server {
+  const upstreamPlan = upstreamRewritePlan(h);
+  const upstreamHeaders = upstreamHeaderLines(h, Boolean(inject));
+  const upstreamResponse = upstreamResponseDirectives(h);
+  const proxyPassTarget = upstreamPlan ? `${appUpstream}${upstreamPlan.uriVar}$is_args$args` : appUpstream;
+  return `${upstreamPlan?.maps ?? ""}${injectMap}  server {
     listen 127.0.0.1:${nginxPort};
     server_name ${escaped};
     access_log ${nginxRoot}/logs/${h.host}.access.log;
@@ -519,10 +636,10 @@ ${injectLoc}    }
 
 ${injectServer}${whoServer}${bypassBlock}${authzBlock}${portalBlock}${setupBlock}${authFailBlock}    location / {
 ${authLine}
-${injectLoc}      proxy_pass ${appUpstream};${h.scheme === "https" ? `
+${injectLoc}      proxy_pass ${proxyPassTarget};${h.scheme === "https" ? `
       proxy_ssl_verify off;
       proxy_ssl_server_name off;` : ""}
-      proxy_set_header Host $host;
+${upstreamHeaders ?? `      proxy_set_header Host $host;
       proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
       proxy_set_header X-Forwarded-Proto $scheme;
       proxy_set_header X-Forwarded-Host $host;
@@ -533,7 +650,7 @@ ${injectLoc}      proxy_pass ${appUpstream};${h.scheme === "https" ? `
       proxy_set_header Upgrade $http_upgrade;
       proxy_set_header Connection "upgrade";
       proxy_set_header X-Accel-Buffering no;
-    }
+`}${upstreamResponse}    }
   }`;
 }
 
@@ -915,7 +1032,7 @@ export class GatewayController {
   async registerHost(
     host: string,
     port: number,
-    auth?: { authPort?: number; basePath?: string; authMode?: GatewayAuthMode; htpasswdFile?: string; loginRedirect?: string; scheme?: "http" | "https"; setup?: GatewayHost["setup"]; bypassPaths?: string[]; site?: string; inject?: string | GatewayInject; loginInfoButton?: boolean; targetHost?: string },
+    auth?: { authPort?: number; basePath?: string; authMode?: GatewayAuthMode; htpasswdFile?: string; loginRedirect?: string; scheme?: "http" | "https"; setup?: GatewayHost["setup"]; bypassPaths?: string[]; site?: string; inject?: string | GatewayInject; loginInfoButton?: boolean; targetHost?: string; upstream?: UpstreamRequestOverride },
   ): Promise<void> {
     const safe = this.#sanitizeHost(host);
     const inject = normalizeInject(auth?.inject);
@@ -951,6 +1068,7 @@ export class GatewayController {
       site: auth?.site,
       inject: inject ?? undefined,
       loginInfoButton: auth?.loginInfoButton,
+      upstream: auth?.upstream,
     });
     mkdirSync(join(this.#nginxRoot, "conf.d"), { recursive: true });
     this.#writeHostFile(this.#hosts.get(safe)!);

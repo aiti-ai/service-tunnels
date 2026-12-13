@@ -136,6 +136,13 @@ Defaults:
 | `--proxy-port <p>` | Proxy transport port |
 | `--base-domain <d>` | Wildcard-DNS base domain (portless vhost URLs) |
 | `--bypass-path <path>` | Repeatable URL-prefix auth bypass (`/health`, `/metrics`); never `/` |
+| `--upstream-host <h>` | Host header sent to the app (default: browser host) |
+| `--upstream-header 'Name: value'` | Repeatable request header override; `Name:` removes it |
+| `--strip-prefix <p>` | Strip this path prefix before forwarding |
+| `--add-prefix <p>` | Prepend this path prefix after stripping |
+| `--rewrite-pattern <re>` | Regex path rewrite (applied after the prefix steps) |
+| `--rewrite-replacement <r>` | Regex replacement (`$1`..`$9`) |
+| `--no-response-rewrite` | Keep upstream Location/Cookie/X-Forwarded-Prefix untouched |
 | `--inject-html <fragment>` | HTML fragment injected into proxied responses |
 | `--inject-position head\|prepend` | Where to inject (`head` default) |
 | `--allow-tool-download <true\|false>` | Override on-demand download for this call |

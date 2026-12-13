@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync, chmodSync } from "fs";
 import { dirname } from "path";
+import type { UpstreamRequestOverride } from "./upstream.ts";
 
 /**
  * Runtime state persisted in cacheDir/state.json (atomic tmp+rename).
@@ -40,6 +41,8 @@ export interface BindingRuntimeState {
   providerParams?: Record<string, unknown>;
   /** Auth bypass allowlist (URL path prefixes). */
   bypassPaths?: string[];
+  /** Upstream request override (Host/headers/path rewrite + response fixes). */
+  upstream?: UpstreamRequestOverride;
 }
 
 /** Persisted expose metadata (M0b) — the daemon's expose registry, so the UI
@@ -77,6 +80,8 @@ export interface ExposeRuntimeState {
     address: string;
     addresses?: string[];
   };
+  /** Upstream request override applied to this expose (display / restore). */
+  upstream?: UpstreamRequestOverride;
   startedAt: number;
 }
 

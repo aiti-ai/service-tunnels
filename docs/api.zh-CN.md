@@ -219,6 +219,7 @@ expose(port, opts?: {
   autheliaPort?: number;                 // 0 = 随机
   redisPort?: number;                    // 0 = 随机
   user?: {name, password};
+  upstream?: UpstreamRequestOverride;    // 发往真实端口的 Host/header/路径定制
 }): Promise<{url, tunnel, provider, gateway: {nginx, authelia, redis}}>
 ```
 
@@ -226,6 +227,21 @@ expose(port, opts?: {
 （配置生成 / argon2 / 校验 / spawn）→ nginx 网关（随机端口 + 默认 444 server + 热重载）
 → 隧道指向网关端口 → 等公网 URL → `gateway.registerHost` + `authelia.registerHost`
 （动态登记 + 重启）。所有组件端口随机且内部互知。
+
+`upstream` 定制发往真实端口的请求（缺省 = 完整透传浏览器语义）：
+
+```ts
+upstream?: {
+  host?: string;                          // Host 头（缺省 $host）
+  headers?: Record<string, string|null>;   // 设置/覆盖；null = 删除
+  rewrite?: { stripPrefix?, addPrefix?, pattern?, replacement? }; // $1..$9 捕获
+  response?: { redirect?, cookiePath?, forwardedPrefix? };       // 默认全开
+}
+```
+
+模板值支持 `$host`、`$http_host`、`$remote_addr`、`$scheme`。重写按 strip → add → 正则顺序
+（query 保留）。能推导前缀映射时，代理同时修正上游 `Location`/`Refresh` 与 `Set-Cookie`
+路径，并发送 `X-Forwarded-Prefix`（均可用 `response` 关闭）。
 
 ## `st.discovery`
 

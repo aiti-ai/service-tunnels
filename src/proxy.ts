@@ -4,6 +4,13 @@ import type { Socket } from "net";
 import type { Duplex } from "stream";
 import { stripBasePath } from "./discovery.ts";
 import { bracketHost, hostnameOnly, isIpv4Host, isIpv6Host, parseHostPort, unbracketHost } from "./net-utils.ts";
+import {
+  applyUpstreamRequestHeaders,
+  applyUpstreamResponseFixes,
+  applyUpstreamRewrite,
+  type UpstreamRequestOverride,
+  type UpstreamTemplateVars,
+} from "./upstream.ts";
 
 /**
  * Default virtual-host suffixes: `.st.localhost` (primary) plus the
@@ -164,6 +171,8 @@ export interface ProxySiteBackend {
   /** Local app upstream listen address (per-binding override of the global targetHost; points at ::1 when
    *  the app only binds ::1). The pipe/forward decision uses it to pick the upstream address. */
   targetHost?: string;
+  /** Per-binding upstream request override (Host/headers/path rewrite + response fixes). */
+  upstream?: UpstreamRequestOverride;
 }
 
 /**
@@ -316,9 +325,9 @@ export function isBasePathPath(pathname: string, basePath: string): boolean {
 export type ServiceHostDecision =
   | { kind: "deny"; status: 403; body: string }
   | { kind: "deny-auth"; status: 401; wwwAuthenticate: string }
-  | { kind: "pipe"; port: number; host?: string; url: string; vhost?: string }
+  | { kind: "pipe"; port: number; host?: string; url: string; vhost?: string; upstream?: UpstreamRequestOverride }
   | { kind: "redirect"; location: string }
-  | { kind: "forward"; target: string }
+  | { kind: "forward"; target: string; upstream?: UpstreamRequestOverride }
   | { kind: "static"; status: 200; contentType: string; body: string };
 
 /**
@@ -501,7 +510,7 @@ export async function resolveServiceHost(
     const openHost = openBackend?.targetHost ?? targetHost;
     // Associate the result with a vhost: callers (logs/embedders) can see which vhost this IP:port maps to.
     const vhost = ctx.resolveIpDirectVhost?.(port) ?? undefined;
-    return { kind: "pipe", port, host: openHost, url: mapServicePath(input.url ?? "/", ctx.basePath, sb), ...(vhost ? { vhost } : {}) };
+    return { kind: "pipe", port, host: openHost, url: mapServicePath(input.url ?? "/", ctx.basePath, sb), ...(vhost ? { vhost } : {}), ...(openBackend?.upstream ? { upstream: openBackend.upstream } : {}) };
   }
 
   // ── Host-alias passthrough FIRST ──
@@ -530,7 +539,7 @@ export async function resolveServiceHost(
     const aliasGate = await gate(aliasBackend, input);
     if (aliasGate) return aliasGate;
     const aliasPath = mapServicePath(input.url ?? "/", ctx.basePath, aliasBackend.serviceBasePath ?? ctx.serviceBasePath ?? "");
-    return { kind: "forward", target: proxyTarget(alias.port, aliasPath, aliasBackend.targetHost ?? targetHost) };
+    return { kind: "forward", target: proxyTarget(alias.port, aliasPath, aliasBackend.targetHost ?? targetHost), ...(aliasBackend.upstream ? { upstream: aliasBackend.upstream } : {}) };
   }
 
   const match = parseServiceHost(input.host, ctx.suffixes);
@@ -559,7 +568,7 @@ export async function resolveServiceHost(
     // open vhosts (a label-less service under a deploy prefix).
     // When forwarding to the real service: strip deployBasePath, re-attach the service's own base path (per-binding first).
     const sb = backend.serviceBasePath ?? ctx.serviceBasePath ?? "";
-    return { kind: "pipe", port: match.port, host: backend.targetHost ?? targetHost, url: mapServicePath(input.url ?? "/", ctx.basePath, sb) };
+    return { kind: "pipe", port: match.port, host: backend.targetHost ?? targetHost, url: mapServicePath(input.url ?? "/", ctx.basePath, sb), ...(backend.upstream ? { upstream: backend.upstream } : {}) };
   } else {
     // open vhost → enrollment + optional global gates
     if (ctx.resolveSite) {
@@ -584,7 +593,7 @@ export async function resolveServiceHost(
 
   // The open vhost's per-binding serviceBasePath (e.g. vite base=/dev/) takes precedence over the global one.
   const path = mapServicePath(input.url ?? "/", ctx.basePath, openBackend?.serviceBasePath ?? ctx.serviceBasePath ?? "");
-  return { kind: "forward", target: proxyTarget(match.port, path, openBackend?.targetHost ?? targetHost) };
+  return { kind: "forward", target: proxyTarget(match.port, path, openBackend?.targetHost ?? targetHost), ...(openBackend?.upstream ? { upstream: openBackend.upstream } : {}) };
 }
 
 async function gateBackend(
@@ -740,12 +749,25 @@ function resolveInject(r: string | { html: string; position?: "head" | "prepend"
  *  "::1" (bare — the http module resolves it correctly; brackets are only
  *  for URLs). Used for `{basePath}/*` → provider, basic → gateway, and
  *  app → service forwarding. */
+/** Template variable values for an incoming request (same meaning as
+ *  nginx's $host / $http_host / $remote_addr / $scheme). */
+function upstreamTemplateVars(req: IncomingMessage): UpstreamTemplateVars {
+  const httpHost = req.headers.host ?? "";
+  return {
+    host: hostnameOnly(httpHost),
+    httpHost,
+    remoteAddr: req.socket.remoteAddress ?? "",
+    scheme: (req.socket as { encrypted?: boolean }).encrypted ? "https" : "http",
+  };
+}
+
 function pipeTo(
   port: number,
   req: IncomingMessage,
   res: ServerResponse,
   transformResponse: ProxyOptions["transformResponse"] | undefined,
   host = "127.0.0.1",
+  upstream?: UpstreamRequestOverride,
 ): void {
   // resolve inject BEFORE sending the upstream request: when injecting we
   // must strip accept-encoding (or the upstream returns a gzip stream and the
@@ -763,13 +785,21 @@ function pipeTo(
     host: unbracketHost(host),
     port,
     method: req.method,
-    path: req.url ?? "/",
-    headers: {
-      ...req.headers,
-      connection: "keep-alive",
-      "x-forwarded-for": `${req.socket.remoteAddress ?? ""}, ${req.headers["x-forwarded-for"] ?? ""}`.trim().replace(/,\s*$/, ""),
-      ...(inject ? { "accept-encoding": "identity" } : {}),
-    },
+    path: applyUpstreamRewrite(req.url ?? "/", upstream?.rewrite),
+    headers: (() => {
+      const headers = applyUpstreamRequestHeaders(
+        {
+          ...req.headers,
+          connection: "keep-alive",
+          "x-forwarded-for": `${req.socket.remoteAddress ?? ""}, ${req.headers["x-forwarded-for"] ?? ""}`.trim().replace(/,\s*$/, ""),
+        },
+        upstream ?? {},
+        upstreamTemplateVars(req),
+      );
+      // Injection needs an uncompressed upstream stream (injected bytes would poison gzip).
+      if (inject) headers["accept-encoding"] = "identity";
+      return headers;
+    })(),
   });
   proxyReq.on("error", () => {
     if (!res.headersSent) res.writeHead(502, { "content-type": "text/plain" });
@@ -782,6 +812,7 @@ function pipeTo(
     const headers = { ...proxyRes.headers };
     delete headers.connection;
     delete headers["keep-alive"];
+    if (upstream) applyUpstreamResponseFixes(headers, `http://${bracketHost(host)}:${port}`, upstream);
     if (inject && (headers["content-type"] ?? "").includes("text/html")) {
       if (inject.position === "prepend") {
         // Prepend injection: after writeHead, write the injection first → then pipe the upstream stream (no buffering, earlier execution, streaming preserved)
@@ -821,6 +852,7 @@ function pipeUpgrade(
   socket: Duplex,
   head: Buffer,
   host = "127.0.0.1",
+  upstream?: UpstreamRequestOverride,
 ): void {
   // The client socket must be answered exactly once. An upstream that answers
   // with plain HTTP, or closes without ever emitting `upgrade`, used to leave the
@@ -841,8 +873,8 @@ function pipeUpgrade(
     host: unbracketHost(host),
     port,
     method: "GET",
-    path,
-    headers: { ...req.headers },
+    path: applyUpstreamRewrite(path, upstream?.rewrite),
+    headers: applyUpstreamRequestHeaders({ ...req.headers }, upstream ?? {}, upstreamTemplateVars(req)),
   });
   proxyReq.on("upgrade", (proxyRes: IncomingMessage, proxySocket: Socket, proxyHead: Buffer) => {
     if (settled) { proxySocket.destroy(); return; }
@@ -948,7 +980,7 @@ export function createProxyServer(opts: ProxyOptions): Server {
         return;
       case "pipe":
         log(`pipe ${req.headers.host}${req.url ?? ""} → ${decision.host ?? "127.0.0.1"}:${decision.port}${decision.vhost ? ` (vhost ${decision.vhost})` : ""}`);
-        pipeTo(decision.port, req, res, transformResponse, decision.host ?? targetHost);
+        pipeTo(decision.port, req, res, transformResponse, decision.host ?? targetHost, decision.upstream);
         return;
       case "redirect":
         log(`auth 302 ${req.headers.host} → ${decision.location}`);
@@ -962,8 +994,9 @@ export function createProxyServer(opts: ProxyOptions): Server {
         return;
       case "forward": {
         const t = new URL(decision.target);
+        const upstream = decision.upstream;
         log(`proxy ${req.headers.host} → ${t.hostname}:${t.port} ${req.method} ${t.pathname + t.search}`);
-        const path = t.pathname + t.search;
+        const path = applyUpstreamRewrite(t.pathname + t.search, upstream?.rewrite);
     // same as pipeTo: strip accept-encoding when injecting, BEFORE the request
     let inject: { html: string; position: "head" | "prepend" } | null = null;
     if (transformResponse) {
@@ -979,11 +1012,15 @@ export function createProxyServer(opts: ProxyOptions): Server {
       port: Number(t.port) || 80,
       method: req.method,
       path,
-      headers: {
-        ...req.headers,
-        connection: "keep-alive",
-        ...(inject ? { "accept-encoding": "identity" } : {}),
-      },
+      headers: (() => {
+        const headers = applyUpstreamRequestHeaders(
+          { ...req.headers, connection: "keep-alive" },
+          upstream ?? {},
+          upstreamTemplateVars(req),
+        );
+        if (inject) headers["accept-encoding"] = "identity";
+        return headers;
+      })(),
     });
     proxyReq.on("error", () => {
       if (!res.headersSent) res.writeHead(502, { "content-type": "text/plain" });
@@ -996,6 +1033,7 @@ export function createProxyServer(opts: ProxyOptions): Server {
       const headers = { ...proxyRes.headers };
       delete headers.connection;
       delete headers["keep-alive"];
+      if (upstream) applyUpstreamResponseFixes(headers, t.origin, upstream);
       if (inject && (headers["content-type"] ?? "").includes("text/html")) {
         if (inject.position === "prepend") {
           res.writeHead(proxyRes.statusCode ?? 502, headers);
@@ -1074,7 +1112,7 @@ export function createProxyServer(opts: ProxyOptions): Server {
           socket.destroy();
           return;
         case "pipe":
-          pipeUpgrade(decision.port, decision.url, req, socket, head, decision.host ?? targetHost);
+          pipeUpgrade(decision.port, decision.url, req, socket, head, decision.host ?? targetHost, decision.upstream);
           return;
         case "redirect":
           socket.write("HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Bearer\r\n\r\n");
@@ -1082,7 +1120,7 @@ export function createProxyServer(opts: ProxyOptions): Server {
           return;
         case "forward": {
           const t = new URL(decision.target);
-          pipeUpgrade(Number(t.port) || 80, t.pathname + t.search, req, socket, head, unbracketHost(t.hostname));
+          pipeUpgrade(Number(t.port) || 80, t.pathname + t.search, req, socket, head, unbracketHost(t.hostname), decision.upstream);
           return;
         }
       }

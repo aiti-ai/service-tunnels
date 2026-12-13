@@ -13,6 +13,7 @@ import type { TunnelManager } from "./tunnels.ts";
 import { InternalRegistry } from "./internal.ts";
 import { resolveTargetHost } from "./net-utils.ts";
 import { detectPublicIpv6, ipv6Diagnose } from "./ipv6.ts";
+import { normalizeUpstreamOverride, type UpstreamRequestOverride } from "./upstream.ts";
 /** Default auth provider. Portal is Node-based (no external binaries) and
  *  feature-complete (2FA incl. biometrics) — default on every platform.
  *  Authelia remains available via explicit `--auth auto`/`--provider`. */
@@ -244,6 +245,9 @@ export interface ExposeOptions {
    *  Probed by port when omitted (127.0.0.1 first, then ::1). Applies to the local dialing of
    *  proxy/nginx/tunnel alike. */
   targetHost?: string;
+  /** Per-expose upstream request override (Host/headers/path rewrite +
+   *  response header fixes). Absent = historical passthrough behavior. */
+  upstream?: UpstreamRequestOverride;
   policy?: "one_factor" | "two_factor" | "deny";
   nginxPort?: number;
   autheliaPort?: number;
@@ -483,6 +487,10 @@ function defaultTunnelName(
 
 export async function expose(port: number, opts: ExposeOptions, ctx: ExposeContext): Promise<ExposeResult> {
   const mode = opts.mode ?? "tunnel";
+  // Upstream override is user input from every boundary (CLI/API/preset):
+  // validate and normalize once here, before any nginx config or forwarding.
+  const upstream = normalizeUpstreamOverride(opts.upstream);
+  if (upstream !== opts.upstream) opts = { ...opts, upstream };
   // Public ExposeOptions allows the shorthand `auth: "<provider>"` (the CLI/UI normalize to
   // provider + true). Normalize at the ONE entry point: the tunnel branch below only understood
   // true/"auto" and silently exposed WITHOUT auth for the string form.
@@ -940,6 +948,8 @@ async function proxyExpose(
     ...(opts.serviceBasePath ? { serviceBasePath: opts.serviceBasePath } : {}),
     // App upstream listen address (IPv6-loopback-only app → ::1)
     ...(opts.targetHost ? { targetHost: opts.targetHost } : {}),
+    // Upstream request override (Host/headers/path rewrite + response fixes)
+    ...(opts.upstream ? { upstream: opts.upstream } : {}),
     // portmap/ipv6 modes: IP:transportPort maps directly to this binding (portmap is the entry
     // point after router DNAT; ipv6 is the public [v6]:port direct entry).
     ...((opts.mode === "portmap" || opts.mode === "ipv6") && transportPort ? { ipDirectPort: transportPort } : {}),
@@ -1109,7 +1119,7 @@ async function exposeTunnel(
       const host = new URL(url).host;
       const scheme = protocol === "https" ? "https" : "http";
       try {
-        await gateway.registerHost(host, port, { authMode: "none", scheme, ...(opts.targetHost ? { targetHost: opts.targetHost } : {}), ...(opts.inject ? { inject: opts.inject } : {}) });
+        await gateway.registerHost(host, port, { authMode: "none", scheme, ...(opts.targetHost ? { targetHost: opts.targetHost } : {}), ...(opts.inject ? { inject: opts.inject } : {}), ...(opts.upstream ? { upstream: opts.upstream } : {}) });
         // Registering a host restarts nginx; that window kills the tunnel child on
         // Windows, so re-arm after the nginx restart (and re-register a fresh host).
         {
@@ -1120,7 +1130,7 @@ async function exposeTunnel(
             if (again && again !== url) {
               try {
                 const host2 = new URL(again).hostname;
-                await gateway.registerHost(host2, port, { authMode: "none", scheme, ...(opts.targetHost ? { targetHost: opts.targetHost } : {}), ...(opts.inject ? { inject: opts.inject } : {}) });
+                await gateway.registerHost(host2, port, { authMode: "none", scheme, ...(opts.targetHost ? { targetHost: opts.targetHost } : {}), ...(opts.inject ? { inject: opts.inject } : {}), ...(opts.upstream ? { upstream: opts.upstream } : {}) });
                 finalUrl = again;
               } catch { finalUrl = again || url; }
             }
@@ -1328,6 +1338,8 @@ async function exposeTunnel(
         ...(opts.inject ? { inject: opts.inject } : {}),
         // Login info button (FAB: username + logout) — token/none are ignored by the gateway
         ...(opts.loginInfoButton ? { loginInfoButton: true } : {}),
+        // Upstream request override (Host/headers/path rewrite + response fixes)
+        ...(opts.upstream ? { upstream: opts.upstream } : {}),
       });
     } catch (err) {
       // unsafe host — tear down the tunnel so nothing is left half-registered

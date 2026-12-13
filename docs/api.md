@@ -224,6 +224,7 @@ expose(port, opts?: {
   autheliaPort?: number;                 // 0 = random
   redisPort?: number;                    // 0 = random
   user?: {name, password};
+  upstream?: UpstreamRequestOverride;    // Host/header/path override for the app upstream
 }): Promise<{url, tunnel, provider, gateway: {nginx, authelia, redis}}>
 ```
 
@@ -232,6 +233,22 @@ store) → authelia green start (config generation / argon2 / validate / spawn) 
 gateway (random port + default 444 server + hot reload) → tunnel pointed at the gateway
 port → wait for the public URL → `gateway.registerHost` + `authelia.registerHost`
 (dynamic registration + restart). All component ports are random and mutually known.
+
+`upstream` customizes what is sent to the real app port (default = full browser passthrough):
+
+```ts
+upstream?: {
+  host?: string;                          // Host header ($host default)
+  headers?: Record<string, string|null>;   // set/replace; null removes
+  rewrite?: { stripPrefix?, addPrefix?, pattern?, replacement? }; // $1..$9 captures
+  response?: { redirect?, cookiePath?, forwardedPrefix? };       // default all true
+}
+```
+
+Template values support `$host`, `$http_host`, `$remote_addr`, `$scheme`. Rewrites apply in
+order strip → add → regex (query preserved). When a prefix mapping is derivable, the proxy
+also fixes upstream `Location`/`Refresh` and `Set-Cookie` paths and sends
+`X-Forwarded-Prefix` (each can be disabled via `response`).
 
 ## `st.discovery`
 

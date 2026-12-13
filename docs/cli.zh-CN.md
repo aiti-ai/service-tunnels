@@ -120,6 +120,13 @@ service-tunnels expose status
 | `--proxy-port <p>` | proxy 传输端口 |
 | `--base-domain <d>` | 泛域名基域（生成无端口虚拟主机 URL） |
 | `--bypass-path <path>` | 可重复；URL 前缀白名单跳过认证（`/health`、`/metrics`），禁止 `/` |
+| `--upstream-host <h>` | 发往应用的 Host 头（缺省：浏览器 host） |
+| `--upstream-header 'Name: value'` | 可重复；请求头覆盖，`Name:` = 删除 |
+| `--strip-prefix <p>` | 转发前剥掉该路径前缀 |
+| `--add-prefix <p>` | 剥前缀后再补该路径前缀 |
+| `--rewrite-pattern <re>` | 正则路径重写（前缀步骤之后） |
+| `--rewrite-replacement <r>` | 正则替换（`$1`..`$9`） |
+| `--no-response-rewrite` | 不修正上游 Location/Cookie/X-Forwarded-Prefix |
 | `--inject-html <fragment>` | 注入到被代理响应的 HTML 片段 |
 | `--inject-position head\|prepend` | 注入位置（默认 `head`） |
 | `--allow-tool-download <true\|false>` | 单次覆盖按需下载开关 |

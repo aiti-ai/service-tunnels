@@ -50,6 +50,11 @@ Key options:
 | `--nginx-port <p>` | Gateway nginx port (0 = random) |
 | `--base-domain <d>` | Wildcard-DNS base for portless vhost URLs |
 | `--bypass-path <p>` | Repeatable auth bypass prefix; never `/` |
+| `--upstream-host <h>` | Host header sent to the app (default: browser host) |
+| `--upstream-header 'Name: value'` | Repeatable request header override; `Name:` removes it |
+| `--strip-prefix <p>` / `--add-prefix <p>` | Upstream path prefix rewrite (strip first, then add) |
+| `--rewrite-pattern <re>` / `--rewrite-replacement <r>` | Regex path rewrite after the prefix steps (`$1`..`$9`) |
+| `--no-response-rewrite` | Keep upstream Location/Cookie/X-Forwarded-Prefix untouched |
 | `--inject-html <fragment>` / `--inject-position head\|prepend` | Response injection |
 | `--allow-tool-download <true\|false>` | Override on-demand tool download |
 | `--allow-auth-none <true\|false>` | Tighten/override the unauth-expose ban |

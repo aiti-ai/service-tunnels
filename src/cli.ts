@@ -43,7 +43,7 @@ function usage(lang: Lang = "en"): void {
   schemas [--type <tunnel-type|auth>]   ${translate(lang, "cli.schemasHint")}
   site list | show <name> | add <name> [--provider <p>] [--auth true|false] [--base-path <p>]
        [--policy <p>] [--domain <d>] [--suffix <s>] [--provider-set k=v ...] | remove <name>
-  expose <port> [--tunnel <t>] [--tunnel-set k=v ...] [--auth [auto|none|<provider>]] [--provider-set k=v ...] [--portmap-set k=v ...] [--name <n>] [--nginx-port <p>] [--mode tunnel|proxy|both|portmap|ipv6] [--ipv6-address <addr>] [--site <s>] [--proxy-port <p>] [--base-domain <d>] [--bypass-path <path> ...] [--inject-html <fragment>] [--inject-position head|prepend] [--allow-tool-download <true|false>] [--allow-auth-none <true|false>] [--force]
+  expose <port> [--tunnel <t>] [--tunnel-set k=v ...] [--auth [auto|none|<provider>]] [--provider-set k=v ...] [--portmap-set k=v ...] [--name <n>] [--nginx-port <p>] [--mode tunnel|proxy|both|portmap|ipv6] [--ipv6-address <addr>] [--site <s>] [--proxy-port <p>] [--base-domain <d>] [--bypass-path <path> ...] [--inject-html <fragment>] [--inject-position head|prepend] [--upstream-host <h>] [--upstream-header 'Name: value' ...] [--strip-prefix <p>] [--add-prefix <p>] [--rewrite-pattern <re>] [--rewrite-replacement <r>] [--no-response-rewrite] [--allow-tool-download <true|false>] [--allow-auth-none <true|false>] [--force]
   run [--port <p>] [--wait <ms>] [--keep] [--no-expose] [--cwd <dir>] [--app-env k=v] [expose options] -- <command> [args...]   # launch a command, auto-detect its port, expose it
   portmap probe [--gateway <ip>] | list | stop <key>   # router UPnP/NAT-PMP mapping (mode portmap)
   ipv6 diagnose | list | stop <key>                    # public IPv6 diagnosis + direct-expose transports (mode ipv6, no tunnel)
@@ -207,6 +207,18 @@ interface CliArgs {
   baseDomain?: string;
   /** --bypass-path /health --bypass-path /metrics: auth bypass allowlist (repeatable). */
   bypassPaths?: string[];
+  /** --upstream-host <host>: Host header sent to the app (default: browser host). */
+  upstreamHost?: string;
+  /** --upstream-header 'Name: value' (repeatable; 'Name:' removes the header). */
+  upstreamHeaders?: string[];
+  /** --strip-prefix <p> / --add-prefix <p>: upstream path prefix rewrite. */
+  stripPrefix?: string;
+  addPrefix?: string;
+  /** --rewrite-pattern <re> / --rewrite-replacement <r>: regex path rewrite ($1..$9). */
+  rewritePattern?: string;
+  rewriteReplacement?: string;
+  /** --no-response-rewrite: keep upstream Location/Cookie/X-Forwarded-Prefix untouched. */
+  noResponseRewrite?: boolean;
   /** --inject-html <fragment>: static response injection (tunnel nginx path, text/html for main
    *  navigation; XHR/fetch/subresources are not injected). Combine with --inject-position. */
   injectHtml?: string;
@@ -455,6 +467,27 @@ function parseArgs(argv: string[]): { cmd: string[]; args: CliArgs; rest: string
         break;
       case "--bypass-path":
         (args.bypassPaths ??= []).push(argv[++i]!);
+        break;
+      case "--upstream-host":
+        args.upstreamHost = argv[++i]!;
+        break;
+      case "--upstream-header":
+        (args.upstreamHeaders ??= []).push(argv[++i]!);
+        break;
+      case "--strip-prefix":
+        args.stripPrefix = argv[++i]!;
+        break;
+      case "--add-prefix":
+        args.addPrefix = argv[++i]!;
+        break;
+      case "--rewrite-pattern":
+        args.rewritePattern = argv[++i]!;
+        break;
+      case "--rewrite-replacement":
+        args.rewriteReplacement = argv[++i]!;
+        break;
+      case "--no-response-rewrite":
+        args.noResponseRewrite = true;
         break;
       case "--inject-html":
         args.injectHtml = argv[++i]!;
@@ -850,6 +883,33 @@ type ExposeAttempt = {
   exitCode: number;
 };
 
+/** Assemble the upstream override from CLI flags (`--upstream-*`, prefix/regex flags).
+ *  Header syntax: 'Name: value' sets, 'Name:' removes. Returns undefined when
+ *  nothing was passed, so the daemon keeps its default passthrough path. */
+function buildUpstreamArgs(args: CliArgs): Record<string, unknown> | undefined {
+  const headers: Record<string, string | null> = {};
+  for (const raw of args.upstreamHeaders ?? []) {
+    const idx = raw.indexOf(":");
+    if (idx <= 0) throw new Error(`--upstream-header expects 'Name: value' (got ${JSON.stringify(raw)})`);
+    const name = raw.slice(0, idx).trim();
+    const value = raw.slice(idx + 1).trim();
+    headers[name] = value === "" ? null : value;
+  }
+  const rewrite = {
+    ...(args.stripPrefix !== undefined ? { stripPrefix: args.stripPrefix } : {}),
+    ...(args.addPrefix !== undefined ? { addPrefix: args.addPrefix } : {}),
+    ...(args.rewritePattern !== undefined ? { pattern: args.rewritePattern } : {}),
+    ...(args.rewriteReplacement !== undefined ? { replacement: args.rewriteReplacement } : {}),
+  };
+  const upstream = {
+    ...(args.upstreamHost !== undefined ? { host: args.upstreamHost } : {}),
+    ...(Object.keys(headers).length ? { headers } : {}),
+    ...(Object.keys(rewrite).length ? { rewrite } : {}),
+    ...(args.noResponseRewrite ? { response: { redirect: false, cookiePath: false, forwardedPrefix: false } } : {}),
+  };
+  return Object.keys(upstream).length ? upstream : undefined;
+}
+
 /** The one `expose` daemon call — shared by `expose` and `run` (run adds a child
  *  process that must be torn down first, so the exit decision stays with the
  *  caller). Prints the same failure diagnostics as `expose` always did. */
@@ -883,6 +943,7 @@ async function exposeViaDaemon(
       proxyPort: args.proxyPort != null ? Number(args.proxyPort) : undefined,
       baseDomain: args.baseDomain,
       bypassPaths: args.bypassPaths,
+      upstream: buildUpstreamArgs(args),
       ...(args.ipv6Address ? { ipv6: { address: args.ipv6Address } } : {}),
       ...(args.injectHtml
         ? { inject: { html: args.injectHtml, position: args.injectPosition === "prepend" ? "prepend" as const : "head" as const } }
