@@ -1,3 +1,24 @@
+## 0.7.0 (2026-12-13)
+
+Per-expose upstream request override (Host / headers / path rewrite + response fixes):
+
+- **Host and request-header override.** `sts expose --upstream-host <h>` and
+  `--upstream-header 'Name: value'` (repeatable; `Name:` removes). Library
+  embedders pass `ExposeOptions.upstream`. With no override the request is
+  forwarded exactly as before (browser Host/headers/URL).
+- **Path rewrite pipeline.** `--strip-prefix`, `--add-prefix`,
+  `--rewrite-pattern` / `--rewrite-replacement` (`$1`..`$9`). Applied in order
+  strip → add → regex, query preserved, on the nginx gateway, the Node proxy
+  and WebSocket upgrades.
+- **Response header fixes.** When the prefix mapping is derivable, Location/
+  Refresh and Set-Cookie Path are mapped back and `X-Forwarded-Prefix` is sent.
+  Disable with `--no-response-rewrite`.
+- **Validation.** Header names are RFC tokens (managed headers such as Host,
+  Connection, Content-Length are refused), values reject control characters,
+  template variables are limited to `$host` / `$http_host` / `$remote_addr` /
+  `$scheme`, prefixes are plain URL paths, and regexes must compile in JS and
+  avoid nginx map separators.
+
 ## 0.6.6 (2026-12-12)
 
 Two upgrades that only died at runtime on a real host, plus the guard that would have
