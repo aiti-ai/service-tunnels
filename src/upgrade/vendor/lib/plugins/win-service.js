@@ -52,11 +52,16 @@ function createWinServicePlugin(ctx) {
 
   // SCM stop/start are ASYNCHRONOUS: wait for the query state to settle before moving on
   async function waitScState(name, want, timeoutMs) {
+    // sc's state names are localized on some Windows builds; the numeric state code
+    // (SERVICE_STOPPED=1, SERVICE_RUNNING=4) is the locale-proof signal.
+    const wantCode = { STOPPED: 1, RUNNING: 4 }[want];
     const end = Date.now() + timeoutMs;
     while (Date.now() < end) {
       const r = await runCapture("sc", ["query", name], { timeoutMs: 8000 });
       const out = (r.stdout || "") + (r.stderr || "");
       if (new RegExp(want).test(out)) return true;
+      const m = out.match(/STATE\s*:\s*(\d+)/i);
+      if (m && Number(m[1]) === wantCode) return true;
       if (/1060/.test(out)) return want === "STOPPED";
       await new Promise((resolve) => setTimeout(resolve, 300));
     }
@@ -148,10 +153,16 @@ function createWinServicePlugin(ctx) {
       const r = nssmPath
         ? await runCapture(nssmPath, ["stop", name], { timeoutMs: 15000 })
         : await runCapture("sc", ["stop", name], { timeoutMs: 15000 });
-      if (r.code !== 0 && !/1062|not started/i.test((r.stdout || "") + (r.stderr || ""))) {
-        throw new Error(`stop failed: ${(r.stderr || r.stdout || "").trim()}`);
+      // SERVICE_STOP_PENDING is progress, not failure: nssm reports it while the app
+      // tree is still shutting down (a slow extension shutdown easily exceeds its
+      // wait). Keep waiting below; the port kill covers a stuck tree. nssm writes
+      // UTF-16, so its text arrives NUL-separated when decoded as UTF-8 - strip the
+      // NULs before matching.
+      const stopText = ((r.stdout || "") + (r.stderr || "")).replace(/\u0000/g, "");
+      if (r.code !== 0 && !/1062|not started|STOP_PENDING/i.test(stopText)) {
+        throw new Error(`stop failed: ${stopText.trim()}`);
       }
-      await waitScState(name, "STOPPED", 10000);
+      await waitScState(name, "STOPPED", 30000);
       if (spec && spec.port) await killByPort(spec.port);
       return true;
     },
