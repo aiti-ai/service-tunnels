@@ -1,3 +1,22 @@
+## 0.7.1 (2026-12-14)
+
+Two self-upgrade fixes found while upgrading a real Windows host from the page:
+
+- **The assistant handoff no longer depends on a localized schtasks error.** On a
+  non-elevated host the one-shot task is retried without `/RL HIGHEST` when the
+  first create fails. The retry used to be gated on matching the error text, but
+  schtasks is localized and on a Chinese Windows its GBK output decodes as
+  mojibake under UTF-8, so the retry never fired and the handoff exited after
+  materializing its run directory. A retry that was not needed simply fails
+  again and reports the same error - nothing is masked.
+- **`SERVICE_STOP_PENDING` is progress, not failure.** Stopping a Windows service
+  through nssm returns STOP_PENDING plus a nonzero exit while the app tree is
+  still shutting down; the stop path treated that as a hard failure and aborted
+  the upgrade (and then its rollback). The wait now matches sc's numeric state
+  code (state names are localized too), strips the NULs from nssm's UTF-16
+  output, and allows 30s for a graceful shutdown before the port tree-kill
+  fallback.
+
 ## 0.7.0 (2026-12-13)
 
 Per-expose upstream request override (Host / headers / path rewrite + response fixes):
