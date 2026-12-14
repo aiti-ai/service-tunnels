@@ -318,9 +318,14 @@ async function main(argv, opts = {}) {
         asSystem = true;
         mk = await run(createArgs(true, true));
       }
-      if (mk.code !== 0 && !asSystem && isHighestLevelDenied(out(mk))) {
+      if (mk.code !== 0 && !asSystem) {
         // non-elevated host owner: HIGHEST needs admin rights, the handoff itself
-        // does not - degrade instead of exiting after materializing run-<ts>/
+        // does not - degrade instead of exiting after materializing run-<ts>/.
+        // Retry unconditionally rather than matching the error text: schtasks
+        // localizes it, and on a Chinese Windows the GBK bytes decode as
+        // mojibake under UTF-8, so no phrase (English or Chinese) is reliable.
+        // If the failure was something else, the retry fails too and its error
+        // is reported below - nothing is masked.
         mk = await run(createArgs(false, false));
       }
       if (mk.code !== 0) {
