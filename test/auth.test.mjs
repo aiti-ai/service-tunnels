@@ -190,6 +190,23 @@ test("gateway: IP-literal host also answers on loopback (ssh -R binds 127.0.0.1)
   );
   assert.match(dom, /server_name demo\.ngrok-free\.app;/);
 });
+test("gateway: loopback aliases go to at most one IP-literal host", async () => {
+  const { generateHostNginx, loopbackAliasOwner } = await loadGateway();
+  // One IP-literal host (next to domain hosts) keeps the loopback aliases.
+  assert.equal(loopbackAliasOwner([{ host: "192.168.5.48" }, { host: "demo.ngrok-free.app" }]), "192.168.5.48");
+  assert.equal(loopbackAliasOwner([{ host: "demo.ngrok-free.app" }]), undefined);
+  // Two IP-literal hosts: nginx keeps only one server-name namespace per
+  // listen port ("conflicting server name ... ignored"), so neither claims
+  // the aliases: requests fall to the 444 default instead of being served by
+  // the wrong tunnel (possibly with a weaker auth mode).
+  assert.equal(loopbackAliasOwner([{ host: "192.168.5.48" }, { host: "10.0.0.9" }]), undefined);
+  const suppressed = generateHostNginx(
+    { host: "192.168.5.48", port: 5173, authMode: "none" },
+    { nginxPort: 4180, nginxRoot: "/tmp/x/nginx", loopbackAliases: false },
+  );
+  assert.match(suppressed, /server_name 192\.168\.5\.48;/);
+  assert.doesNotMatch(suppressed, /127\.0\.0\.1 localhost/);
+});
 test("gateway: start/stop lifecycle with a real nginx binary", { timeout: 30_000 }, async () => {
   const { GatewayController } = await loadGateway();
   const { cacheDir, configDir, base } = tempDirs();

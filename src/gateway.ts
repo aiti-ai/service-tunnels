@@ -300,13 +300,25 @@ function upstreamResponseDirectives(h: GatewayHost): string {
   return lines.length ? lines.join("\n") + "\n" : "";
 }
 
+/** The IPv4-literal host that may claim the loopback server_name aliases.
+ *  nginx has a single server-name namespace per listen port: when two server
+ *  blocks both name 127.0.0.1, the later one is dropped with
+ *  "conflicting server name ... ignored" and requests land on whichever block
+ *  loaded first - possibly the wrong tunnel with the wrong auth mode. With
+ *  several IP-literal hosts no alias is emitted: requests fall to the 444
+ *  default server instead of being served by the wrong tunnel. */
+export function loopbackAliasOwner(hosts: Array<Pick<GatewayHost, "host">>): string | undefined {
+  const ipv4 = hosts.map((h) => h.host).filter((host) => isIpv4Host(host));
+  return ipv4.length === 1 ? ipv4[0] : undefined;
+}
+
 /** Generate ONE host's server block — written to conf.d/<host>.conf so each
  *  tunnel host is its own file (register/unregister only touches that file).
  *  Auth is per-host: "none" (plain proxy), "basic" (auth_basic), or
  *  "forward-auth" (auth_request → provider). */
 export function generateHostNginx(
   h: GatewayHost,
-  defaults: { nginxPort: number; nginxRoot: string; authPort?: number; basePath?: string; authMode?: GatewayAuthMode; htpasswdFile?: string },
+  defaults: { nginxPort: number; nginxRoot: string; authPort?: number; basePath?: string; authMode?: GatewayAuthMode; htpasswdFile?: string; loopbackAliases?: boolean },
 ): string {
   const authModeRaw = h.authMode ?? defaults.authMode ?? "forward-auth";
   const authPort = h.authPort ?? defaults.authPort ?? 0;
@@ -333,8 +345,11 @@ export function generateHostNginx(
   // too (GatewayPorts off by default), so a request from the host itself or
   // through `ssh -L` carries `Host: 127.0.0.1:<port>` / `localhost:<port>` and
   // would otherwise fall through to the default server (444). Keeping the
-  // literal in front preserves the primary matching name.
-  const escaped = isIpv4Host(h.host) ? `${h.host} 127.0.0.1 localhost` : h.host;
+  // literal in front preserves the primary matching name. nginx keeps ONE
+  // server-name namespace per listen port, so the aliases may be claimed by at
+  // most one host (see loopbackAliasOwner); the controller decides.
+  const aliases = defaults.loopbackAliases ?? isIpv4Host(h.host);
+  const escaped = aliases ? `${h.host} 127.0.0.1 localhost` : h.host;
   const portal = `${basePath}/`;
   const portalPath = portal.replace(/^\//, "");
   // oauth2-proxy serves its own fixed /oauth2/auth probe (authelia/portal use
@@ -917,6 +932,15 @@ export class GatewayController {
     mkdirSync(join(this.#nginxRoot, "empty"), { recursive: true });
     writeFileSync(join(this.#nginxRoot, "empty", "__st_auth__"), "", "utf8");
     mkdirSync(join(this.#nginxRoot, "conf.d"), { recursive: true });
+    // Loopback Host aliases belong to a single IP-literal host (see
+    // loopbackAliasOwner): warn instead of letting nginx silently keep the
+    // lexicographically first server block.
+    const ipv4Hosts = this.hosts().filter((h) => isIpv4Host(h.host));
+    if (ipv4Hosts.length > 1) {
+      this.#opts.log?.(
+        `[gateway] ${ipv4Hosts.length} IP-literal hosts (${ipv4Hosts.map((h) => h.host).join(", ")}): loopback Host aliases disabled - nginx keeps only one; use a domain hostname to tell them apart`,
+      );
+    }
     const cfg = generateGatewayNginx({
       nginxPort: this.#port,
       nginxRoot: this.#nginxRoot,
@@ -990,6 +1014,7 @@ export class GatewayController {
       basePath: h.basePath,
       authMode: h.authMode ?? this.#authMode,
       htpasswdFile: h.htpasswdFile,
+      loopbackAliases: h.host === loopbackAliasOwner(this.hosts()),
     });
     writeFileSync(join(this.#nginxRoot, "conf.d", `${h.host}.conf`), slashPaths(body), "utf8");
     // prepend mode: write the injected HTML to an nginx static file (read by the
