@@ -174,6 +174,22 @@ test("gateway: nginx config generation + host registration", async () => {
   assert.match(host, /proxy_pass http:\/\/127\.0\.0\.1:5173/);
   assert.match(host, /location \/authelia\//);
 });
+test("gateway: IP-literal host also answers on loopback (ssh -R binds 127.0.0.1)", async () => {
+  const { generateHostNginx } = await loadGateway();
+  // ssh/portmap tunnels register the remote IP as the host; the forward only
+  // binds loopback, so requests carry Host: 127.0.0.1:<port> / localhost.
+  const ip = generateHostNginx(
+    { host: "192.168.5.48", port: 5173, authMode: "none" },
+    { nginxPort: 4180, nginxRoot: "/tmp/x/nginx" },
+  );
+  assert.match(ip, /server_name 192\.168\.5\.48 127\.0\.0\.1 localhost;/);
+  // domain hosts keep a single matching name (no extra aliases)
+  const dom = generateHostNginx(
+    { host: "demo.ngrok-free.app", port: 5173, authMode: "none" },
+    { nginxPort: 4180, nginxRoot: "/tmp/x/nginx" },
+  );
+  assert.match(dom, /server_name demo\.ngrok-free\.app;/);
+});
 test("gateway: start/stop lifecycle with a real nginx binary", { timeout: 30_000 }, async () => {
   const { GatewayController } = await loadGateway();
   const { cacheDir, configDir, base } = tempDirs();

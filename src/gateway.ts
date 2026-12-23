@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "fs";
 import { join, dirname } from "path";
 import { roleEnv } from "./marker.ts";
 import { validateSetupEntry } from "./auth-provider.ts";
-import { bracketHost, hostnameOnly, unbracketHost } from "./net-utils.ts";
+import { bracketHost, hostnameOnly, isIpv4Host, unbracketHost } from "./net-utils.ts";
 import { externalPrefixPath, upstreamPrefixMap, type UpstreamRequestOverride } from "./upstream.ts";
 
 /**
@@ -328,7 +328,13 @@ export function generateHostNginx(
   // server_name uses the literal dots: nginx has quirks matching escaped
   // dots (\.) in server_name (with several hosts, 1.26.3 sends requests to the
   // default server instead of the exact match), while literal dots match fine.
-  const escaped = h.host;
+  // IP-literal hosts (ssh/portmap tunnels) also answer on loopback: this
+  // gateway listens on 127.0.0.1 and the remote sshd forward binds loopback
+  // too (GatewayPorts off by default), so a request from the host itself or
+  // through `ssh -L` carries `Host: 127.0.0.1:<port>` / `localhost:<port>` and
+  // would otherwise fall through to the default server (444). Keeping the
+  // literal in front preserves the primary matching name.
+  const escaped = isIpv4Host(h.host) ? `${h.host} 127.0.0.1 localhost` : h.host;
   const portal = `${basePath}/`;
   const portalPath = portal.replace(/^\//, "");
   // oauth2-proxy serves its own fixed /oauth2/auth probe (authelia/portal use
