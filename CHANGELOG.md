@@ -1,3 +1,20 @@
+## 0.7.2 (2026-12-23)
+
+Gateway fixes for IP-literal tunnel hosts (ssh / portmap exposes):
+
+- **Loopback Host requests now reach the tunnel.** The ssh forward binds
+  127.0.0.1 (GatewayPorts off) and the gateway itself listens on loopback, so
+  requests arrive with `Host: 127.0.0.1:<port>` / `localhost:<port>`; the vhost
+  only matched the remote IP and these fell through to the default server (444).
+  IP-literal hosts also answer on the loopback names now.
+- **No cross-tunnel mixups when several IP hosts are registered.** nginx keeps a
+  single server-name namespace per listen port: with two IP hosts both claiming
+  127.0.0.1, the later block is dropped ("conflicting server name ... ignored")
+  and loopback requests could land on the wrong tunnel - with its auth mode and
+  upstream. The loopback aliases are now claimed by at most one IP host; with
+  several, the gateway logs a warning and unmatched loopback requests fall to
+  the 444 default server (fail closed). Use a domain tunnel to tell them apart.
+
 ## 0.7.1 (2026-12-14)
 
 Two self-upgrade fixes found while upgrading a real Windows host from the page:
