@@ -84,7 +84,15 @@ test("nginx: isolated catch-all config (relative redirects, quoted setup) passes
   const root = mkdtempSync(join(tmpdir(), "st-sec-nginx-"));
   try {
     for (const d of ["", "conf.d", "logs", "proxy_temp", "client_body_temp", "fastcgi_temp", "uwsgi_temp", "scgi_temp"]) mkdirSync(join(root, d), { recursive: true });
-    const nginxPort = 18080;
+    const { createServer: netCreateServer } = await import("node:net");
+    const nginxPort = await new Promise((resolve, reject) => {
+      const srv = netCreateServer();
+      srv.once("error", reject);
+      srv.listen(0, "127.0.0.1", () => {
+        const p = srv.address().port;
+        srv.close(() => resolve(p));
+      });
+    });
     const hostConf = generateTunnelNginx(
       {
         port: app.port, authMode: "forward-auth", authPort: 18081, basePath: "/authelia",

@@ -99,7 +99,7 @@ s.once("error", () => finish(false));
 s.setTimeout(1000, () => finish(false));
 `;
   if (process.platform === "win32") {
-    const js = join(binDir, "fake-ngrok.js");
+    const js = join(binDir, "fake-ngrok.cjs");
     writeFileSync(js, body, "utf8");
     const cmd = join(binDir, "ngrok.cmd");
     writeFileSync(cmd, `@echo off\r\n"${process.execPath}" "${js}" %*\r\n`, "utf8");
