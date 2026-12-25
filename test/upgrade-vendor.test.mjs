@@ -11,6 +11,12 @@ import { fileURLToPath } from "node:url";
 const require = createRequire(import.meta.url);
 const vendor = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "src", "upgrade", "vendor");
 
+// The drills write lock.json / history reports through lib/state-files.js: point the
+// assistant state dir at a temp tree so a test run never touches ~/.svc-assistant.
+const TEST_ASSIST_BASE = fs.mkdtempSync(path.join(os.tmpdir(), "ua-assist-base-"));
+process.env.SERVICE_TUNNELS_ASSISTANT_DIR = TEST_ASSIST_BASE;
+process.on("exit", () => { try { fs.rmSync(TEST_ASSIST_BASE, { recursive: true, force: true }); } catch { /* ignore */ } });
+
 const { loadConfig, stripJsonComments } = require(path.join(vendor, "lib", "config.js"));
 const { resolveJsonPath, parseDuration } = require(path.join(vendor, "lib", "util.js"));
 const { switchPointer, currentTarget } = require(path.join(vendor, "lib", "swap.js"));
