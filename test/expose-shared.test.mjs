@@ -75,7 +75,8 @@ function instanceDirs(cacheDir) {
 }
 
 test("isolated gateways: two exposes get separate nginx processes, ports and dirs", { timeout: 60_000 }, async () => {
-  const nginxBin = ["/usr/sbin/nginx", "/usr/local/sbin/nginx", "/opt/homebrew/sbin/nginx", "nginx"].find((c) => {
+  if (process.platform === "win32") return; // POSIX fake tunnel fixture
+  const nginxBin = process.env.ST_TEST_NGINX_BIN || ["/usr/sbin/nginx", "/usr/local/sbin/nginx", "/usr/local/bin/nginx", "/opt/homebrew/sbin/nginx", "/opt/homebrew/bin/nginx", "nginx"].find((c) => {
     try {
       if (c.includes("/")) return existsSync(c);
       execFileSync("which", [c], { stdio: "ignore" });

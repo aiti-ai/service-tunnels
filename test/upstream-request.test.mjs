@@ -266,7 +266,12 @@ function httpReq({ port, path, headers }) {
   });
 }
 
-test("gateway e2e: upstream Host/header/rewrite + Location mapping (real nginx)", { timeout: 60_000, skip: !existsSync("/usr/sbin/nginx") && !existsSync("/usr/bin/nginx") }, async (t) => {
+test("gateway e2e: upstream Host/header/rewrite + Location mapping (real nginx)", { timeout: 60_000 }, async (t) => {
+  const nginxBin = process.env.ST_TEST_NGINX_BIN || ["/usr/sbin/nginx", "/usr/bin/nginx", "/usr/local/bin/nginx", "/usr/local/sbin/nginx", "/opt/homebrew/bin/nginx", "/opt/homebrew/sbin/nginx"].find(existsSync);
+  if (!nginxBin || !existsSync(nginxBin)) {
+    t.skip("nginx not installed");
+    return;
+  }
   const { TunnelGateway, gatewayInstanceKey } = await import("../src/gateway.ts");
   const base = mkdtempSync(join(tmpdir(), "st-upstream-nginx-"));
   const seen = {};
@@ -285,6 +290,7 @@ test("gateway e2e: upstream Host/header/rewrite + Location mapping (real nginx)"
   const appPort = await new Promise((resolve) => app.listen(0, "127.0.0.1", () => resolve(app.address().port)));
   const gateway = new TunnelGateway({
     cacheDir: join(base, "cache"),
+    nginxBin,
     instanceKey: gatewayInstanceKey("upstream-e2e"),
     registerInternal: () => {},
     unregisterInternal: () => {},

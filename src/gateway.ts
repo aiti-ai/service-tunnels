@@ -932,7 +932,14 @@ export class TunnelGateway {
         "Run: st tools download nginx (or provide toolPaths.nginx / gateway --nginx-bin)",
       );
     }
-    const candidates = ["nginx", "/usr/sbin/nginx", "/usr/local/sbin/nginx", "/opt/homebrew/sbin/nginx"];
+    const candidates = [
+      "nginx",
+      "/usr/sbin/nginx",
+      "/usr/local/sbin/nginx",
+      "/usr/local/bin/nginx",
+      "/opt/homebrew/sbin/nginx",
+      "/opt/homebrew/bin/nginx",
+    ];
     for (const c of candidates) {
       try {
         if (c.includes("/")) {

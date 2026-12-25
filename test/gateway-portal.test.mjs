@@ -25,8 +25,8 @@ function httpReq(opts, body) {
 
 test("nginx gateway + portal provider: 302→login→cookie→200 (real nginx)", { timeout: 60_000 }, async (t) => {
   const { existsSync } = await import("node:fs");
-  const nginxBin = ["/usr/sbin/nginx", "/usr/local/sbin/nginx", "/opt/homebrew/sbin/nginx"].find(existsSync);
-  if (!nginxBin) {
+  const nginxBin = process.env.ST_TEST_NGINX_BIN || ["/usr/sbin/nginx", "/usr/local/sbin/nginx", "/usr/local/bin/nginx", "/opt/homebrew/sbin/nginx", "/opt/homebrew/bin/nginx"].find(existsSync);
+  if (!nginxBin || !existsSync(nginxBin)) {
     t.skip("nginx not installed");
     return;
   }
@@ -65,6 +65,7 @@ test("nginx gateway + portal provider: 302→login→cookie→200 (real nginx)",
 
   const gateway = new TunnelGateway({
     cacheDir,
+    nginxBin,
     instanceKey: gatewayInstanceKey("portal-e2e"),
     registerInternal: () => {},
     unregisterInternal: () => {},

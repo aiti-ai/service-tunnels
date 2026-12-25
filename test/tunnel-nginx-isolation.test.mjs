@@ -5,18 +5,42 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer, request } from "node:http";
 import { connect } from "node:net";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
+
+function findNginx() {
+  const env = process.env.ST_TEST_NGINX_BIN;
+  if (env && existsSync(env)) return env;
+  const candidates = [
+    "/usr/sbin/nginx",
+    "/usr/local/sbin/nginx",
+    "/usr/local/bin/nginx",
+    "/opt/homebrew/sbin/nginx",
+    "/opt/homebrew/bin/nginx",
+    "nginx",
+  ];
+  for (const c of candidates) {
+    if (c.includes("/")) {
+      if (existsSync(c)) return c;
+      continue;
+    }
+    try {
+      if (process.platform === "win32") {
+        const out = execFileSync("where.exe", [c], { encoding: "utf8" });
+        const hit = out.split(/\r?\n/).map((l) => l.trim()).find(Boolean);
+        if (hit && existsSync(hit)) return hit;
+      } else {
+        const out = execFileSync("which", [c], { encoding: "utf8" }).trim();
+        if (out && existsSync(out)) return out;
+      }
+    } catch {
+      /* not found */
+    }
+  }
+  return null;
+}
 
 function hasNginx() {
-  return ["/usr/sbin/nginx", "/usr/local/sbin/nginx", "/opt/homebrew/sbin/nginx", "nginx"].some((c) => {
-    try {
-      if (c.includes("/")) return existsSync(c);
-      execFileSync("which", [c], { stdio: "ignore" });
-      return true;
-    } catch {
-      return false;
-    }
-  });
+  return Boolean(findNginx());
 }
 
 function freePort() {
@@ -53,11 +77,11 @@ function httpGet(port, host) {
 
 /** Fake ngrok: checks the tunnel target (dedicated nginx port) is already
  *  accepting connections, records { ts, targetPort, gatewayReady }, prints a
- *  URL, then stays alive. */
+ *  URL, then stays alive. Cross-platform: node shebang on POSIX, .cmd wrapper
+ *  around the same node script on Windows. */
 function fakeTunnel(binDir, markerFile, url) {
   mkdirSync(binDir, { recursive: true });
-  const p = join(binDir, "ngrok");
-  const code = `#!${process.execPath}
+  const body = `
 const net = require("node:net");
 const fs = require("node:fs");
 const port = Number(process.argv[3] || 0);
@@ -74,18 +98,57 @@ s.once("connect", () => finish(true));
 s.once("error", () => finish(false));
 s.setTimeout(1000, () => finish(false));
 `;
-  writeFileSync(p, code, "utf8");
+  if (process.platform === "win32") {
+    const js = join(binDir, "fake-ngrok.js");
+    writeFileSync(js, body, "utf8");
+    const cmd = join(binDir, "ngrok.cmd");
+    writeFileSync(cmd, `@echo off\r\n"${process.execPath}" "${js}" %*\r\n`, "utf8");
+    return cmd;
+  }
+  const p = join(binDir, "ngrok");
+  writeFileSync(p, `#!${process.execPath}${body}`, "utf8");
   chmodSync(p, 0o755);
   return p;
 }
 
 function countNginxMasters(cacheDir) {
+  if (process.platform === "win32") return instanceDirs(cacheDir).length;
   try {
     const out = execFileSync("pgrep", ["-af", "nginx: master"], { encoding: "utf8" });
     return out.split("\n").filter((l) => l.includes(join(cacheDir, "tmp", "nginx"))).length;
   } catch {
     return 0;
   }
+}
+
+async function listenOn(server, port) {
+  let lastErr;
+  for (let i = 0; i < 20; i++) {
+    try {
+      await new Promise((resolve, reject) => {
+        const onErr = (e) => reject(e);
+        server.once("error", onErr);
+        server.listen(port, "127.0.0.1", () => {
+          server.removeListener("error", onErr);
+          resolve();
+        });
+      });
+      return;
+    } catch (e) {
+      lastErr = e;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  }
+  throw lastErr;
+}
+
+async function waitPortClosed(port, timeoutMs = 3000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (!(await tcpOpen(port))) return true;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return !(await tcpOpen(port));
 }
 
 function instanceDirs(cacheDir) {
@@ -102,7 +165,6 @@ function instanceDirs(cacheDir) {
 }
 
 test("waitForLocalPort: fail-fast, retries a late-starting app, succeeds", { timeout: 15_000 }, async () => {
-  if (process.platform === "win32") return;
   const { waitForLocalPort } = await import("../src/gateway.ts");
   const port = await freePort();
   assert.equal(await waitForLocalPort(port, { timeoutMs: 0 }), false, "closed port fails immediately with timeout 0");
@@ -111,7 +173,7 @@ test("waitForLocalPort: fail-fast, retries a late-starting app, succeeds", { tim
   const starting = (async () => {
     await new Promise((r) => setTimeout(r, 300));
     srv = createServer((_q, r) => r.end("late"));
-    await new Promise((r) => srv.listen(port, "127.0.0.1", r));
+    await listenOn(srv, port);
   })();
   const ok = await waitForLocalPort(port, { timeoutMs: 2000, intervalMs: 100 });
   await starting;
@@ -121,8 +183,14 @@ test("waitForLocalPort: fail-fast, retries a late-starting app, succeeds", { tim
 });
 
 test("expose waits for the local app, starts tunnel only after nginx is ready, and tolerates app restarts without restarting nginx/tunnel", { timeout: 60_000 }, async () => {
-  if (process.platform === "win32") return; // sh/node shebang fake tool + nginx not shipped
-  if (!hasNginx()) return;
+  const nginxBin = findNginx();
+  if (!nginxBin) return; // no nginx on this box
+  const prevToolPaths = process.env.SERVICE_TUNNELS_TOOLPATHS;
+  if (process.platform === "win32") {
+    let extra = {};
+    try { extra = JSON.parse(prevToolPaths || "{}"); } catch { extra = {}; }
+    process.env.SERVICE_TUNNELS_TOOLPATHS = JSON.stringify({ ...extra, nginx: nginxBin });
+  }
 
   const base = mkdtempSync(join(tmpdir(), "st-isolation-"));
   const configDir = join(base, "config");
@@ -162,7 +230,7 @@ test("expose waits for the local app, starts tunnel only after nginx is ready, a
     });
     const lateListen = (async () => {
       await new Promise((r) => setTimeout(r, 300));
-      await new Promise((r) => app.listen(appPort, "127.0.0.1", r));
+      await listenOn(app, appPort);
       appStartTs = Date.now();
     })();
     const res = await st.auth.expose(appPort, {
@@ -195,6 +263,7 @@ test("expose waits for the local app, starts tunnel only after nginx is ready, a
     assert.equal(ok.body, "app-ok");
 
     // 4) app restart: the app goes away and comes back on the same port — nginx and tunnel stay up
+    app.closeAllConnections?.();
     await new Promise((r) => app.close(r));
     const down = await httpGet(gatewayPort, "whatever-host.example").catch(() => ({ status: 0 }));
     assert.ok(down.status >= 500 || down.status === 0, `app down yields an upstream error (got ${down.status})`);
@@ -207,7 +276,7 @@ test("expose waits for the local app, starts tunnel only after nginx is ready, a
       r.writeHead(200, { "content-type": "text/plain" });
       r.end("app-ok-again");
     });
-    await new Promise((r) => app.listen(appPort, "127.0.0.1", r));
+    await listenOn(app, appPort);
     const back = await httpGet(gatewayPort, "whatever-host.example");
     assert.equal(back.status, 200, "app serves again after restart without touching nginx/tunnel");
     assert.equal(back.body, "app-ok-again");
@@ -222,16 +291,18 @@ test("expose waits for the local app, starts tunnel only after nginx is ready, a
       readyTimeoutMs: 1000,
     });
     assert.notEqual(res2.gateway?.nginx, gatewayPort, "re-expose gets a fresh isolated gateway");
-    assert.equal(await tcpOpen(gatewayPort), false, "old gateway port closed after replacement");
+    assert.equal(await waitPortClosed(gatewayPort), true, "old gateway port closed after replacement");
     assert.equal(countNginxMasters(cacheDir), 1, "exactly one nginx master after replacement");
 
     // 6) shutdown tears everything down
     await st.shutdown();
     assert.equal(countNginxMasters(cacheDir), 0, "no nginx masters left after shutdown");
     assert.equal(instanceDirs(cacheDir).length, 0, "instance config dirs removed after shutdown");
-    assert.ok(!(await tcpOpen(res2.gateway.nginx)), "gateway port closed after shutdown");
+    assert.equal(await waitPortClosed(res2.gateway.nginx), true, "gateway port closed after shutdown");
   } finally {
     await st.shutdown().catch(() => {});
+    if (prevToolPaths === undefined) delete process.env.SERVICE_TUNNELS_TOOLPATHS;
+    else process.env.SERVICE_TUNNELS_TOOLPATHS = prevToolPaths;
     rmSync(base, { recursive: true, force: true });
   }
 });

@@ -197,7 +197,7 @@ test("gateway: isolated nginx config generation (catch-all, relative redirect, t
 test("gateway: start/stop lifecycle with a real nginx binary (isolated, catch-all Host)", { timeout: 30_000 }, async () => {
   const { TunnelGateway, gatewayInstanceKey } = await loadGateway();
   const { cacheDir, base } = tempDirs();
-  const nginxBin = ["/usr/sbin/nginx", "/usr/local/sbin/nginx", "/opt/homebrew/sbin/nginx", "nginx"].find((c) => {
+  const nginxBin = process.env.ST_TEST_NGINX_BIN || ["/usr/sbin/nginx", "/usr/local/sbin/nginx", "/usr/local/bin/nginx", "/opt/homebrew/sbin/nginx", "/opt/homebrew/bin/nginx", "nginx"].find((c) => {
     try {
       if (c.includes("/")) return existsSync(c);
       execFileSync("which", [c], { stdio: "ignore" });

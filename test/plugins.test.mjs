@@ -151,20 +151,9 @@ test("expose --auth basic end-to-end with real nginx", { timeout: 40_000 }, asyn
   const { createServer: httpServer } = await import("node:http");
   const { execFileSync } = await import("node:child_process");
   // require nginx; skip otherwise (Windows boxes don't ship nginx)
-  let nginxBin = "";
-  if (process.platform !== "win32") {
-    for (const c of ["nginx", "/usr/sbin/nginx"]) {
-      try {
-        execFileSync("which", [c], { stdio: "ignore" });
-        nginxBin = c;
-        break;
-      } catch {
-        // not found
-      }
-    }
-  }
-  if (!nginxBin) {
-    return; // no nginx on this box
+  const nginxBin = process.env.ST_TEST_NGINX_BIN || (process.platform !== "win32" ? ["/usr/sbin/nginx", "/usr/local/sbin/nginx", "/usr/local/bin/nginx", "/opt/homebrew/sbin/nginx", "/opt/homebrew/bin/nginx"].find(existsSync) : undefined);
+  if (!nginxBin || !existsSync(nginxBin)) {
+    return; // no nginx on this box (fake cloudflared fixture is POSIX-only)
   }
 
   const { configDir, cacheDir, base } = tempDirs();

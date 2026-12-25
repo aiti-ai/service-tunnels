@@ -94,7 +94,12 @@ test("login-fab: coexists with a custom inject (custom first, fab after)", async
 });
 
 // ── real nginx e2e (TunnelGateway + PortalAuthProvider direct) ─
-test("login-fab e2e: portal injection → who JSON → logout clears the session (real nginx)", { timeout: 60_000, skip: !existsSync("/usr/sbin/nginx") && !existsSync("/usr/bin/nginx") }, async (t) => {
+test("login-fab e2e: portal injection → who JSON → logout clears the session (real nginx)", { timeout: 60_000 }, async (t) => {
+  const nginxBin = process.env.ST_TEST_NGINX_BIN || ["/usr/sbin/nginx", "/usr/bin/nginx", "/usr/local/bin/nginx", "/usr/local/sbin/nginx", "/opt/homebrew/bin/nginx", "/opt/homebrew/sbin/nginx"].find(existsSync);
+  if (!nginxBin || !existsSync(nginxBin)) {
+    t.skip("nginx not installed");
+    return;
+  }
   const { PortalAuthProvider } = await import("../src/providers/portal.ts");
   const { TunnelGateway, gatewayInstanceKey } = await import("../src/gateway.ts");
   const { cacheDir, configDir } = tempDirs();
@@ -125,6 +130,7 @@ test("login-fab e2e: portal injection → who JSON → logout clears the session
 
   const gateway = new TunnelGateway({
     cacheDir,
+    nginxBin,
     instanceKey: gatewayInstanceKey("fab-e2e"),
     registerInternal: () => {},
     unregisterInternal: () => {},

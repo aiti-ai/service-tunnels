@@ -58,7 +58,7 @@ function gzipNavGet(port, host, path) {
   });
 }
 
-const NGNIX_BIN = ["/usr/sbin/nginx", "/usr/local/sbin/nginx", "/opt/homebrew/sbin/nginx"].find(existsSync) ?? "nginx";
+const NGNIX_BIN = process.env.ST_TEST_NGINX_BIN || ["/usr/sbin/nginx", "/usr/local/sbin/nginx", "/usr/local/bin/nginx", "/opt/homebrew/sbin/nginx", "/opt/homebrew/bin/nginx"].find(existsSync) || "";
 
 test("gateway inject: config generation (head via sub_filter, prepend via add_before_body)", async () => {
   const { generateTunnelNginx } = await import("../src/gateway.ts");
@@ -126,7 +126,7 @@ test("gateway inject: config generation (head via sub_filter, prepend via add_be
 });
 
 test("gateway inject: real nginx e2e — injects only into text/html main navigation", { timeout: 60_000 }, async (t) => {
-  if (!existsSync(NGNIX_BIN)) {
+  if (!NGNIX_BIN || !existsSync(NGNIX_BIN)) {
     t.skip("nginx not installed");
     return;
   }
@@ -196,7 +196,7 @@ test("gateway inject: real nginx e2e — injects only into text/html main naviga
 });
 
 test("gateway inject: prepend e2e — add_before_body injects only into main navigation", { timeout: 60_000 }, async (t) => {
-  if (!existsSync(NGNIX_BIN)) {
+  if (!NGNIX_BIN || !existsSync(NGNIX_BIN)) {
     t.skip("nginx not installed");
     return;
   }

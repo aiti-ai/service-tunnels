@@ -97,13 +97,14 @@ test("nginx: isolated catch-all config (relative redirects, quoted setup) passes
     assert.match(hostConf, /server_name _;/);
     assert.match(hostConf, /return 302 \/authelia\/\?rd=\$request_uri;/);
     assert.equal(hostConf.includes("demo.example.com"), false);
-    writeFileSync(join(root, "conf.d/tunnel.conf"), hostConf);
+    const slash = (t) => (process.platform === "win32" ? t.replace(/\\/g, "/") : t);
+    writeFileSync(join(root, "conf.d/tunnel.conf"), slash(hostConf));
     const main = generateTunnelNginxMain(root);
-    writeFileSync(join(root, "nginx.conf"), main);
+    writeFileSync(join(root, "nginx.conf"), slash(main));
     assert.match(main, /include .*conf\.d\/\*\.conf;/);
     assert.match(main, /absolute_redirect off;/);
 
-    const bin = ["nginx", "/usr/sbin/nginx"].find((p) => spawnSync(p, ["-v"], { encoding: "utf8" }).status === 0);
+    const bin = process.env.ST_TEST_NGINX_BIN || ["nginx", "/usr/sbin/nginx", "/usr/local/bin/nginx", "/opt/homebrew/bin/nginx"].find((p) => spawnSync(p, ["-v"], { encoding: "utf8" }).status === 0);
     if (!bin) { t.diagnostic("nginx not installed — config generation asserted, `nginx -t` skipped"); return; }
     const res = spawnSync(bin, ["-t", "-c", join(root, "nginx.conf"), "-p", root], { encoding: "utf8" });
     assert.equal(res.status, 0, `${res.stderr || res.stdout}`);
