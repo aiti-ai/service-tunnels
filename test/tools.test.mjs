@@ -200,8 +200,7 @@ test("preferMirrors downloads from mirror first", { timeout: 30_000 }, async () 
       preferMirrors: true,
       toolMirrors: { default: [`http://127.0.0.1:${mirrorPort}/p.tar.gz`] },
     });
-    // justget racing: the primary source is a mirror (probe HEAD + GET) and the official source is not started as a mirror list entry
-    // justget racing: primary=mirror (HEAD probe + GET); official not started
+    // preferMirrors puts the mirror first: it succeeds and the official source is never contacted.
     assert.ok(mirrorHits >= 1, "mirror should be used first");
     assert.equal(officialHits, 0, "official should be skipped when mirror works");
   } finally {

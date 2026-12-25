@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, existsSync, chmodSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, existsSync, chmodSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { request } from "node:http";
@@ -186,20 +186,30 @@ test("portal security: constant-time checks — existing/non-existing usernames 
   assert.equal(b.status, 401);
   assert.match(a.body, /Invalid username or password/);
   assert.match(b.body, /Invalid username or password/);
-  // the response-time difference (10 rounds, median) must be in the same ballpark — constant-time scrypt
+  // the response-time difference (10 rounds, median) must be in the same ballpark — constant-time scrypt.
+  // Clear brute.json before every measured request: after MAX_RETRIES (5) failures the brute-force gate
+  // short-circuits to 429 in <1ms, which would make the median measure the ban path instead of scrypt.
+  const bruteFile = join(cacheDir, "tmp", "sites", "rfgu", "portal", "brute.json");
   const med = async (u) => {
     const ts = [];
     for (let i = 0; i < 10; i++) {
+      rmSync(bruteFile, { force: true }); // reset the brute-force counter (not part of the timed request)
       const t0 = Date.now();
-      await helperPost("/nhgf/login", res.port, { username: u, password: "bad", next: "/" }, { host: "app.example.com" });
+      const r = await helperPost("/nhgf/login", res.port, { username: u, password: "bad", next: "/" }, { host: "app.example.com" });
       ts.push(Date.now() - t0);
+      assert.equal(r.status, 401, `measured sample must reach the password check, got ${r.status}`);
     }
     ts.sort((x, y) => x - y);
     return ts[5];
   };
+  // warm up both code paths first (JIT/scrypt lazy init would skew the first batch)
+  rmSync(bruteFile, { force: true });
+  await helperPost("/nhgf/login", res.port, { username: "alice", password: "bad", next: "/" }, { host: "app.example.com" });
+  rmSync(bruteFile, { force: true });
+  await helperPost("/nhgf/login", res.port, { username: "nosuchuser", password: "bad", next: "/" }, { host: "app.example.com" });
   const tA = await med("alice");
   const tB = await med("nosuchuser");
-  assert.ok(Math.abs(tA - tB) < Math.max(5, tA * 0.5), `existing/non-existing time difference too large (${tA} vs ${tB} ms)`);
+  assert.ok(Math.abs(tA - tB) < Math.max(5, Math.max(tA, tB) * 0.5), `existing/non-existing time difference too large (${tA} vs ${tB} ms)`);
 
   await st.auth.server.stop("rfgu");
   await st.shutdown();

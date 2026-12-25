@@ -630,76 +630,84 @@ export function probeTool(
   return null;
 }
 
-async function ensureDownloadedTool(def: ToolDef, opts: ToolRegistryOptions): Promise<string> {  const dest = downloadedPath(opts.cacheDir, def.name);
+async function ensureDownloadedTool(def: ToolDef, opts: ToolRegistryOptions): Promise<string> {
+  const dest = downloadedPath(opts.cacheDir, def.name);
   const urls = candidateUrls(def, opts);
   const timeoutMs = opts.downloadTimeoutMs ?? 60_000;
   const archive = `${dest}.dl-${process.pid}`;
-  const [official, ...mirrorUrls] = urls;
-  if (!official) {
+  if (!urls.length) {
     throw new ToolError(`${def.name}: no download source URLs`);
   }
 
-  // justget multi-source racing: official + mirrors in parallel; the official source failing with 4xx/5xx/timeout immediately hands over to mirrors,
-  // which have built-in retries and tolerance — no sequential fallback needed.
-  // justget racing download: official + mirrors in parallel, immediate-failure (4xx/5xx/timeout)
-  // handover to mirrors, retries built in — no sequential fallback needed.
-  try {
-    await justgetDownload({
-      url: official.url,
-      output: archive,
-      mirrors: mirrorUrls.map((m) => m.url),
-      options: {
-        timeout: timeoutMs,
-        connectTimeout: Math.min(timeoutMs, 10_000),
-        retries: 0,
-        retryDelay: 0,
-      },
-    });
-  } catch (err) {
-    throw new ToolError(
-      `${def.name}: all download sources failed via justget — ${err instanceof Error ? err.message : String(err)}. ` +
-        `Try installing it manually (apt install ${def.name}) or set toolPaths.${def.name}.`,
-    );
-  }
-  try {
-    const final = await extractArchive(archive, def, join(opts.cacheDir, "bin"));
+  // Download sources are tried one at a time (official -> mirrors, or
+  // mirrors -> official with preferMirrors) and every downloaded archive is
+  // extracted + verified before moving on. Racing multiple sources into the
+  // same file is deliberately avoided: a stale/corrupt mirror that races ahead
+  // can poison the merged output (e.g. the ngrok Gitee mirror is truncated),
+  // even when the official source is valid. A source that fails HTTP,
+  // extraction or verification simply hands over to the next candidate.
+  const errors: string[] = [];
+  for (const cand of urls) {
     rmSync(archive, { force: true });
-    if (def.verifyArgs) {
-      let hint = "";
-      let verified = false;
-      try {
-        execFileSync(final, def.verifyArgs, { stdio: "ignore" });
-        verified = true;
-      } catch (err) {
-        // Windows spawn UNKNOWN: usually an antivirus (Defender) quarantining tunneling tools as risky software —
-        // not a download/extract problem. Keep the file and let the user handle it (add an exclusion / restore it) and retry.
-        const isUnknown = /UNKNOWN/i.test(err instanceof Error ? err.message : String(err));
-        if (platform() === "win32" && isUnknown) {
-          hint =
-            " — the binary was likely quarantined by antivirus (tunnel tools are commonly flagged). " +
-            `Restore it from Windows Security → Protection history, or add an exclusion for "${dirname(final)}", then retry the download`;
-        }
-        // A missing UCRT (stripped systems) also produces 0xc000007b — install the VC++ Redistributable automatically and retry once
-        if (platform() === "win32" && !isUnknown) {
-          await ensureWindowsUCRT();
-          try {
-            execFileSync(final, def.verifyArgs, { stdio: "ignore" });
-            verified = true;
-          } catch { /* fall through to error */ }
-        }
-      }
-      if (!verified) {
-        throw new ToolError(`${def.name} downloaded via justget failed verification${hint}`);
-      }
+    try {
+      await justgetDownload({
+        url: cand.url,
+        output: archive,
+        mirrors: [],
+        options: {
+          timeout: timeoutMs,
+          connectTimeout: Math.min(timeoutMs, 10_000),
+          retries: 0,
+          retryDelay: 0,
+        },
+      });
+    } catch (err) {
+      rmSync(archive, { force: true });
+      errors.push(`${cand.label}: ${err instanceof Error ? err.message : String(err)}`);
+      continue;
     }
-    return final;
-  } catch (err) {
-    rmSync(archive, { force: true });
-    rmSync(dest, { force: true });
-    throw new ToolError(
-      `${def.name}: downloaded archive failed to extract/verify — ${err instanceof Error ? err.message : String(err)}`,
-    );
+    try {
+      const final = await extractArchive(archive, def, join(opts.cacheDir, "bin"));
+      rmSync(archive, { force: true });
+      if (def.verifyArgs) {
+        let hint = "";
+        let verified = false;
+        try {
+          execFileSync(final, def.verifyArgs, { stdio: "ignore" });
+          verified = true;
+        } catch (err) {
+          // Windows spawn UNKNOWN: usually an antivirus (Defender) quarantining tunneling tools as risky software —
+          // not a download/extract problem. Keep the file and let the user handle it (add an exclusion / restore it) and retry.
+          const isUnknown = /UNKNOWN/i.test(err instanceof Error ? err.message : String(err));
+          if (platform() === "win32" && isUnknown) {
+            hint =
+              " — the binary was likely quarantined by antivirus (tunnel tools are commonly flagged). " +
+              `Restore it from Windows Security → Protection history, or add an exclusion for "${dirname(final)}", then retry the download`;
+          }
+          // A missing UCRT (stripped systems) also produces 0xc000007b — install the VC++ Redistributable automatically and retry once
+          if (platform() === "win32" && !isUnknown) {
+            await ensureWindowsUCRT();
+            try {
+              execFileSync(final, def.verifyArgs, { stdio: "ignore" });
+              verified = true;
+            } catch { /* fall through to error */ }
+          }
+        }
+        if (!verified) {
+          throw new ToolError(`${def.name} downloaded via ${cand.label} failed verification${hint}`);
+        }
+      }
+      return final;
+    } catch (err) {
+      rmSync(archive, { force: true });
+      rmSync(dest, { force: true });
+      errors.push(`${cand.label}: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
+  throw new ToolError(
+    `${def.name}: all download sources failed — ${errors.join("; ")}. ` +
+      `Try installing it manually (apt install ${def.name}) or set toolPaths.${def.name}.`,
+  );
 }
 
 async function ensureNpmTool(def: ToolDef, opts: ToolRegistryOptions): Promise<string> {
