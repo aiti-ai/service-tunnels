@@ -165,7 +165,9 @@ updated: 2026-12-25
 - `src/state.ts`：`ExposeRuntimeState` 增加可选 `accessLog`/`errorLog`。
 - `src/cli.ts`：`expose`/`run` 增加 `--ready-timeout <ms>`。
 - `src/tools.ts` / `test/tools.test.mjs`：真实 localtunnel 实测通过后移除 localtunnel 本地 leg
-  补丁（`patchLocaltunnelClient` / 相关测试），保留 Windows `.cmd` 缓存探测修复（`downloadedPath`）。
+  补丁（`patchLocaltunnelClient` / 相关测试），保留 Windows `.cmd` 缓存探测修复（`downloadedPath`）；
+  下载源改为逐源下载+extract/verify 校验后再接受，避免损坏镜像污染合并输出。
+- `test/authonly.test.mjs`：constant-time timing 测试在每个样本前清空 brute.json 并预热，避免 5 次失败后的 429 短路污染计时。
 - 测试：新增 `test/tunnel-nginx-isolation.test.mjs`（等待窗口、顺序、app 重启容错、同名替换、
   清理）；更新 `expose-shared`/`fail-clean`/`expose-default`/`auth`/`gateway-portal`/`oauth2-gateway`/
   `inject`/`hardening`/`plugins`/`token`/`upstream-request`/`user-fab`/`security/vendor-and-gateway`；
@@ -196,7 +198,10 @@ updated: 2026-12-25
 - **23 macOS 11（Intel，Node 22.23，nginx 1.17.10）**：
   - 修复 `resolveNginx` 增加 `/usr/local/bin/nginx`、`/opt/homebrew/bin/nginx`（brew 的 nginx 不在非交互 SSH PATH 里；修复后 expose/gateway 全部可用）。
   - 关键定向套件 66/66 通过（tunnel-nginx-isolation、auth、gateway-portal、inject、user-fab、upstream-request、expose-shared、tools、token）。
-  - 全量 `node --test`：579 pass / 19 skipped / 4 fail；其中 3 个为环境/既有问题（portal timing 测试在慢机上 36ms vs 1ms 抖动；fail-clean 中两个用例需从镜像下载 ngrok 二进制，mac 上 `tar -xzf` 失败，疑网络/镜像内容问题），1 个 `tunnel-param-schema` 读 `dist/` 过期——esbuild 0.28.2 在 macOS 11 上 dyld 崩溃（已知限制，`npm run build` 的 justget 阶段失败）；改用 `npx tsc -p tsconfig.build.json && node scripts/fix-dts.mjs && node scripts/copy-vendor.mjs` 重建 dist 后该测试通过。
+  - 全量 `node --test`：**602 tests，583 pass / 19 skipped / 0 fail（已修复 4 个失败）**：
+    1. `tunnel-param-schema` 读旧 `dist/` → 用 `npx tsc -p tsconfig.build.json && node scripts/fix-dts.mjs && node scripts/copy-vendor.mjs` 重建 dist（`npm run build` 的 esbuild 0.28 justget 阶段在 macOS 11 上 dyld 崩溃仍是已知环境限制）；
+    2. `fail-clean` 两个 ngrok 下载用例 → 根因是 Gitee 镜像的 ngrok 压缩包被截断（2.3MB vs 官方 12.4MB），justget 多源竞速会把损坏镜像的内容混入合并输出；改为按候选源顺序逐个下载并在每个源后执行 extract+verify（失败再换下一个源），官方源正常时不再被坏镜像污染（同时保留 preferMirrors 时镜像优先、失败自动回退官方）；
+    3. `authonly` portal constant-time timing 测试 → 10 轮错误密码会触发 5 次失败即 429 的暴力保护，中位数测到的是快速 429 路径；现在每个测量样本前清空 `brute.json`、预热两条路径并断言每个样本响应为 401。
 - **24 Windows（Node 24.13，nginx 1.27.4）**：`ST_TEST_NGINX_BIN` / `SERVICE_TUNNELS_TOOLPATHS` 指向已有 nginx.exe 后，下列套件逐一全绿：`tunnel-nginx-isolation`（含 .cmd 假隧道、等待窗口、nginx 就绪后启动隧道、app 重启容错、同名替换、清理）、`auth`、`inject`、`user-fab`、`gateway-portal`、`upstream-request`、`security/vendor-and-gateway`、`token`、`hardening`、`proxy`、`tools`（含 `downloadedPath` 的 Windows `.cmd` forwarder 缓存探测）。
   - 实测发现并修复：Windows 上整份配置 `slashPaths` 会把 `nginxQuote` 的 `\"` 转义也替换成 `/`（导致 `server_name _` 之外的加引号字符串配置解析失败）——改为只对路径值做 `cfgPath`，不再改整份配置文本；probe inject 能力时 Windows 需传 `-p dirname(bin)` 且路径走 `cfgPath`；测试用假隧道在 Windows 用 `.cjs`（避免家目录 `package.json` `"type":"module"`）。
 - **真实 localtunnel 2.0.2（未打补丁客户端）**：48 Linux 上双 expose 隔离、app 重启容错、空闲 68s 后公网 URL 仍 200、`Connection: close`、shutdown 清零均通过（见上）。
