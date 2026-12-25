@@ -52,6 +52,7 @@ button:disabled{opacity:.35;cursor:not-allowed}
 .grid{display:grid;grid-template-columns:300px 1fr;gap:12px;margin-top:12px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
 .card h2{font-size:12px;font-weight:500;color:var(--dim);padding:10px 16px;border-bottom:1px solid var(--line)}
+.card h2.console-hd{display:flex;align-items:center;gap:6px}
 .card .body{padding:12px 16px}
 .urls{display:flex;flex-direction:column;gap:8px;margin-top:12px}
 .url{display:flex;align-items:center;gap:10px;padding:8px 12px;background:var(--panel);border:1px solid var(--line);border-radius:8px;font-size:12px}
@@ -59,6 +60,8 @@ button:disabled{opacity:.35;cursor:not-allowed}
 .url a{color:var(--fg);text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;font-family:var(--mono)}
 .copy{padding:2px 8px;font-size:11px;color:var(--muted)}
 .copy:hover{color:var(--fg)}
+.copy.copied{color:var(--ok)}
+.h2-right{margin-left:auto;display:inline-flex;align-items:center;gap:8px;font-weight:400}
 .steps{list-style:none}
 .steps li{display:flex;align-items:flex-start;gap:12px;padding:8px 0;position:relative}
 .steps li::before{content:'';position:absolute;left:10px;top:24px;bottom:-4px;width:1px;background:var(--line)}
@@ -145,7 +148,7 @@ button:disabled{opacity:.35;cursor:not-allowed}
     <div class="vbar" id="vbar" data-i18n="verifyIdle">verify: idle</div>
   </div>
   <div class="card">
-    <h2><span data-i18n="consoleTitle">{name} console</span> <span id="bufInfo" style="float:right;font-weight:400" data-i18n="ring500">ring 500</span> <span class="follow" id="follow">&#9679; <span data-i18n="follow">follow</span></span></h2>
+    <h2 class="console-hd"><span data-i18n="consoleTitle">{name} console</span> <span class="follow" id="follow">&#9679; <span data-i18n="follow">follow</span></span> <span class="h2-right"><button class="copy" id="copyLog" type="button" data-i18n="copyLog">copy log</button><span id="bufInfo" data-i18n="ring500">ring 500</span></span></h2>
     <div class="console" id="console"><div class="console-empty" id="consoleEmpty" data-i18n="consoleEmpty">Waiting for the orchestration to start — the {name} console output and assistant event lines stream here.</div></div>
     <div class="console-in">
       <!-- display-only console: no stdin input (security boundary, see httpd.js) -->
@@ -269,6 +272,9 @@ const I18N_EN = {
   "actionFailed": "Action failed",
   "pending": "working…",
   "copy": "copy",
+  "copyLog": "copy log",
+  "copied": "copied",
+  "copyFailed": "copy failed",
 };
 const I18N = {
   "zh-CN": {
@@ -367,6 +373,9 @@ const I18N = {
     "STEP.DONE": "完成",
     "STEP.STOP_ASS": "助手收尾",
     "copy": "复制",
+    "copyLog": "复制日志",
+    "copied": "已复制",
+    "copyFailed": "复制失败",
   },
 };
 let SVC_NAME = "service"; // caller-specified display name (status.parent.name), updated on /status
@@ -400,6 +409,7 @@ function applyI18n(){
       el.innerHTML = t(plan === "register-service" ? "h1Register" : plan === "stop-service" ? "h1Stop" : plan === "unregister-service" ? "h1Unreg" : plan === "restart-service" ? "h1Restart" : "h1").split("{name}").join(SVC_NAME);
       return;
     }
+    if (el.id === "copyLog" && el.dataset.copied === "1") return;
     el.innerHTML = t(key).split("{name}").join(SVC_NAME);
   });
   document.documentElement.lang = LANG;
@@ -464,14 +474,40 @@ const $ = id => document.getElementById(id);
 // single-quoted). Inline JS handlers are not a JS-string boundary — HTML entities are
 // decoded before the handler runs — so URL payloads travel in data-* attributes instead.
 function esc(s){return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;");}
+// Clipboard write with a textarea fallback for non-secure origins (plain HTTP on a LAN).
+async function writeClipboard(text){
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    try { await navigator.clipboard.writeText(text); return true; } catch (_) { /* fall through */ }
+  }
+  let ta = null;
+  try {
+    ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.top = "-1000px";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    return document.execCommand("copy");
+  } catch (_) { return false; }
+  finally { if (ta) ta.remove(); }
+}
 // data-copy / data-open buttons: the payload is read back through dataset (entities
 // already decoded), never interpolated into inline JavaScript.
 document.addEventListener("click", (e) => {
   const el = e.target instanceof Element ? e.target.closest("[data-copy],[data-open]") : null;
   if (!el) return;
-  if (el.dataset.copy !== undefined) navigator.clipboard.writeText(el.dataset.copy).catch(() => {});
+  if (el.dataset.copy !== undefined) writeClipboard(el.dataset.copy);
   else if (el.dataset.open !== undefined) window.open(el.dataset.open, "_blank", "noopener");
 });
+// Plain-text snapshot of the merged console ring (assistant events + parent output).
+function consoleText(){
+  return Array.from($("console").children)
+    .filter(el => el.id !== "consoleEmpty")
+    .map(el => el.textContent || "")
+    .join("\n");
+}
 // minimal SGR -> span rendering (colors/bold only, no libraries)
 function ansi(text){
   let out = esc(text).replace(/\x1b\[([0-9;]*)m/g, (m, p) => {
@@ -834,6 +870,21 @@ $("btnStop").onclick = ()=>{
 // exposes a fixed, parameter-less action set (upgrade/rollback/restart/shutdown)
 // and accepts no free-form input from the client.
 $("follow").onclick = ()=>{ follow=!follow; $("follow").innerHTML = follow?"&#9679; follow":"&#9744; follow"; };
+let copyLogTimer = null;
+$("copyLog").onclick = async () => {
+  const btn = $("copyLog");
+  const ok = await writeClipboard(consoleText());
+  if (!ok) { toast(t("copyFailed"), "err"); return; }
+  btn.dataset.copied = "1";
+  btn.classList.add("copied");
+  btn.textContent = "✓ " + t("copied");
+  if (copyLogTimer) clearTimeout(copyLogTimer);
+  copyLogTimer = setTimeout(() => {
+    delete btn.dataset.copied;
+    btn.classList.remove("copied");
+    btn.textContent = t("copyLog");
+  }, 1500);
+};
 window.addEventListener("visibilitychange", ()=>{ if(!document.hidden) refreshStatus(); });
 $("btnLang").onclick = () => {
   LANG = LANG === "zh-CN" ? "en" : "zh-CN";

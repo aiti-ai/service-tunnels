@@ -517,6 +517,15 @@ test("status page: quote-safe esc + no inline JS URL interpolation", () => {
   assert.match(html, /data-open="\$\{esc\(safe\)\}"/);
 });
 
+test("status page: console log copy button exports the merged console text", () => {
+  const html = fs.readFileSync(path.join(vendor, "lib", "status-page.html"), "utf8");
+  assert.match(html, /id="copyLog"/);
+  assert.match(html, /function consoleText\(\)/);
+  assert.match(html, /writeClipboard\(consoleText\(\)\)/);
+  assert.match(html, /"copyLog": "copy log"/);
+  assert.match(html, /"copyLog": "复制日志"/);
+});
+
 test("status page: observes the SSE heartbeat and re-arms the silence watchdog", () => {
   const html = fs.readFileSync(path.join(vendor, "lib", "status-page.html"), "utf8");
   // The server sends a named `hb` event every 15s; without a listener the wrapped
