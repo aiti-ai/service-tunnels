@@ -97,10 +97,9 @@ test("nginx: isolated catch-all config (relative redirects, quoted setup) passes
     assert.match(hostConf, /server_name _;/);
     assert.match(hostConf, /return 302 \/authelia\/\?rd=\$request_uri;/);
     assert.equal(hostConf.includes("demo.example.com"), false);
-    const slash = (t) => (process.platform === "win32" ? t.replace(/\\/g, "/") : t);
-    writeFileSync(join(root, "conf.d/tunnel.conf"), slash(hostConf));
+    writeFileSync(join(root, "conf.d/tunnel.conf"), hostConf);
     const main = generateTunnelNginxMain(root);
-    writeFileSync(join(root, "nginx.conf"), slash(main));
+    writeFileSync(join(root, "nginx.conf"), main);
     assert.match(main, /include .*conf\.d\/\*\.conf;/);
     assert.match(main, /absolute_redirect off;/);
 

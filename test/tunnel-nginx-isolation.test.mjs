@@ -243,7 +243,7 @@ test("expose waits for the local app, starts tunnel only after nginx is ready, a
       readyTimeoutMs: 3000,
     });
     await lateListen;
-    assert.equal(res.url, "https://ordered.ngrok.io", "expose succeeded after the app came up");
+    assert.equal(res.url, "https://ordered.ngrok.io", `expose succeeded after the app came up (error: ${res.error ?? "none"}, tunnel: ${JSON.stringify(st.tunnels.get("wait-ok"))})`);
     const gatewayPort = res.gateway?.nginx;
     assert.ok(gatewayPort > 0, "dedicated gateway port returned");
     assert.ok(existsSync(marker), "tunnel started");

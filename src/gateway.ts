@@ -1,4 +1,5 @@
 import { spawn, execFileSync, type ChildProcess } from "child_process";
+import { userInfo } from "os";
 import { createHash } from "crypto";
 import { loginFabScript, loginFabFile, FAB_JS_PATH } from "./user-fab.ts";
 import { existsSync, mkdirSync, writeFileSync, readFileSync, rmSync, rmdirSync } from "fs";
@@ -348,9 +349,9 @@ export function generateTunnelNginx(
       ? "none"
       : authModeRaw;
   const basePath = h.basePath ?? defaults.basePath ?? "/authelia";
-  const htpasswdFile = h.htpasswdFile ?? defaults.htpasswdFile ?? "";
+  const htpasswdFile = cfgPath(h.htpasswdFile ?? defaults.htpasswdFile ?? "");
   const nginxPort = defaults.nginxPort;
-  const nginxRoot = defaults.nginxRoot;
+  const nginxRoot = cfgPath(defaults.nginxRoot);
   const instanceKey = defaults.instanceKey;
   const portal = `${basePath}/`;
   const portalPath = portal.replace(/^\//, "");
@@ -689,14 +690,32 @@ ${upstreamHeaders ?? `      proxy_set_header Host $host;
   }`;
 }
 
+/** When the framework runs as root (e.g. inside a container), system nginx
+ *  drops workers to its compiled-in user (www-data) — which then cannot read
+ *  the 0700 per-instance config/log/inject dirs. Keep workers as the same user
+ *  as the owner process; non-root masters ignore the user directive anyway,
+ *  so only emit it for uid 0 (and never on Windows where it is unsupported). */
+function nginxUserDirective(): string {
+  if (process.platform === "win32") return "";
+  let uid = -1;
+  try { uid = typeof process.getuid === "function" ? process.getuid() : -1; } catch { uid = -1; }
+  if (uid !== 0) return "";
+  let user = process.env.USER || process.env.LOGNAME || "";
+  try { user = user || userInfo().username; } catch { /* keep env */ }
+  if (!user || !/^[a-zA-Z0-9._-]+$/.test(user)) user = "root";
+  return `user ${user};\n`;
+}
+
 /** Generate the main nginx.conf for an isolated per-tunnel gateway. The
  *  included conf.d/tunnel.conf holds the single catch-all server block (plus
  *  http-level map directives emitted by the auth/inject/upstream generators). */
-export function generateTunnelNginxMain(nginxRoot: string): string {
+export function generateTunnelNginxMain(nginxRootRaw: string): string {
+  const nginxRoot = cfgPath(nginxRootRaw);
   return `worker_processes 1;
 pid ${nginxRoot}/nginx.pid;
 error_log ${nginxRoot}/error.log warn;
 daemon off;
+${nginxUserDirective()}
 # nginx strips inherited env vars (keeps only TZ) unless listed here. The
 # guardian finds framework helpers via SERVICE_TUNNELS_ROLE/MARKER in
 # /proc/<pid>/environ — without these directives nginx loses them and the
@@ -807,10 +826,12 @@ export async function waitForLocalPort(
   }
 }
 
-/** nginx config strings interpret \\t \\n \\r as escapes; Windows paths must use
- *  forward slashes or "C:\\...\\tmp\\nginx-1" silently becomes garbage. */
-function slashPaths(text: string): string {
-  return process.platform === "win32" ? text.replace(/\\/g, "/") : text;
+/** Convert an OS path for interpolation into an nginx config string: Windows
+ *  backslashes are path separators and would be parsed as escapes. Only path
+ *  values go through this — never whole config text (nginxQuote emits \\" and
+ *  \\xHH escapes that must be preserved). */
+function cfgPath(p: string): string {
+  return process.platform === "win32" ? p.replace(/\\/g, "/") : p;
 }
 
 /** Stable filesystem/nginx-safe instance key for a tunnel/expose name. */
@@ -968,12 +989,13 @@ export class TunnelGateway {
     const bin = await this.resolveNginx();
     const root = join(this.#nginxRoot, "inject-probe");
     mkdirSync(root, { recursive: true });
+    const rootCfg = cfgPath(root);
     const listenPort = await pickFreePort();
     const probe = (body: string): boolean => {
       const conf = [
         "worker_processes 1;",
-        `pid ${root}/nginx.pid;`,
-        `error_log ${root}/error.log crit;`,
+        `pid ${rootCfg}/nginx.pid;`,
+        `error_log ${rootCfg}/error.log crit;`,
         "events {}",
         "http {",
         "  access_log off;",
@@ -988,7 +1010,11 @@ export class TunnelGateway {
       const p = join(root, "probe.conf");
       writeFileSync(p, conf, "utf8");
       try {
-        execFileSync(bin, ["-t", "-c", p], { stdio: "ignore" });
+        execFileSync(
+          bin,
+          process.platform === "win32" ? ["-p", dirname(bin), "-t", "-c", p] : ["-t", "-c", p],
+          { stdio: "ignore" },
+        );
         return true;
       } catch {
         return false;
@@ -1041,9 +1067,9 @@ export class TunnelGateway {
       authMode: spec.authMode,
       htpasswdFile: spec.htpasswdFile,
     });
-    writeFileSync(join(this.#nginxRoot, "conf.d", "tunnel.conf"), slashPaths(hostBody), "utf8");
+    writeFileSync(join(this.#nginxRoot, "conf.d", "tunnel.conf"), hostBody, "utf8");
     const confPath = join(this.#nginxRoot, "nginx.conf");
-    writeFileSync(confPath, slashPaths(generateTunnelNginxMain(this.#nginxRoot)), "utf8");
+    writeFileSync(confPath, generateTunnelNginxMain(this.#nginxRoot), "utf8");
 
     // prepend mode: write the injected HTML to an nginx static file
     if (inject?.position === "prepend") {
