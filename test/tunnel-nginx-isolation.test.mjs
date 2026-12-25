@@ -114,7 +114,9 @@ s.setTimeout(1000, () => finish(false));
 function countNginxMasters(cacheDir) {
   if (process.platform === "win32") return instanceDirs(cacheDir).length;
   try {
-    const out = execFileSync("pgrep", ["-af", "nginx: master"], { encoding: "utf8" });
+    const out = process.platform === "darwin"
+      ? execFileSync("ps", ["-ax", "-o", "pid=,command="], { encoding: "utf8" })
+      : execFileSync("pgrep", ["-af", "nginx: master"], { encoding: "utf8" });
     return out.split("\n").filter((l) => l.includes(join(cacheDir, "tmp", "nginx"))).length;
   } catch {
     return 0;

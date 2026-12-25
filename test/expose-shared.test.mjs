@@ -54,7 +54,9 @@ test("tunnel type change on the same port REPLACES the old tunnel", { timeout: 3
 
 function countNginxMasters(cacheDir) {
   try {
-    const out = execFileSync("pgrep", ["-af", "nginx: master"], { encoding: "utf8" });
+    const out = process.platform === "darwin"
+      ? execFileSync("ps", ["-ax", "-o", "pid=,command="], { encoding: "utf8" })
+      : execFileSync("pgrep", ["-af", "nginx: master"], { encoding: "utf8" });
     return out.split("\n").filter((l) => l.includes(join(cacheDir, "tmp", "nginx"))).length;
   } catch {
     return 0;
