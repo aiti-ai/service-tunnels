@@ -812,6 +812,39 @@ test("systemd: install fails loudly when enable fails (no silent half-install)",
   );
 });
 
+// Regression: `systemctl cat` exits 1 when ANY drop-in is unreadable to the caller
+// (e.g. a root-only 0600 env drop-in), which was misread as "unit not found" — the
+// assistant then skipped stop and failed start with a phantom missing unit.
+// Existence must come from LoadState, not `cat`.
+test("systemd: an unreadable drop-in does not read as unit-not-found", async () => {
+  const { createSystemdPlugin } = require(path.join(vendor, "lib", "plugins", "systemd.js"));
+  const calls = [];
+  const fake = (cmd, args) => {
+    calls.push([cmd, ...args].join(" "));
+    if (args[0] === "--user") return { code: 1, stdout: "", stderr: "Failed to connect to user scope bus" };
+    if (args.includes("show")) return { code: 0, stdout: "loaded\n", stderr: "" };
+    if (args.includes("is-active")) return { code: 0, stdout: "active\n", stderr: "" };
+    if (args.includes("cat")) return { code: 1, stdout: "", stderr: "Failed to cat .../openrouter.conf: Permission denied" };
+    return { code: 0, stdout: "", stderr: "" };
+  };
+  const p = createSystemdPlugin({ log: () => {}, runCapture: fake });
+  assert.equal(await p.status("pi-web-dev"), "running");
+  assert.equal(await p.stop("pi-web-dev"), true);
+  assert.ok(!calls.some((c) => /^systemctl cat /.test(c)), "existence must not be probed with `systemctl cat`");
+});
+
+test("systemd: a genuinely missing unit still reports not-found", async () => {
+  const { createSystemdPlugin } = require(path.join(vendor, "lib", "plugins", "systemd.js"));
+  const fake = (cmd, args) => {
+    if (args[0] === "--user") return { code: 1, stdout: "", stderr: "no user bus" };
+    if (args.includes("show")) return { code: 0, stdout: "not-found\n", stderr: "" };
+    return { code: 0, stdout: "", stderr: "" };
+  };
+  const p = createSystemdPlugin({ log: () => {}, runCapture: fake });
+  assert.equal(await p.status("unit-definitely-not-there-xyz"), "unknown");
+  await assert.rejects(() => p.start("unit-definitely-not-there-xyz"), /systemd unit not found/);
+});
+
 // Regression: 4c96bd0 added isHighestLevelDenied() to lib/util and called it from
 // core.js's handoff without importing it, so every non-elevated Windows host died at
 // "ReferenceError" instead of degrading. 0.6.6 fixes that plus the same class in

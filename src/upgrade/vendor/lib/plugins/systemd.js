@@ -12,6 +12,9 @@ const { runCapture, writeAtomic, sleep, IS_WIN } = require("../util");
 
 const USER_DIR = () => path.join(os.homedir(), ".config", "systemd", "user"); // user-scope unit dir
 const SYSTEM_DIR = "/etc/systemd/system";
+// unit file search dirs, used only when the manager bus cannot answer LoadState
+const SYSTEM_UNIT_DIRS = [SYSTEM_DIR, "/usr/lib/systemd/system", "/lib/systemd/system", "/usr/local/lib/systemd/system"];
+const USER_UNIT_DIRS = () => [USER_DIR(), "/etc/systemd/user", "/usr/lib/systemd/user", "/usr/local/lib/systemd/user"];
 
 function unitName(name) { return name.endsWith(".service") ? name : `${name}.service`; }
 
@@ -81,9 +84,10 @@ async function resolveAbs(program) {
 }
 
 function createSystemdPlugin(ctx) {
-  // ctx: { log(), assistantRoot, sudoOpts }
+  // ctx: { log(), assistantRoot, sudoOpts, runCapture? }
+  const rc = typeof ctx.runCapture === "function" ? ctx.runCapture : runCapture;
   async function detect() {
-    const r = await runCapture("systemctl", ["--user", "is-system-running"], { timeoutMs: 5000 });
+    const r = await rc("systemctl", ["--user", "is-system-running"], { timeoutMs: 5000 });
     // any structured answer (running/degraded/...) counts; ENOENT/127 -> unavailable
     if (r.err && r.err.code === "ENOENT") return false;
     if (r.code === 127) return false;
@@ -94,28 +98,50 @@ function createSystemdPlugin(ctx) {
    *  system manager but no user bus ("Failed to connect to bus: No medium found"),
    *  so writing a user-scope unit there installs a file nothing can ever start. */
   async function userManagerUsable() {
-    const r = await runCapture("systemctl", ["--user", "show-environment"], { timeoutMs: 5000 });
+    const r = await rc("systemctl", ["--user", "show-environment"], { timeoutMs: 5000 });
     return r.code === 0;
   }
 
+  /** Ask the manager for the unit's LoadState. `systemctl cat` must NOT be used
+   *  for existence: it exits non-zero when ANY drop-in is unreadable to the
+   *  caller (e.g. a root-only 0600 env drop-in), which read as "unit not found"
+   *  and aborted every stop/start. Returns null when the manager is unreachable. */
+  async function unitLoadState(scope, unit) {
+    const args = scope === "user"
+      ? ["--user", "show", "-p", "LoadState", "--value", unit]
+      : ["show", "-p", "LoadState", "--value", unit];
+    const r = await rc("systemctl", args, { timeoutMs: 5000 });
+    if (r.code !== 0) return null;
+    const s = String(r.stdout || "").trim();
+    return s || null;
+  }
+
+  function unitFileOnDisk(scope, unit) {
+    const dirs = scope === "user" ? USER_UNIT_DIRS() : SYSTEM_UNIT_DIRS;
+    return dirs.some((d) => fs.existsSync(path.join(d, unit)));
+  }
+
   async function findScope(name) {
-    const u = name.endsWith(".service") ? name : `${name}.service`;
-    const user = await runCapture("systemctl", ["--user", "cat", u], { timeoutMs: 5000 });
-    if (user.code === 0) return { scope: "user", unit: u };
-    const sys = await runCapture("systemctl", ["cat", u], { timeoutMs: 5000 });
-    if (sys.code === 0) return { scope: "system", unit: u };
+    const u = unitName(name);
+    for (const scope of ["user", "system"]) {
+      const state = await unitLoadState(scope, u);
+      if (state && state !== "not-found") return { scope, unit: u };
+      // bus unreachable (containers, no logind) or not loaded yet: fall back to
+      // the unit file on disk (same discovery the old `cat` path provided)
+      if (unitFileOnDisk(scope, u)) return { scope, unit: u };
+    }
     return null;
   }
 
   async function ctl(scope, args) {
     if (scope === "user") {
-      return runCapture("systemctl", ["--user", ...args], { timeoutMs: 20000 });
+      return rc("systemctl", ["--user", ...args], { timeoutMs: 20000 });
     }
     // system scope: try plain first (NOPASSWD sessions may allow direct), then sudo
-    let r = await runCapture("systemctl", args, { timeoutMs: 20000 });
+    let r = await rc("systemctl", args, { timeoutMs: 20000 });
     if (r.code === 0) return r;
     const sudoArgs = ctx.sudoOpts && ctx.sudoOpts.askPass ? ["-A"] : ["-n"];
-    r = await runCapture("sudo", [...sudoArgs, "systemctl", ...args], {
+    r = await rc("sudo", [...sudoArgs, "systemctl", ...args], {
       timeoutMs: 20000, spawn: { env: sudoEnv(ctx.sudoOpts) },
     });
     if (r.code !== 0 && ctx.log) {
@@ -180,7 +206,7 @@ function createSystemdPlugin(ctx) {
       await ctl(found.scope, ["disable", "--now", found.unit]);
       const file = await unitFilePath(name, found.scope);
       if (found.scope === "system") {
-        await runCapture("sudo", ["-n", "rm", "-f", file], { timeoutMs: 8000 });
+        await rc("sudo", ["-n", "rm", "-f", file], { timeoutMs: 8000 });
       } else {
         try { fs.unlinkSync(file); } catch (_) { /* ignore */ }
       }
@@ -219,7 +245,7 @@ function createSystemdPlugin(ctx) {
       const file = await unitFilePath(name, found.scope);
       let content;
       if (found.scope === "system") {
-        const r = await runCapture("sudo", ["-n", "cat", file], { timeoutMs: 8000 });
+        const r = await rc("sudo", ["-n", "cat", file], { timeoutMs: 8000 });
         content = r.stdout;
         if (!content) throw new Error(`cannot read system unit ${file}: ${r.stderr || "empty"}`);
       } else {
