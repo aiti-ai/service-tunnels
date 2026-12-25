@@ -1,29 +1,27 @@
 import { spawn, execFileSync, type ChildProcess } from "child_process";
 import { createHash } from "crypto";
 import { loginFabScript, loginFabFile, FAB_JS_PATH } from "./user-fab.ts";
-import { existsSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "fs";
+import { existsSync, mkdirSync, writeFileSync, readFileSync, rmSync, rmdirSync } from "fs";
 import { join, dirname } from "path";
 import { roleEnv } from "./marker.ts";
 import { validateSetupEntry } from "./auth-provider.ts";
-import { bracketHost, hostnameOnly, isIpv4Host, unbracketHost } from "./net-utils.ts";
+import { bracketHost, hostnameOnly } from "./net-utils.ts";
+import { waitForChildExit } from "./process-wait.ts";
 import { externalPrefixPath, upstreamPrefixMap, type UpstreamRequestOverride } from "./upstream.ts";
 
 /**
- * nginx gateway — the local host that owns auth (design.md §5).
+ * Per-tunnel nginx gateway — one isolated nginx instance per exposed tunnel.
  *
- * Shared infrastructure (one instance per owner pid): listens on
- * 127.0.0.1:<random-port>, routes by Host. Each registered public host is a
- * SEPARATE conf.d/<host>.conf file (per-host auth backend), so one nginx can
- * serve hosts protected by different providers without config conflicts.
- *
- * Config lives under cacheDir/tmp/nginx-<process.pid>/ — scoped per owner so
- * multiple service-tunnels instances never share config/logs/pidfile; the
- * folder is wiped on construction so a fresh run starts clean.
+ * Each instance owns a dedicated loopback port, a dedicated config directory
+ * (cacheDir/tmp/nginx-<ownerPid>/<instanceKey>/) and a catch-all server block
+ * (server_name _): the port is handed to exactly one tunnel, so the public
+ * hostname does not need to be known when the config is generated. The
+ * config is written once before the tunnel starts — no runtime reload or
+ * restart, no host registration. The auth backend is still selected per
+ * expose (none/basic/forward-auth/oauth2-proxy/token).
  */
 
-export interface GatewayHost {
-  /** Public host (e.g. demo.ngrok-free.app). */
-  host: string;
+export interface TunnelGatewaySpec {
   /** Local app port behind auth. */
   port: number;
   /** Local app upstream address (127.0.0.1 default; "::1" for IPv6-loopback-
@@ -81,6 +79,9 @@ export interface GatewayHost {
   /** Per-host upstream request override (Host/headers/path rewrite + response
    *  header fixes). Absent = historical passthrough behavior. */
   upstream?: UpstreamRequestOverride;
+  /** Tunnel type backing this gateway (timeout tuning: localtunnel uses
+   *  Connection: close so its client rotates agent sockets cleanly). */
+  tunnelType?: string;
 }
 
 /** Static response injection (implemented with nginx sub_filter / add_before_body). */
@@ -128,13 +129,6 @@ export function injectVarName(host: string, suffix: string): string {
 }
 
 export type GatewayAuthMode = "forward-auth" | "oauth2-proxy" | "basic" | "token" | "none";
-
-export interface GatewayConfig {
-  nginxPort: number;
-  hosts: GatewayHost[];
-  /** Directory for pid/conf/logs (cacheDir/tmp/nginx-<pid>). */
-  nginxRoot: string;
-}
 
 /** Probe a LOCAL app port to classify its protocol: "http", "https", or
  *  "tcp" (raw — accepts a TCP connection but isn't HTTP/TLS). Used to decide
@@ -197,16 +191,16 @@ function escapeRegexLiteral(s: string): string {
 }
 
 /** Origin the nginx gateway dials for this host (no trailing slash). */
-function appUpstreamOrigin(h: GatewayHost): string {
+function appUpstreamOrigin(h: TunnelGatewaySpec): string {
   return `${h.scheme === "https" ? "https" : "http"}://${bracketHost(h.targetHost ?? "127.0.0.1")}:${h.port}`;
 }
 
 /** nginx `rewrite` directives for the upstream path override ("" = none).
  *  Pipeline order matches applyUpstreamRewrite(): strip -> add -> regex. */
-function upstreamRewritePlan(h: GatewayHost): { maps: string; uriVar: string } | null {
+function upstreamRewritePlan(h: TunnelGatewaySpec, instanceKey: string): { maps: string; uriVar: string } | null {
   const r = h.upstream?.rewrite;
   if (!r || (!r.stripPrefix && !r.addPrefix && !r.pattern)) return null;
-  const id = createHash("sha256").update(`up:${h.host}:${h.port}`).digest("hex").slice(0, 12);
+  const id = createHash("sha256").update(`up:${instanceKey}:${h.port}`).digest("hex").slice(0, 12);
   const steps: string[] = [`st_up_${id}_0`];
   const maps: string[] = [
     // Raw path only (the rewrite pipeline never touches the query): $request_uri
@@ -237,7 +231,7 @@ function upstreamRewritePlan(h: GatewayHost): { maps: string; uriVar: string } |
 
 /** App-location request headers with the upstream override applied. Returns
  *  null when the default literal block should be kept (byte-identical default). */
-function upstreamHeaderLines(h: GatewayHost, injectActive: boolean): string | null {
+function upstreamHeaderLines(h: TunnelGatewaySpec, injectActive: boolean): string | null {
   const u = h.upstream;
   const map = upstreamPrefixMap(u?.rewrite);
   const entries = Object.entries(u?.headers ?? {});
@@ -280,7 +274,7 @@ function upstreamHeaderLines(h: GatewayHost, injectActive: boolean): string | nu
 }
 
 /** nginx `proxy_redirect` / `proxy_cookie_path` derived from the prefix map. */
-function upstreamResponseDirectives(h: GatewayHost): string {
+function upstreamResponseDirectives(h: TunnelGatewaySpec): string {
   const u = h.upstream;
   const map = upstreamPrefixMap(u?.rewrite);
   if (!map) return "";
@@ -300,25 +294,46 @@ function upstreamResponseDirectives(h: GatewayHost): string {
   return lines.length ? lines.join("\n") + "\n" : "";
 }
 
-/** The IPv4-literal host that may claim the loopback server_name aliases.
- *  nginx has a single server-name namespace per listen port: when two server
- *  blocks both name 127.0.0.1, the later one is dropped with
- *  "conflicting server name ... ignored" and requests land on whichever block
- *  loaded first - possibly the wrong tunnel with the wrong auth mode. With
- *  several IP-literal hosts no alias is emitted: requests fall to the 444
- *  default server instead of being served by the wrong tunnel. */
-export function loopbackAliasOwner(hosts: Array<Pick<GatewayHost, "host">>): string | undefined {
-  const ipv4 = hosts.map((h) => h.host).filter((host) => isIpv4Host(host));
-  return ipv4.length === 1 ? ipv4[0] : undefined;
+/** Validate a public host before it is persisted/used by an auth provider
+ *  (portal policy keys, authelia config rules) or a log/display label.
+ *  Accept bare domains only (optionally with :port, port is stripped). */
+export function sanitizePublicHost(host: string): string {
+  if (typeof host !== "string" || host.length === 0 || host.length > 253) {
+    throw new Error(`invalid host: ${JSON.stringify(host)}`);
+  }
+  const hostname = hostnameOnly(host);
+  if (!/^[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?$/.test(hostname) || hostname.includes("..")) {
+    throw new Error(`invalid host: ${JSON.stringify(host)}`);
+  }
+  return hostname.toLowerCase();
 }
 
-/** Generate ONE host's server block — written to conf.d/<host>.conf so each
- *  tunnel host is its own file (register/unregister only touches that file).
- *  Auth is per-host: "none" (plain proxy), "basic" (auth_basic), or
- *  "forward-auth" (auth_request → provider). */
-export function generateHostNginx(
-  h: GatewayHost,
-  defaults: { nginxPort: number; nginxRoot: string; authPort?: number; basePath?: string; authMode?: GatewayAuthMode; htpasswdFile?: string; loopbackAliases?: boolean },
+/** Relative login redirect for the isolated gateway: with `absolute_redirect off`
+ *  nginx emits the Location as-is, so the browser resolves it against the
+ *  public tunnel URL (preserving external scheme/host/port). Provider-supplied
+ *  templates that embed `${scheme}://$http_host` are stripped to their path;
+ *  custom external redirects (other hosts) are kept unchanged. */
+function relativeRedirect(raw: string | undefined, fallbackPath: string): string {
+  const src = raw ?? fallbackPath;
+  const stripped = src.replace(/^https?:\/\/\$http_host(?=\/|$)/i, "").replace(/^\/\/\$http_host(?=\/|$)/i, "");
+  if (stripped.startsWith("/")) return stripped;
+  return /^https?:\/\//i.test(src) ? raw ?? fallbackPath : fallbackPath;
+}
+
+/** Generate the single catch-all server block for an isolated per-tunnel
+ *  nginx instance. Public hostnames are runtime values ($host/$http_host),
+ *  never config literals. */
+export function generateTunnelNginx(
+  h: TunnelGatewaySpec,
+  defaults: {
+    nginxPort: number;
+    nginxRoot: string;
+    instanceKey: string;
+    authPort?: number;
+    basePath?: string;
+    authMode?: GatewayAuthMode;
+    htpasswdFile?: string;
+  },
 ): string {
   const authModeRaw = h.authMode ?? defaults.authMode ?? "forward-auth";
   const authPort = h.authPort ?? defaults.authPort ?? 0;
@@ -336,20 +351,7 @@ export function generateHostNginx(
   const htpasswdFile = h.htpasswdFile ?? defaults.htpasswdFile ?? "";
   const nginxPort = defaults.nginxPort;
   const nginxRoot = defaults.nginxRoot;
-  // The host was already validated by #sanitizeHost (DNS characters only) —
-  // server_name uses the literal dots: nginx has quirks matching escaped
-  // dots (\.) in server_name (with several hosts, 1.26.3 sends requests to the
-  // default server instead of the exact match), while literal dots match fine.
-  // IP-literal hosts (ssh/portmap tunnels) also answer on loopback: this
-  // gateway listens on 127.0.0.1 and the remote sshd forward binds loopback
-  // too (GatewayPorts off by default), so a request from the host itself or
-  // through `ssh -L` carries `Host: 127.0.0.1:<port>` / `localhost:<port>` and
-  // would otherwise fall through to the default server (444). Keeping the
-  // literal in front preserves the primary matching name. nginx keeps ONE
-  // server-name namespace per listen port, so the aliases may be claimed by at
-  // most one host (see loopbackAliasOwner); the controller decides.
-  const aliases = defaults.loopbackAliases ?? isIpv4Host(h.host);
-  const escaped = aliases ? `${h.host} 127.0.0.1 localhost` : h.host;
+  const instanceKey = defaults.instanceKey;
   const portal = `${basePath}/`;
   const portalPath = portal.replace(/^\//, "");
   // oauth2-proxy serves its own fixed /oauth2/auth probe (authelia/portal use
@@ -436,10 +438,10 @@ export function generateHostNginx(
       ? ""
       : `    location @auth_redirect {
       internal;
-      # absolute https + PUBLIC host (no internal nginx port): nginx would
-      # otherwise synthesize http://<host>:<listen-port>/... from the relative
-      # path, which is unreachable behind the tunnel.
-      return 302 ${h.loginRedirect ?? (isOauth2 ? `https://$http_host/oauth2/start?rd=$request_uri` : `https://$http_host${basePath}/login?next=$request_uri`)};
+      # absolute_redirect off is set on the server: a relative Location is emitted
+      # as-is and resolved by the browser against the public tunnel URL, so the
+      # config does not need to know the public host/scheme before the tunnel starts.
+      return 302 ${relativeRedirect(h.loginRedirect, isOauth2 ? `/oauth2/start?rd=$request_uri` : `${basePath}/login?next=$request_uri`)};
     }
 
 `;
@@ -552,9 +554,9 @@ export function generateHostNginx(
   let injectServer = ""; // server level (prepend's internal location)
   let injectLoc = ""; // location / level (sub_filter / add_before_body)
   if (inject?.position === "prepend") {
-    const v = injectVarName(h.host, "p");
-    const uri = `/__st_inj_${h.host}.html`;
-    const emptyUri = `/__st_empty_${h.host}.html`;
+    const v = injectVarName(instanceKey, "p");
+    const uri = `/__st_inj_${instanceKey}.html`;
+    const emptyUri = `/__st_empty_${instanceKey}.html`;
     // Combined key: Sec-Fetch-Mode + X-Requested-With decided in one go (exact
     // keys first, a regex key catches legacy XHR; header-less requests → default
     // 0 = inject, which keeps curl/old browsers working)
@@ -586,7 +588,7 @@ export function generateHostNginx(
       proxy_set_header Accept-Encoding "";
 `;
   } else if (inject) {
-    const v = injectVarName(h.host, "h");
+    const v = injectVarName(instanceKey, "h");
     // default (including navigate/header-less curl/old browsers) → inject;
     // cors/no-cors/same-origin and legacy XHR (regex key) → identity `</head>` (no injection).
     injectMap = `map $http_sec_fetch_mode$http_x_requested_with $${v} {
@@ -645,15 +647,27 @@ ${injectLoc}    }
 `;
     })
     .join("");
-  const upstreamPlan = upstreamRewritePlan(h);
+  const upstreamPlan = upstreamRewritePlan(h, instanceKey);
   const upstreamHeaders = upstreamHeaderLines(h, Boolean(inject));
   const upstreamResponse = upstreamResponseDirectives(h);
   const proxyPassTarget = upstreamPlan ? `${appUpstream}${upstreamPlan.uriVar}$is_args$args` : appUpstream;
+  // Tunnel clients keep local connections open across idle periods. nginx's
+  // default client_header_timeout (60s) would close a pre-connected socket that
+  // has not sent a request yet, and keepalive_timeout (75s) would close an idle
+  // keep-alive socket. localtunnel 2.0.2 treats any non-ECONNREFUSED local
+  // socket error as fatal (silently drops the tunnel slot), so keep the local
+  // leg alive; localtunnel uses Connection: close so its server-side agent
+  // rotates the tunnel socket cleanly after each response.
+  const keepalive = h.tunnelType === "localtunnel" ? "keepalive_timeout 0;" : "keepalive_timeout 24h;";
   return `${upstreamPlan?.maps ?? ""}${injectMap}  server {
     listen 127.0.0.1:${nginxPort};
-    server_name ${escaped};
-    access_log ${nginxRoot}/logs/${h.host}.access.log;
-    error_log ${nginxRoot}/logs/${h.host}.error.log warn;
+    server_name _;
+    absolute_redirect off;
+    # Long (non-zero: nginx treats 0 as an immediate timeout, closing the socket before any request)
+    client_header_timeout 7d;
+    ${keepalive}
+    access_log ${nginxRoot}/logs/access.log;
+    error_log ${nginxRoot}/logs/error.log warn;
 
 ${injectServer}${whoServer}${bypassBlock}${authzBlock}${portalBlock}${setupBlock}${authFailBlock}    location / {
 ${authLine}
@@ -675,20 +689,10 @@ ${upstreamHeaders ?? `      proxy_set_header Host $host;
   }`;
 }
 
-/** Generate the MAIN gateway nginx.conf with ALL host server blocks inline
- *  (single config — reliable; per-host conf.d + reload had an nginx quirk in
- *  the gateway context where reload didn't serve newly-added hosts). */
-export function generateGatewayNginx(cfg: GatewayConfig): string {
-  const { nginxPort, hosts, nginxRoot } = cfg;
-  // Always present: with hosts registered, nginx would otherwise pick the FIRST host's
-  // server block as the default and route unknown Host headers to that app (confused deputy).
-  const defaultServer = `  server {
-    listen 127.0.0.1:${nginxPort} default_server;
-    server_name _;
-    return 444;
-  }
-`;
-
+/** Generate the main nginx.conf for an isolated per-tunnel gateway. The
+ *  included conf.d/tunnel.conf holds the single catch-all server block (plus
+ *  http-level map directives emitted by the auth/inject/upstream generators). */
+export function generateTunnelNginxMain(nginxRoot: string): string {
   return `worker_processes 1;
 pid ${nginxRoot}/nginx.pid;
 error_log ${nginxRoot}/error.log warn;
@@ -705,50 +709,23 @@ events {
 }
 
 http {
-  access_log ${nginxRoot}/access.log;
+  access_log ${nginxRoot}/logs/access.log;
   client_max_body_size 0;
   proxy_buffering off;
-  # nginx's four temp-file families (response buffering / request body /
-  # fastcgi / uwsgi / scgi) all default to /var/lib/nginx/* at compile time
-  # (writable only by a system root nginx) — we run as a normal user, and
-  # leaving them there kills the stream with [crit] Permission denied / 500:
-  #   proxy_temp:      upstream responses larger than the in-memory buffer
-  #                    spill to disk (inevitable for big files + slow clients
-  #                    such as a throttled tunnel edge: a 6.4MB model reliably
-  #                    truncates at ~2.5-3MB)
-  #   client_body_temp: request bodies above client_body_buffer (8k/16k by
-  #                    default) spill to disk (large POSTs always 500: face
-  #                    verification posts a ~12KB encrypted vector form)
-  #   fastcgi/uwsgi/scgi_temp: unused by this gateway, but the compiled-in paths
-  #                    have the same problem, so they are redirected too.
+  # Redirects are emitted relative so they resolve against the public tunnel
+  # URL (the config never needs to know the public host/scheme up front).
+  absolute_redirect off;
+  # nginx's temp-file families default to /var/lib/nginx/* at compile time
+  # (writable only by root) — redirect them into this instance's own directory.
   proxy_temp_path ${nginxRoot}/proxy_temp;
   client_body_temp_path ${nginxRoot}/client_body_temp;
   fastcgi_temp_path ${nginxRoot}/fastcgi_temp;
   uwsgi_temp_path ${nginxRoot}/uwsgi_temp;
   scgi_temp_path ${nginxRoot}/scgi_temp;
-  # public tunnel hostnames can be long (trycloudflare / ngrok-free-app);
-  # the default 64-byte bucket overflows with several of them.
   server_names_hash_bucket_size 128;
-  ${defaultServer}
-  # each tunnel host is its own file (conf.d/<host>.conf), per-host logs
   include ${nginxRoot}/conf.d/*.conf;
 }
 `;
-}
-
-/** A process-alive check that rejects zombies. */
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    if (process.platform === "linux") {
-      const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-      const end = stat.lastIndexOf(")");
-      if (end >= 0 && stat[end + 2] === "Z") return false;
-    }
-    return true;
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code === "EPERM";
-  }
 }
 
 /** Pre-assign a free local port. */
@@ -788,21 +765,46 @@ async function tcpOpen(port: number): Promise<boolean> {
   });
 }
 
-export interface GatewayControllerOptions {
-  configDir: string;
-  cacheDir: string;
-  /** nginx binary path (resolved by tools/ensure; PATH + sbin default). */
-  nginxBin?: string;
-  /** 0 = random free port (default). */
-  port?: number;
-  /** htpasswd file for basic auth mode. */
-  htpasswdFile?: string;
-  basePath?: string;
-  registerInternal: (role: string, port: number) => void;
-  unregisterInternal: (role: string) => void;
-  /** Called after nginx spawns (pid registration for cleanup). */
-  registerPid?: (role: string, pid: number) => void;
-  log?: (line: string) => void;
+/** Wait until a local app port accepts TCP connections. Transient failures
+ *  (connection refused/reset/timeout) are retried within the configurable
+ *  window so an app that is still starting (or restarting) does not make the
+ *  expose fail immediately. timeoutMs = 0 does a single attempt. */
+export async function waitForLocalPort(
+  port: number,
+  opts: { host?: string; timeoutMs?: number; intervalMs?: number } = {},
+): Promise<boolean> {
+  const host = opts.host ?? "127.0.0.1";
+  const hosts = host === "auto" ? ["127.0.0.1", "::1"] : [host];
+  const timeoutMs = Math.max(0, opts.timeoutMs ?? 5_000);
+  const intervalMs = Math.max(50, opts.intervalMs ?? 200);
+  const deadline = Date.now() + timeoutMs;
+  const attempt = async (): Promise<boolean> => {
+    for (const h of hosts) {
+      const ok = await new Promise<boolean>((resolve) => {
+        void import("net").then(({ connect }) => {
+          const s = connect({ host: h, port });
+          let done = false;
+          const finish = (v: boolean) => {
+            if (done) return;
+            done = true;
+            s.destroy();
+            resolve(v);
+          };
+          s.once("connect", () => finish(true));
+          s.once("error", () => finish(false));
+          s.setTimeout(Math.min(500, Math.max(100, timeoutMs || 500)), () => finish(false));
+        });
+      });
+      if (ok) return true;
+    }
+    return false;
+  };
+  for (;;) {
+    if (await attempt()) return true;
+    const left = deadline - Date.now();
+    if (left <= 0) return false;
+    await new Promise((r) => setTimeout(r, Math.min(intervalMs, left)));
+  }
 }
 
 /** nginx config strings interpret \\t \\n \\r as escapes; Windows paths must use
@@ -811,33 +813,80 @@ function slashPaths(text: string): string {
   return process.platform === "win32" ? text.replace(/\\/g, "/") : text;
 }
 
-export class GatewayController {
-  #opts: GatewayControllerOptions;
-  #hosts = new Map<string, GatewayHost>();
+/** Stable filesystem/nginx-safe instance key for a tunnel/expose name. */
+export function gatewayInstanceKey(name: string): string {
+  const slug =
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 32) || "tunnel";
+  const hash = createHash("sha256").update(name).digest("hex").slice(0, 10);
+  return `${slug}-${hash}`;
+}
+
+export interface TunnelGatewayOptions {
+  cacheDir: string;
+  /** Safe per-instance key (see gatewayInstanceKey). */
+  instanceKey: string;
+  /** nginx binary path (resolved by tools/ensure; PATH + sbin default). */
+  nginxBin?: string;
+  /** 0 = random free loopback port (default). */
+  port?: number;
+  registerInternal: (role: string, port: number) => void;
+  unregisterInternal: (role: string) => void;
+  /** Called after nginx spawns (pid registration for cleanup). */
+  registerPid?: (role: string, pid: number) => void;
+  log?: (line: string) => void;
+}
+
+/** One isolated nginx instance serving exactly one tunnel/app upstream.
+ *  Config is generated once before start; there is no reload/registerHost. */
+export class TunnelGateway {
+  #opts: TunnelGatewayOptions;
+  #key: string;
+  #role: string;
   #child: ChildProcess | null = null;
   #pidFile = "";
   #nginxRoot = "";
   #port = 0;
-  /** Default auth mode/basePath/htpasswd (per-host values win). */
-  #authMode: GatewayAuthMode = "forward-auth";
-  #htpasswdFile = "";
   /** Injection capability probe cache (whether sub_filter / add_before_body are available). */
   #injectCaps: { sub: boolean; addition: boolean } | null = null;
 
-  constructor(opts: GatewayControllerOptions) {
+  constructor(opts: TunnelGatewayOptions) {
     this.#opts = opts;
+    this.#key = opts.instanceKey;
+    this.#role = `nginx:${this.#key}`;
     this.#port = opts.port ?? 0;
-    this.#htpasswdFile = opts.htpasswdFile ?? "";
-    // per-parent (process.pid) nginx folder — multiple service-tunnels owners
-    // (host instances) never share config/logs/pidfile; the folder is wiped
-    // on construction so a fresh run starts clean.
-    this.#nginxRoot = join(opts.cacheDir, "tmp", `nginx-${process.pid}`);
+    // per-instance directory under the per-parent nginx root (the parent root
+    // also carries nginx-<pid> so guardian/cleanup path ownership still matches).
+    this.#nginxRoot = join(opts.cacheDir, "tmp", `nginx-${process.pid}`, this.#key);
     rmSync(this.#nginxRoot, { recursive: true, force: true });
     this.#pidFile = join(this.#nginxRoot, "nginx.pid");
   }
 
   get port(): number {
     return this.#port;
+  }
+
+  get key(): string {
+    return this.#key;
+  }
+
+  get role(): string {
+    return this.#role;
+  }
+
+  get rootDir(): string {
+    return this.#nginxRoot;
+  }
+
+  get accessLog(): string {
+    return join(this.#nginxRoot, "logs", "access.log");
+  }
+
+  get errorLog(): string {
+    return join(this.#nginxRoot, "logs", "error.log");
   }
 
   get nginxBin(): string {
@@ -853,7 +902,7 @@ export class GatewayController {
     }
     if (process.platform === "win32") {
       // PATH first (where.exe knows PATHEXT), then the tool cache populated by
-      // \`st tools download nginx\` (whole-directory layout: nginx.exe + conf/ + html/).
+      // `st tools download nginx` (whole-directory layout: nginx.exe + conf/ + html/).
       try {
         const out = execFileSync("where.exe", ["nginx"], { encoding: "utf8" });
         const hit = out.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)[0];
@@ -861,16 +910,15 @@ export class GatewayController {
       } catch { /* not on PATH */ }
       const cached = this.#opts.cacheDir ? join(this.#opts.cacheDir, "bin", "nginx", "nginx.exe") : "";
       if (cached && existsSync(cached)) return cached;
-      // On-demand: the gateway is the only place that needs nginx, so the download
-      // happens exactly when an expose/proxy is requested — Windows only.
+      // On-demand download — Windows only.
       try {
         const { TOOLS, ensureTool } = await import("./tools.ts");
         const def = TOOLS.nginx;
         if (def) {
-          const bin = await ensureTool(def, { cacheDir: this.#opts.cacheDir });
-          if (bin && existsSync(bin)) {
-            this.#opts.log?.(`[gateway] nginx downloaded on demand: ${bin}`);
-            return bin;
+          const got = await ensureTool(def, { cacheDir: this.#opts.cacheDir });
+          if (got && existsSync(got)) {
+            this.#opts.log?.(`[gateway] nginx downloaded on demand: ${got}`);
+            return got;
           }
         }
       } catch (e) {
@@ -902,73 +950,17 @@ export class GatewayController {
     );
   }
 
-  hosts(): GatewayHost[] {
-    return [...this.#hosts.values()];
-  }
-
-  /** Per-host nginx access/error log paths (for expose log viewing). */
-  logPaths(host: string): { access: string; error: string } | null {
-    if (!this.#hosts.has(host)) return null;
-    return {
-      access: join(this.#nginxRoot, "logs", `${host}.access.log`),
-      error: join(this.#nginxRoot, "logs", `${host}.error.log`),
-    };
-  }
-
-  /** True once the nginx worker is listening (shared-instance readiness). */
+  /** True once the nginx worker is listening. */
   async ready(): Promise<boolean> {
     return this.#port > 0 && (await tcpOpen(this.#port));
   }
 
-  /** Write config + `nginx -t` validate (throws on invalid). Auth backend
-   *  is per-host now, so no authPort argument. Single config with ALL hosts. */
-  async writeConfig(): Promise<void> {
-    mkdirSync(this.#nginxRoot, { recursive: true });
-    mkdirSync(join(this.#nginxRoot, "logs"), { recursive: true });
-    for (const d of ["proxy_temp", "client_body_temp", "fastcgi_temp", "uwsgi_temp", "scgi_temp"]) {
-      mkdirSync(join(this.#nginxRoot, d), { recursive: true });
-    }
-    // Login info button (basic-mode whoami endpoint): an empty file as the 200 response body
-    mkdirSync(join(this.#nginxRoot, "empty"), { recursive: true });
-    writeFileSync(join(this.#nginxRoot, "empty", "__st_auth__"), "", "utf8");
-    mkdirSync(join(this.#nginxRoot, "conf.d"), { recursive: true });
-    // Loopback Host aliases belong to a single IP-literal host (see
-    // loopbackAliasOwner): warn instead of letting nginx silently keep the
-    // lexicographically first server block.
-    const ipv4Hosts = this.hosts().filter((h) => isIpv4Host(h.host));
-    if (ipv4Hosts.length > 1) {
-      this.#opts.log?.(
-        `[gateway] ${ipv4Hosts.length} IP-literal hosts (${ipv4Hosts.map((h) => h.host).join(", ")}): loopback Host aliases disabled - nginx keeps only one; use a domain hostname to tell them apart`,
-      );
-    }
-    const cfg = generateGatewayNginx({
-      nginxPort: this.#port,
-      nginxRoot: this.#nginxRoot,
-      hosts: this.hosts(),
-    });
-    const confPath = join(this.#nginxRoot, "nginx.conf");
-    // forward slashes: nginx treats backslash sequences in config strings as escapes
-    writeFileSync(confPath, slashPaths(cfg), "utf8");
-    // per-host files in conf.d/ (each tunnel host its own server block + logs)
-    for (const h of this.hosts()) {
-      this.#writeHostFile(h);
-    }
-    const bin = await this.resolveNginx();
-    execFileSync(bin, process.platform === "win32" ? ["-p", dirname(bin), "-t", "-c", confPath] : ["-t", "-c", confPath], { stdio: "ignore" });
-  }
-
-  /** Probes the nginx binary's injection-module capabilities (once, cached): runs
-   *  `nginx -t` against a temporary config containing the target directives. A
-   *  missing module then fails immediately at registerHost (instead of blowing up
-   *  the whole gateway in writeConfig). sub_filter ships in standard builds;
-   *  add_before_body needs --with-http_addition_module (slim builds may lack it). */
+  /** Probes the nginx binary's injection-module capabilities (once per instance). */
   async #probeInjectCaps(): Promise<{ sub: boolean; addition: boolean }> {
     if (this.#injectCaps) return this.#injectCaps;
     const bin = await this.resolveNginx();
     const root = join(this.#nginxRoot, "inject-probe");
     mkdirSync(root, { recursive: true });
-    // nginx -t actually binds the listen port: use a free high port (ports < 1024
-    // are EACCES for non-root, and a port in use would misreport EADDRINUSE).
     const listenPort = await pickFreePort();
     const probe = (body: string): boolean => {
       const conf = [
@@ -977,7 +969,7 @@ export class GatewayController {
         `error_log ${root}/error.log crit;`,
         "events {}",
         "http {",
-        "  access_log off;", // the default /var/log/nginx/access.log is not writable for non-root → -t fails
+        "  access_log off;",
         "  server {",
         `    listen 127.0.0.1:${listenPort};`,
         body,
@@ -1003,233 +995,215 @@ export class GatewayController {
     return this.#injectCaps;
   }
 
-  /** Write/refresh one host's conf.d/<host>.conf (its own server block + its
-   *  own access/error logs under logs/<host>.*). */
-  #writeHostFile(h: GatewayHost): void {
-    mkdirSync(join(this.#nginxRoot, "logs"), { recursive: true }); // host logs live here
-    const body = generateHostNginx(h, {
-      nginxPort: this.#port,
-      nginxRoot: this.#nginxRoot,
-      authPort: h.authPort,
-      basePath: h.basePath,
-      authMode: h.authMode ?? this.#authMode,
-      htpasswdFile: h.htpasswdFile,
-      loopbackAliases: h.host === loopbackAliasOwner(this.hosts()),
-    });
-    writeFileSync(join(this.#nginxRoot, "conf.d", `${h.host}.conf`), slashPaths(body), "utf8");
-    // prepend mode: write the injected HTML to an nginx static file (read by the
-    // add_before_body subrequest; the host is sanitized, so the filename is safe).
-    const inj = normalizeInject(h.inject);
-    if (inj?.position === "prepend") {
-      mkdirSync(join(this.#nginxRoot, "inject"), { recursive: true });
-      writeFileSync(join(this.#nginxRoot, "inject", `__st_inj_${h.host}.html`), inj.html, "utf8");
+  /** Generate the final config, validate (`nginx -t`), spawn nginx and wait
+   *  until its dedicated loopback port is accepting connections. */
+  async start(spec: TunnelGatewaySpec): Promise<number> {
+    if (this.#child && this.#child.exitCode === null && (await this.ready())) {
+      return this.#port;
     }
-    // Login info button: the fab JS is written to a static file (map parameter
-    // length limits → external reference; see user-fab.ts).
-    // cfg: basic marker + authelia-style logoutUrl (basePath/logout; portal's
-    // whoami JSON carries its own logoutUrl, which overrides the static value).
-    if (h.loginInfoButton === true) {
-      mkdirSync(join(this.#nginxRoot, "fabjs"), { recursive: true });
-      const cfg: { logoutUrl?: string; basic?: boolean } = {};
-      if ((h.authMode ?? this.#authMode) === "basic") cfg.basic = true;
-      else if (h.basePath) cfg.logoutUrl = `${h.basePath}/logout`;
-      writeFileSync(join(this.#nginxRoot, "fabjs", "__st_fab__.js"), loginFabFile(cfg), "utf8");
-    }
-  }
-
-  /** Validate a public host BEFORE it reaches any file path or nginx config.
-   *  Hosts come from tunnel-edge URLs (external services) or the caller —
-   *  never trust them: `new URL(...).host` happily yields `evil;{}` etc., and
-   *  the host is interpolated into server_name / access_log / conf.d filenames.
-   *  Accept bare domains only (optionally with :port, port is stripped).
-   *  @returns the safe hostname (port stripped) or throws on invalid input. */
-  #sanitizeHost(host: string): string {
-    if (typeof host !== "string" || host.length === 0 || host.length > 253) {
-      throw new Error(`invalid host: ${JSON.stringify(host)}`);
-    }
-    // strip :port (bore-style URLs synthesize host:port); hostnameOnly also
-    // handles [ipv6]:port without mangling it (then rejected by the DNS
-    // regex below — server_name is domain-only by design).
-    const hostname = hostnameOnly(host);
-    // bare DNS label: letters/digits/dots/hyphens only, no leading/trailing
-    // dot or hyphen, no other punctuation (;{}'"\\/ whitespace all rejected)
-    if (!/^[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?$/.test(hostname) || hostname.includes("..")) {
-      throw new Error(`invalid host: ${JSON.stringify(host)}`);
-    }
-    return hostname.toLowerCase();
-  }
-
-  /** Register a host (with its auth backend) → write its conf.d file → restart. */
-  async registerHost(
-    host: string,
-    port: number,
-    auth?: { authPort?: number; basePath?: string; authMode?: GatewayAuthMode; htpasswdFile?: string; loginRedirect?: string; scheme?: "http" | "https"; setup?: GatewayHost["setup"]; bypassPaths?: string[]; site?: string; inject?: string | GatewayInject; loginInfoButton?: boolean; targetHost?: string; upstream?: UpstreamRequestOverride },
-  ): Promise<void> {
-    const safe = this.#sanitizeHost(host);
-    const inject = normalizeInject(auth?.inject);
+    const inject = normalizeInject(spec.inject);
     if (inject) {
-      // Capability probe (once, cached): a missing module fails right here in
-      // registerHost instead of letting writeConfig/nginx -t blow up the whole
-      // gateway. head needs sub_filter (present in standard builds); prepend needs
-      // the addition module (--with-http_addition_module, missing in some slim
-      // builds/nginx-core).
       const caps = await this.#probeInjectCaps();
       if (inject.position === "prepend") {
         if (!caps.addition) {
           throw new Error(
-            `inject prepend on host ${safe}: nginx is missing the addition module (add_before_body needs --with-http_addition_module) — switch to head mode (position: "head") or install the full nginx`,
+            `inject prepend on gateway ${this.#key}: nginx is missing the addition module (add_before_body needs --with-http_addition_module) — switch to head mode (position: "head") or install the full nginx`,
           );
         }
       } else if (!caps.sub) {
-        throw new Error(`inject on host ${safe}: nginx is missing the sub_filter module (ngx_http_sub_filter_module) — cannot inject; install the full nginx`);
+        throw new Error(`inject on gateway ${this.#key}: nginx is missing the sub_filter module (ngx_http_sub_filter_module) — cannot inject; install the full nginx`);
       }
     }
-    this.#hosts.set(safe, {
-      host: safe,
-      port,
-      targetHost: auth?.targetHost,
-      authPort: auth?.authPort,
-      basePath: auth?.basePath,
-      authMode: auth?.authMode ?? this.#authMode,
-      htpasswdFile: auth?.htpasswdFile ?? (this.#htpasswdFile || undefined),
-      loginRedirect: auth?.loginRedirect,
-      scheme: auth?.scheme,
-      setup: auth?.setup,
-      bypassPaths: auth?.bypassPaths,
-      site: auth?.site,
-      inject: inject ?? undefined,
-      loginInfoButton: auth?.loginInfoButton,
-      upstream: auth?.upstream,
-    });
-    mkdirSync(join(this.#nginxRoot, "conf.d"), { recursive: true });
-    this.#writeHostFile(this.#hosts.get(safe)!);
-    await this.#restart();
-  }
-
-  async unregisterHost(host: string): Promise<void> {
-    const safe = this.#sanitizeHost(host);
-    this.#hosts.delete(safe);
-    rmSync(join(this.#nginxRoot, "conf.d", `${safe}.conf`), { force: true });
-    // Clean up this host's injection files (static files written by prepend mode)
-    rmSync(join(this.#nginxRoot, "inject", `__st_inj_${safe}.html`), { force: true });
-    await this.#restart();
-  }
-
-  /** HARD restart nginx (kill + respawn) so the conf.d host files are read
-   *  fresh — `nginx -s reload` does NOT reliably pick up newly-added conf.d
-   *  files in this environment (host never served, fell to the 444 default).
-   *  A fresh start reads conf.d correctly. */
-  async #restart(): Promise<void> {
-    await this.writeConfig(); // regenerate main + host files + nginx -t
-    if (!this.#child || !alive(this.#child.pid ?? 0)) {
-      return; // nginx not running yet — start() will pick the config up
-    }
-    const bin = await this.resolveNginx();
-    const confPath = join(this.#nginxRoot, "nginx.conf");
-    // stop old master (SIGTERM, wait, SIGKILL)
-    const old = this.#child;
-    this.#child = null;
-    if (old.pid) {
-      if (process.platform === "win32") {
-        // master + workers in one go (see the note above)
-        try {
-          execFileSync("taskkill", ["/F", "/T", "/PID", String(old.pid)], { stdio: "ignore" });
-        } catch { /* already gone */ }
-        // wait for the port to be released before respawning
-        const dl = Date.now() + 3000;
-        while (Date.now() < dl && alive(old.pid)) await new Promise((r) => setTimeout(r, 50));
-      } else {
-        try { old.kill("SIGTERM"); } catch { /* already gone */ }
-        const dl = Date.now() + 1500;
-        while (Date.now() < dl && alive(old.pid)) await new Promise((r) => setTimeout(r, 50));
-        try { if (alive(old.pid)) old.kill("SIGKILL"); } catch { /* ignore */ }
-      }
-    }
-    // spawn fresh (same as start())
-    const child = spawn(bin, process.platform === "win32" ? ["-p", dirname(bin), "-c", confPath] : ["-c", confPath], {
-      env: { ...process.env, ...roleEnv("nginx") },
-      stdio: ["ignore", "ignore", "ignore"],
-    });
-    this.#child = child;
-    this.#opts.log?.(`nginx restart (${this.#hosts.size} hosts)`);
-    // Wait until the new master actually accepts connections: returning after a fixed
-    // delay raced the first requests (ECONNRESET right after registerHost).
-    const deadline = Date.now() + 5_000;
-    while (Date.now() < deadline && !(await tcpOpen(this.#port))) {
-      if (child.exitCode !== null) {
-        this.#child = null;
-        throw new Error(`nginx restart failed (exited ${child.exitCode})`);
-      }
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    if (!(await tcpOpen(this.#port))) {
-      this.#child = null;
-      throw new Error("nginx restart did not become ready");
-    }
-  }
-
-  /** Green start: pick port, write config, spawn nginx, register internal. */
-  async start(authMode?: GatewayAuthMode): Promise<number> {
-    if (authMode) this.#authMode = authMode;
-    if (this.#child && alive(this.#child.pid ?? 0) && (await tcpOpen(this.#port))) {
-      return this.#port;
-    }
-    if (!this.#port) this.#port = await pickFreePort();
+    if (!this.#port) this.#port = this.#opts.port || (await pickFreePort());
     rmSync(this.#pidFile, { force: true });
-    await this.writeConfig();
-    const bin = await this.resolveNginx();
+    mkdirSync(join(this.#nginxRoot, "logs"), { recursive: true });
+    mkdirSync(join(this.#nginxRoot, "empty"), { recursive: true });
+    mkdirSync(join(this.#nginxRoot, "conf.d"), { recursive: true });
+    for (const d of ["proxy_temp", "client_body_temp", "fastcgi_temp", "uwsgi_temp", "scgi_temp"]) {
+      mkdirSync(join(this.#nginxRoot, d), { recursive: true });
+    }
+    writeFileSync(join(this.#nginxRoot, "empty", "__st_auth__"), "", "utf8");
+
+    const specWithInject: TunnelGatewaySpec = { ...spec, inject: inject ?? undefined };
+    const hostBody = generateTunnelNginx(specWithInject, {
+      nginxPort: this.#port,
+      nginxRoot: this.#nginxRoot,
+      instanceKey: this.#key,
+      authPort: spec.authPort,
+      basePath: spec.basePath,
+      authMode: spec.authMode,
+      htpasswdFile: spec.htpasswdFile,
+    });
+    writeFileSync(join(this.#nginxRoot, "conf.d", "tunnel.conf"), slashPaths(hostBody), "utf8");
     const confPath = join(this.#nginxRoot, "nginx.conf");
+    writeFileSync(confPath, slashPaths(generateTunnelNginxMain(this.#nginxRoot)), "utf8");
+
+    // prepend mode: write the injected HTML to an nginx static file
+    if (inject?.position === "prepend") {
+      mkdirSync(join(this.#nginxRoot, "inject"), { recursive: true });
+      writeFileSync(join(this.#nginxRoot, "inject", `__st_inj_${this.#key}.html`), inject.html, "utf8");
+    }
+    // Login info button: fab JS static file (map parameter length limits)
+    if (specWithInject.loginInfoButton === true) {
+      mkdirSync(join(this.#nginxRoot, "fabjs"), { recursive: true });
+      const cfg: { logoutUrl?: string; basic?: boolean } = {};
+      if (specWithInject.authMode === "basic") cfg.basic = true;
+      else if (specWithInject.basePath) cfg.logoutUrl = `${specWithInject.basePath}/logout`;
+      writeFileSync(join(this.#nginxRoot, "fabjs", "__st_fab__.js"), loginFabFile(cfg), "utf8");
+    }
+
+    let bin: string;
+    try {
+      bin = await this.resolveNginx();
+      execFileSync(
+        bin,
+        process.platform === "win32" ? ["-p", dirname(bin), "-t", "-c", confPath] : ["-t", "-c", confPath],
+        { stdio: ["ignore", "ignore", "pipe"] },
+      );
+    } catch (err) {
+      const stderr = (err as { stderr?: Buffer })?.stderr;
+      const detail = stderr ? String(stderr).trim().slice(0, 400) : (err instanceof Error ? err.message : String(err));
+      rmSync(this.#nginxRoot, { recursive: true, force: true });
+      throw new Error(`nginx config validation failed for gateway ${this.#key}: ${detail}`);
+    }
+
     // stdio MUST be "ignore" (not pipes): with `daemon off` + pipe stdio the
     // nginx worker doesn't serve requests (Empty reply). nginx stderr goes to
     // its own error.log in the config.
+    let spawnErr: Error | null = null;
     const child = spawn(bin, process.platform === "win32" ? ["-p", dirname(bin), "-c", confPath] : ["-c", confPath], {
       env: { ...process.env, ...roleEnv("nginx") },
       stdio: ["ignore", "ignore", "ignore"],
     });
+    child.once("error", (e) => { spawnErr = e; });
     this.#child = child;
     this.#opts.registerPid?.("nginx", child.pid ?? 0);
-    this.#opts.registerInternal("nginx", this.#port);
-    this.#opts.log?.(`nginx gateway on 127.0.0.1:${this.#port}`);
-    await new Promise((r) => setTimeout(r, 200));
-    if (child.exitCode !== null) {
-      this.#child = null;
-      throw new Error(`nginx gateway exited during startup (${child.exitCode}) — port ${this.#port} likely in use`);
-    }
+    this.#opts.registerInternal(this.#role, this.#port);
+    this.#opts.log?.(`nginx isolated gateway (${this.#key}) on 127.0.0.1:${this.#port}`);
     const deadline = Date.now() + 5_000;
-    while (Date.now() < deadline && !(await tcpOpen(this.#port))) {
-      if (child.exitCode !== null) {
-        this.#child = null;
-        throw new Error(`nginx gateway exited during startup (${child.exitCode})`);
-      }
-      await new Promise((r) => setTimeout(r, 100));
+    let up = false;
+    while (Date.now() < deadline) {
+      if (spawnErr) break;
+      if (child.exitCode !== null) break;
+      if (await tcpOpen(this.#port)) { up = true; break; }
+      await new Promise((r) => setTimeout(r, 50));
     }
-    if (!(await tcpOpen(this.#port))) throw new Error("nginx gateway failed to start");
+    if (!up) {
+      this.#child = null;
+      try { child.kill("SIGKILL"); } catch { /* gone */ }
+      this.#opts.unregisterInternal(this.#role);
+      rmSync(this.#nginxRoot, { recursive: true, force: true });
+      const spawnFailure = spawnErr as Error | null;
+      if (spawnFailure) throw new Error(`nginx failed to spawn for gateway ${this.#key}: ${spawnFailure.message}`);
+      throw new Error(
+        child.exitCode !== null
+          ? `nginx gateway ${this.#key} exited during startup (${child.exitCode}) — port ${this.#port} likely in use`
+          : `nginx gateway ${this.#key} failed to start listening on 127.0.0.1:${this.#port}`,
+      );
+    }
     return this.#port;
   }
 
-  /** Stop nginx (config stays for next start). */
+  /** Stop nginx, unregister it and remove this instance's config/log dir. */
   async stop(): Promise<void> {
-    if (this.#child) {
-      try {
-        if (process.platform === "win32" && this.#child.pid) {
-          // master + workers (Windows workers keep the socket alive otherwise)
-          execFileSync("taskkill", ["/F", "/T", "/PID", String(this.#child.pid)], { stdio: "ignore" });
-        } else {
-          this.#child.kill("SIGTERM");
+    const child = this.#child;
+    this.#child = null;
+    if (child?.pid) {
+      if (process.platform === "win32") {
+        try { execFileSync("taskkill", ["/F", "/T", "/PID", String(child.pid)], { stdio: "ignore" }); } catch { /* gone */ }
+      } else {
+        try { child.kill("SIGTERM"); } catch { /* gone */ }
+        if (!(await waitForChildExit(child, 1_500))) {
+          try { child.kill("SIGKILL"); } catch { /* gone */ }
+          await waitForChildExit(child, 500);
         }
-      } catch {
-        // gone
       }
-      this.#child = null;
     } else if (existsSync(this.#pidFile)) {
       try {
         const pid = Number(readFileSync(this.#pidFile, "utf8").trim());
-        process.kill(pid, "SIGTERM");
-      } catch {
-        // gone
-      }
+        if (pid > 1) process.kill(pid, "SIGTERM");
+      } catch { /* gone */ }
     }
-    this.#opts.unregisterInternal("nginx");
+    this.#opts.unregisterInternal(this.#role);
     rmSync(this.#pidFile, { force: true });
+    rmSync(this.#nginxRoot, { recursive: true, force: true });
+    // drop the per-parent nginx-<pid> directory when this was the last instance
+    try { rmdirSync(dirname(this.#nginxRoot)); } catch { /* non-empty or already gone */ }
+  }
+}
+
+export interface TunnelGatewayRegistryOptions {
+  cacheDir: string;
+  registerInternal: (role: string, port: number) => void;
+  unregisterInternal: (role: string) => void;
+  registerPid?: (role: string, pid: number) => void;
+  log?: (line: string) => void;
+}
+
+/** Per-owner registry of isolated per-tunnel gateways: one entry per
+ *  expose/tunnel name. */
+export class TunnelGatewayRegistry {
+  #opts: TunnelGatewayRegistryOptions;
+  #items = new Map<string, TunnelGateway>();
+
+  constructor(opts: TunnelGatewayRegistryOptions) {
+    this.#opts = opts;
+  }
+
+  /** Start (or replace) the isolated gateway for `name`. */
+  async start(
+    name: string,
+    spec: TunnelGatewaySpec,
+    extra?: { nginxBin?: string; port?: number },
+  ): Promise<TunnelGateway> {
+    await this.stop(name);
+    const gw = new TunnelGateway({
+      cacheDir: this.#opts.cacheDir,
+      instanceKey: gatewayInstanceKey(name),
+      nginxBin: extra?.nginxBin,
+      port: extra?.port,
+      registerInternal: this.#opts.registerInternal,
+      unregisterInternal: this.#opts.unregisterInternal,
+      registerPid: this.#opts.registerPid,
+      log: this.#opts.log,
+    });
+    this.#items.set(name, gw);
+    try {
+      await gw.start(spec);
+    } catch (err) {
+      this.#items.delete(name);
+      await gw.stop().catch(() => {});
+      throw err;
+    }
+    return gw;
+  }
+
+  get(name: string): TunnelGateway | undefined {
+    return this.#items.get(name);
+  }
+
+  entries(): Array<{ name: string; gateway: TunnelGateway }> {
+    return [...this.#items.entries()].map(([name, gateway]) => ({ name, gateway }));
+  }
+
+  port(name: string): number | null {
+    const gw = this.#items.get(name);
+    return gw && gw.port > 0 ? gw.port : null;
+  }
+
+  logPaths(name: string): { access: string; error: string } | null {
+    const gw = this.#items.get(name);
+    return gw ? { access: gw.accessLog, error: gw.errorLog } : null;
+  }
+
+  async stop(name: string): Promise<void> {
+    const gw = this.#items.get(name);
+    if (!gw) return;
+    this.#items.delete(name);
+    await gw.stop().catch(() => {});
+  }
+
+  async stopAll(): Promise<void> {
+    for (const name of [...this.#items.keys()]) await this.stop(name);
   }
 }

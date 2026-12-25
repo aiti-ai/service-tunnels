@@ -5,7 +5,7 @@
  *
  * External dependencies: the nginx + oauth2-proxy binaries; skip via t.skip when either is missing (no downloads).
  * nginx detection goes through the library's own resolveNginx() (outside PATH it may also find /usr/sbin/nginx etc.).
- * All ports are random (GatewayController port: 0, pickFreePort), so parallel tests never conflict.
+ * All ports are random (isolated TunnelGateway on a pre-picked free port), so parallel tests never conflict.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -60,23 +60,24 @@ test("oauth2-proxy × nginx gateway: verification file/setup page unauthenticate
     return;
   }
 
-  const { GatewayController } = await import("../src/gateway.ts");
+  const { TunnelGateway, gatewayInstanceKey } = await import("../src/gateway.ts");
+  const { existsSync } = await import("node:fs");
+  const nginxBin = ["/usr/sbin/nginx", "/usr/local/sbin/nginx", "/opt/homebrew/sbin/nginx"].find(existsSync);
+  if (!nginxBin) {
+    t.skip("nginx not installed");
+    return;
+  }
   const TMP = mkdtempSync(join(tmpdir(), `st-o2g-`));
-  const gw = new GatewayController({
-    configDir: join(TMP, "config"),
+  const nginxPort = await pickFreePort();
+  const gw = new TunnelGateway({
     cacheDir: join(TMP, "cache"),
-    port: 0,
+    nginxBin,
+    port: nginxPort,
+    instanceKey: gatewayInstanceKey("oauth2-e2e"),
     registerInternal: () => {},
     unregisterInternal: () => {},
     log: () => {},
   });
-  // nginx may be outside PATH (e.g. /usr/sbin/nginx) — use the library's own resolution
-  try {
-    await gw.resolveNginx();
-  } catch {
-    t.skip("nginx not installed");
-    return;
-  }
 
   const idp = await startMockIdp();
   LOG("C", `mock IdP: ${idp.issuer} verification file ${idp.verificationPath} → ${idp.verificationContent}`);
@@ -104,9 +105,6 @@ test("oauth2-proxy × nginx gateway: verification file/setup page unauthenticate
   await new Promise((r) => app.listen(0, "127.0.0.1", r));
   const appPort = app.address().port;
 
-  await gw.start("oauth2-proxy");
-  const nginxPort = gw.port;
-
   // local host: connect to nginx on 127.0.0.1 directly (simulating the tunnel entry; loginRedirect uses http for local convenience)
   const HOST = "127.0.0.1";
   const setup = {
@@ -118,7 +116,8 @@ test("oauth2-proxy × nginx gateway: verification file/setup page unauthenticate
       `<p>Verification file: http://127.0.0.1:${nginxPort}${idp.verificationPath} → ${idp.verificationContent}</p>` +
       `<a href="/oauth2/start?rd=$arg_rd">Continue to sign in</a>`,
   };
-  await gw.registerHost(HOST, appPort, {
+  const startedPort = await gw.start({
+    port: appPort,
     authMode: "oauth2-proxy",
     authPort: sidecarPort,
     loginRedirect: `http://127.0.0.1:${nginxPort}/oauth2-setup?rd=$request_uri`,
@@ -126,6 +125,8 @@ test("oauth2-proxy × nginx gateway: verification file/setup page unauthenticate
     setup,
     bypassPaths: ["/health", "/metrics"],
   });
+  assert.equal(startedPort, nginxPort);
+
   t.after(async () => {
     await gw.stop().catch(() => {});
     app.close();

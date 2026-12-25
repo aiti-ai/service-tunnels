@@ -46,29 +46,30 @@ test("IP-direct: a Host without a port uses the actually reached transport port"
 test("oauth2-proxy setup page: English apostrophes are entity-escaped (nginx accepts it)", async () => {
   const i18n = await import("../src/i18n.ts");
   const { renderSetupHtml } = await import("../src/providers/oauth2-proxy.ts");
-  const { generateHostNginx, generateGatewayNginx } = await import("../src/gateway.ts");
+  const { generateTunnelNginx, generateTunnelNginxMain } = await import("../src/gateway.ts");
   const prev = i18n.getLang();
   i18n.setLang("en");
   try {
     const html = renderSetupHtml({ verification: [], clientId: "cid", issuer: "https://idp.example.com" });
     assert.ok(html.includes("'"), "the English catalog template contains an apostrophe");
-    const conf = generateHostNginx(
+    const conf = generateTunnelNginx(
       {
-        host: "demo.trycloudflare.com",
         port: 3000,
         authMode: "oauth2-proxy",
         authPort: 1234,
         setup: { verification: [], infoPath: "/oauth2-setup", infoHtmlTemplate: html },
       },
-      { nginxPort: 4180, nginxRoot: "/tmp/x" },
+      { nginxPort: 4180, nginxRoot: "/tmp/x", instanceKey: "oauth2-setup" },
     );
     assert.ok(!conf.includes("provider's"), "the raw apostrophe must not reach the nginx string");
     assert.ok(conf.includes("&#39;"), "apostrophes are entity-encoded");
 
-    // Unknown Host headers must never be served by the first registered app.
-    const gw = generateGatewayNginx({ nginxPort: 4180, nginxRoot: "/tmp/x", hosts: [{ host: "a.example.com", port: 3000 }] });
-    assert.match(gw, /listen 127\.0\.0\.1:4180 default_server;/);
-    assert.match(gw, /return 444;/);
+    // Isolated per-tunnel config: one catch-all server block per dedicated
+    // loopback port (no shared multi-host default server).
+    const main = generateTunnelNginxMain("/tmp/x/nginx");
+    assert.match(main, /include \/tmp\/x\/nginx\/conf\.d\/\*\.conf;/);
+    assert.match(main, /absolute_redirect off;/);
+    assert.equal(main.includes("default_server"), false, "no shared default server in an isolated gateway");
   } finally {
     i18n.setLang(prev);
   }

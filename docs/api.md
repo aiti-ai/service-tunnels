@@ -220,6 +220,7 @@ expose(port, opts?: {
   tunnelType?: string;                   // default "ngrok"
   tunnelName?: string;
   policy?: "one_factor" | "two_factor" | "deny";
+  readyTimeoutMs?: number;               // wait window for the local app port (default 5000; 0 = fail fast)
   nginxPort?: number;                    // 0 = random
   autheliaPort?: number;                 // 0 = random
   redisPort?: number;                    // 0 = random
@@ -228,11 +229,15 @@ expose(port, opts?: {
 }): Promise<{url, tunnel, provider, gateway: {nginx, authelia, redis}}>
 ```
 
-Flow (design.md §4.7): provider validate → Redis (when the provider needs a session
-store) → authelia green start (config generation / argon2 / validate / spawn) → nginx
-gateway (random port + default 444 server + hot reload) → tunnel pointed at the gateway
-port → wait for the public URL → `gateway.registerHost` + `authelia.registerHost`
-(dynamic registration + restart). All component ports are random and mutually known.
+Flow (design.md §4.7): local app port readiness wait (`readyTimeoutMs`, transient errors
+retried, fail-clear error on timeout) → port ownership check → provider validate →
+Redis (when the provider needs a session store) → authelia green start (config generation
+/ argon2 / validate / spawn) → **per-expose isolated nginx gateway** (dedicated loopback
+port, catch-all `server_name _`, config written once before the tunnel starts — no shared
+multi-host gateway, no reload/restart) → tunnel pointed at that dedicated port → wait for
+the public URL → provider-side `registerHost` only (portal policy / authelia dynamic
+registration; nginx is untouched). `gateway.nginx` is this expose's own nginx port;
+authelia/redis stay shared per site. All component ports are random and mutually known.
 
 `upstream` customizes what is sent to the real app port (default = full browser passthrough):
 
@@ -270,14 +275,14 @@ onRole(role, cb): () => void           // helper-port change events
 Helper ports the framework starts itself — excluded from `discoverPorts()`; callers may
 display or health-check them but must not proxy user traffic through them.
 
-## `st.gateway` — nginx + Authelia + Redis combo
+## nginx (isolated per expose)
 
-```ts
-start(opts?: {nginxPort?: number; autheliaPort?: number}): Promise<void>
-stop(): Promise<void>
-reload(): Promise<void>                  // nginx -s reload (after new server blocks)
-status(): Promise<GatewayStatus>
-```
+`GatewayController` / `generateGatewayNginx` were removed. Each HTTP(S) expose owns an
+isolated `TunnelGateway` (one nginx process + one dedicated loopback port + one config/log
+directory) created by the library/daemon and torn down with the expose. Exported building
+blocks: `TunnelGateway`, `TunnelGatewayRegistry`, `generateTunnelNginx`,
+`generateTunnelNginxMain`, `waitForLocalPort`, `detectProtocol`. There is no runtime
+reload/restart API.
 
 ## `st.expose` — one-shot public exposure
 
@@ -291,7 +296,7 @@ listExposes(): Promise<ExposeInfo[]>
 ## Events
 
 ```ts
-st.on("tunnel:start" | "tunnel:url" | "tunnel:stop" | "nginx:reload" |
+st.on("tunnel:start" | "tunnel:url" | "tunnel:stop" |
       "authelia:restart" | "auth:register", (e) => {});
 ```
 

@@ -36,10 +36,10 @@ function startBackend() {
 const NGINX_BIN = ["/usr/sbin/nginx", "/usr/local/sbin/nginx", "/opt/homebrew/sbin/nginx"].find(existsSync) ?? "nginx";
 
 test("login-fab: conf generation (fwd-auth portal — __st_auth__ proxy + fab injection concatenation)", async () => {
-  const { generateHostNginx } = await import("../src/gateway.ts");
-  const conf = generateHostNginx(
-    { host: "demo.trycloudflare.com", port: 5199, authMode: "forward-auth", authPort: 45775, basePath: "/portal-x", loginInfoButton: true },
-    { nginxPort: 4180, nginxRoot: "/tmp/x/nginx" },
+  const { generateTunnelNginx } = await import("../src/gateway.ts");
+  const conf = generateTunnelNginx(
+    { port: 5199, authMode: "forward-auth", authPort: 45775, basePath: "/portal-x", loginInfoButton: true },
+    { nginxPort: 4180, nginxRoot: "/tmp/x/nginx", instanceKey: "fab-portal" },
   );
   // whoami endpoint location
   assert.match(conf, /location = \/__st_auth__ \{/);
@@ -53,10 +53,10 @@ test("login-fab: conf generation (fwd-auth portal — __st_auth__ proxy + fab in
 });
 
 test("login-fab: conf generation (basic — empty file + $remote_user header)", async () => {
-  const { generateHostNginx } = await import("../src/gateway.ts");
-  const conf = generateHostNginx(
-    { host: "demo.loca.lt", port: 5199, authMode: "basic", htpasswdFile: "/tmp/h", loginInfoButton: true },
-    { nginxPort: 4180, nginxRoot: "/tmp/x/nginx" },
+  const { generateTunnelNginx } = await import("../src/gateway.ts");
+  const conf = generateTunnelNginx(
+    { port: 5199, authMode: "basic", htpasswdFile: "/tmp/h", loginInfoButton: true },
+    { nginxPort: 4180, nginxRoot: "/tmp/x/nginx", instanceKey: "fab-basic" },
   );
   assert.match(conf, /location = \/__st_auth__ \{/);
   assert.match(conf, /root \/tmp\/x\/nginx\/empty/);
@@ -67,25 +67,25 @@ test("login-fab: conf generation (basic — empty file + $remote_user header)", 
 });
 
 test("login-fab: token/none do not inject; nothing is injected when off", async () => {
-  const { generateHostNginx } = await import("../src/gateway.ts");
-  const token = generateHostNginx(
-    { host: "a.com", port: 1, authMode: "token", authPort: 2, basePath: "/t", loginInfoButton: true },
-    { nginxPort: 4180, nginxRoot: "/tmp/x/nginx" },
+  const { generateTunnelNginx } = await import("../src/gateway.ts");
+  const token = generateTunnelNginx(
+    { port: 1, authMode: "token", authPort: 2, basePath: "/t", loginInfoButton: true },
+    { nginxPort: 4180, nginxRoot: "/tmp/x/nginx", instanceKey: "fab-token" },
   );
   assert.ok(!token.includes("__st_fab__"), "token mode is ignored");
-  const off = generateHostNginx(
-    { host: "a.com", port: 1, authMode: "forward-auth", authPort: 2, basePath: "/portal" },
-    { nginxPort: 4180, nginxRoot: "/tmp/x/nginx" },
+  const off = generateTunnelNginx(
+    { port: 1, authMode: "forward-auth", authPort: 2, basePath: "/portal" },
+    { nginxPort: 4180, nginxRoot: "/tmp/x/nginx", instanceKey: "fab-off" },
   );
   assert.ok(!off.includes("__st_fab__"), "no injection when off");
   assert.ok(!off.includes("__st_auth__"), "the whoami endpoint is not generated either");
 });
 
 test("login-fab: coexists with a custom inject (custom first, fab after)", async () => {
-  const { generateHostNginx } = await import("../src/gateway.ts");
-  const conf = generateHostNginx(
-    { host: "a.com", port: 1, authMode: "forward-auth", authPort: 2, basePath: "/portal", loginInfoButton: true, inject: { html: "<script id=custom></script>", position: "head" } },
-    { nginxPort: 4180, nginxRoot: "/tmp/x/nginx" },
+  const { generateTunnelNginx } = await import("../src/gateway.ts");
+  const conf = generateTunnelNginx(
+    { port: 1, authMode: "forward-auth", authPort: 2, basePath: "/portal", loginInfoButton: true, inject: { html: "<script id=custom></script>", position: "head" } },
+    { nginxPort: 4180, nginxRoot: "/tmp/x/nginx", instanceKey: "fab-inject" },
   );
   // both injections are present (conf is an nginxQuote-escaped \xHH stream — look for escaped markers)
   const posFab = conf.indexOf("__st_fab__");
@@ -93,10 +93,10 @@ test("login-fab: coexists with a custom inject (custom first, fab after)", async
   // custom first: the nginxQuote'd map default value contains both, so the order check is relaxed to presence
 });
 
-// ── real nginx e2e (following the gateway-portal.test.mjs pattern: GatewayController + PortalAuthProvider direct) ─
+// ── real nginx e2e (TunnelGateway + PortalAuthProvider direct) ─
 test("login-fab e2e: portal injection → who JSON → logout clears the session (real nginx)", { timeout: 60_000, skip: !existsSync("/usr/sbin/nginx") && !existsSync("/usr/bin/nginx") }, async (t) => {
   const { PortalAuthProvider } = await import("../src/providers/portal.ts");
-  const { GatewayController } = await import("../src/gateway.ts");
+  const { TunnelGateway, gatewayInstanceKey } = await import("../src/gateway.ts");
   const { cacheDir, configDir } = tempDirs();
 
   const backendPort = await new Promise((resolve) => {
@@ -123,14 +123,20 @@ test("login-fab e2e: portal injection → who JSON → logout clears the session
   await portal.addUser("admin", "pw");
   await portal.start();
 
-  const gateway = new GatewayController({ configDir, cacheDir, port: 0, basePath: "/portal", registerInternal: () => {}, registerPid: () => {}, log: () => {} });
+  const gateway = new TunnelGateway({
+    cacheDir,
+    instanceKey: gatewayInstanceKey("fab-e2e"),
+    registerInternal: () => {},
+    unregisterInternal: () => {},
+    registerPid: () => {},
+    log: () => {},
+  });
   let gatewayPort = 0;
   t.after(async () => {
     try { await gateway.stop(); } catch {}
     try { await portal.stop(); } catch {}
   });
-  gatewayPort = await gateway.start();
-  await gateway.registerHost("fab.local.test", backendPort, { authPort: portal.port, basePath: "/portal", authMode: "forward-auth", loginInfoButton: true });
+  gatewayPort = await gateway.start({ port: backendPort, authPort: portal.port, basePath: "/portal", authMode: "forward-auth", loginInfoButton: true });
 
   const H = { Host: "fab.local.test" };
 
@@ -176,21 +182,21 @@ test("login-fab e2e: portal injection → who JSON → logout clears the session
 });
 
 test("gateway: IPv6 app upstream → nginx proxy_pass brackets targetHost", async () => {
-  const { generateHostNginx } = await import("../src/gateway.ts");
-  const conf = generateHostNginx(
-    { host: "demo.trycloudflare.com", port: 5199, targetHost: "::1", authMode: "none" },
-    { nginxPort: 4180, nginxRoot: "/tmp/x/nginx" },
+  const { generateTunnelNginx } = await import("../src/gateway.ts");
+  const conf = generateTunnelNginx(
+    { port: 5199, targetHost: "::1", authMode: "none" },
+    { nginxPort: 4180, nginxRoot: "/tmp/x/nginx", instanceKey: "ipv6" },
   );
   assert.match(conf, /proxy_pass http:\/\/\[::1\]:5199/, "location / proxy_pass brackets IPv6 upstream");
-  const withBypass = generateHostNginx(
-    { host: "demo.trycloudflare.com", port: 5199, targetHost: "::1", authMode: "none", bypassPaths: ["/health"] },
-    { nginxPort: 4180, nginxRoot: "/tmp/x/nginx" },
+  const withBypass = generateTunnelNginx(
+    { port: 5199, targetHost: "::1", authMode: "none", bypassPaths: ["/health"] },
+    { nginxPort: 4180, nginxRoot: "/tmp/x/nginx", instanceKey: "ipv6-bypass" },
   );
   assert.match(withBypass, /proxy_pass http:\/\/\[::1\]:5199/, "bypass location also brackets IPv6 upstream");
   // default stays IPv4 loopback (no regression)
-  const v4 = generateHostNginx(
-    { host: "demo.trycloudflare.com", port: 5199, authMode: "none" },
-    { nginxPort: 4180, nginxRoot: "/tmp/x/nginx" },
+  const v4 = generateTunnelNginx(
+    { port: 5199, authMode: "none" },
+    { nginxPort: 4180, nginxRoot: "/tmp/x/nginx", instanceKey: "ipv4" },
   );
   assert.match(v4, /proxy_pass http:\/\/127\.0\.0\.1:5199/, "default targetHost stays 127.0.0.1");
 });

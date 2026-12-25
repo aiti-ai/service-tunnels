@@ -212,7 +212,7 @@ cacheDir/
 └── daemon.sock            daemon IPC 的 Unix socket（Windows 走 TCP + 每实例密钥）
 ```
 
-生成物按需重写；nginx `-t` 通过后才 `-s reload`。Authelia 的
+每个 expose 的隔离 nginx 配置在启动前一次生成并通过 `nginx -t` 校验，运行期不 reload/restart。Authelia 的
 动态文件（`config-tunnels.yml`）承载 `session.cookies`（已登记域名）与
 `access_control`（按域名类别的 `domain_regex`）；静态 `configuration.yml` 刻意不写这两个
 section（跨文件不 merge，后加载者整体覆盖）。

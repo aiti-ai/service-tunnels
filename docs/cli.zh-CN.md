@@ -273,15 +273,10 @@ service-tunnels tools path authelia
 `SERVICE_TUNNELS_ALLOW_DOWNLOAD=0`）彻底关闭第 4 步。镜像在 `service-tunnels.json` 的 `toolMirrors`
 配置——见 [mirrors.md](mirrors.md)。
 
-## gateway —— 认证基础设施（nginx + Authelia + Redis）
+## gateway —— 认证基础设施（每 expose 独立 nginx + 共享 Authelia/Redis）
 
-```
-service-tunnels gateway start [--nginx-port 4180] [--authelia-port 9091]
-service-tunnels gateway stop
-service-tunnels gateway status [--json]
-service-tunnels gateway reload            # nginx -s reload（新增 server 块后）
-```
-
+每个 HTTP(S) expose 在启动隧道前都会起一个独立的隔离 nginx 网关；没有共享网关、reload 或重启命令。
+`expose` 另支持 `--ready-timeout <ms>`（本地 app 端口就绪等待窗口，默认 5000ms）。
 框架托管的 nginx/authelia/redis 端口出现在 `internal list`，不进 `discover`。
 
 ## site —— 认证域

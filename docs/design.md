@@ -52,7 +52,7 @@
    │  库模式：进程内      │  discovery.ts  进程树 BFS + 角色标记排除    │
    │  CLI 模式：daemon   │  proxy.ts      Node http 泛域名反代         │
    │  ── IPC socket ───▶ │  tunnels/*     ngrok frpc ssh cloudflared  │
-   │                     │  gateway.ts    nginx 配置生成 + 启停/热重载 │
+   │                     │  gateway.ts    每 expose 独立 nginx 配置生成 + 启停 │
    │                     │  authelia.ts   绿色启动 + 动态登记 + 重启    │
    │                     │  redis.ts      绿色 redis 启停              │
    │                     │  internal.ts   辅助进程端口注册表（排除发现）│
@@ -113,16 +113,21 @@
   沿用宿主应用中验证过的 web-auth 逻辑）；只代理 `127.0.0.1`（代码写死）。
 - 无认证/无隧道时这是唯一的暴露路径，适合局域网开发。
 
-### 4.3 gateway.ts —— nginx 网关（认证模式的本地反代）
+### 4.3 gateway.ts —— 每 tunnel 独立 nginx 网关（认证模式的本地反代）
 
-- 每"暴露组"生成一份 nginx 配置：**多域名 Host 路由**（每个公网域名一个
-  `server_name` 块：`location /` 反代到对应测试端口 + `auth_request` 保护，
-  `location /authelia/` 反代到本地 Authelia base path）。
-- 新域名 = 追加 server 块 + `nginx -t` 预校验 → `nginx -s reload`（毫秒级热重载，
-  不丢连接）；配置写坏自动回滚上一份。
+- **1 个 HTTP(S) tunnel/expose = 1 个独立 nginx 实例 + 1 个独立 loopback 端口 + 1 份配置/日志目录**
+  （`cacheDir/tmp/nginx-<ownerPid>/<instanceKey>/`，`TunnelGateway` / `TunnelGatewayRegistry`）。
+- 配置在 tunnel 启动前**一次生成定稿**：单 `server` 块 catch-all（`server_name _`，
+  公网 host 作为运行时变量，不需要预先知道），`absolute_redirect off` + 相对 Location 登录跳转；
+  auth（forward-auth/basic/token/oauth2-proxy/none）、inject、upstream override 复用原生成逻辑。
+- **无运行期 reload / restart / registerHost**：不存在共享多域名 nginx，也没有 `GatewayController`。
+- 本地连接容忍：`client_header_timeout 7d` + 按 tunnel 类型配置 `keepalive_timeout`
+  （localtunnel 用 `0`，每响应 `Connection: close` 让其客户端干净地轮换 agent socket），
+  避免预连/空闲本地 leg 被 nginx 关闭；app 重启只造成该次请求 5xx，nginx/tunnel 不重启。
 - nginx 二进制：PATH 检测 → 无则下载官方 linux 包到 `cache/bin`（Windows 用
   官方 zip；macOS 提示 brew）。
-- 守护进程模型：nginx master 由本包 spawn，退出时清理。
+- 生命周期：nginx master 由本包 spawn，随 expose 启动/停止/失败回滚/`stopAll`/shutdown 清理，
+  退出由 guardian/cleanup 兜底。
 
 ### 4.4 authelia.ts —— 绿色启动 + 动态登记
 
@@ -191,19 +196,19 @@
 
 ### 4.7 auth 编排（expose 模式，provider 化）
 
-`service-tunnels expose <port> [--tunnel ngrok] [--auth [<provider>]]` 一键流程：
+`service-tunnels expose <port> [--tunnel ngrok] [--auth [<provider>]] [--ready-timeout <ms>]` 一键流程：
 
 ```
-1. discovery 确认 <port> 在发现缓存（否则拒绝）
-2. 分配本地随机端口；生成/追加 nginx server 块（server_name 占位）→ nginx -s reload
-3. spawn 隧道进程 → 解析公网主机名
-4. 用主机名回填 nginx server_name → reload
-5. Authelia 动态登记：重写 config-tunnels.yml（cookie domain + domain_regex 规则）
-   → config validate → 重启 Authelia（**随机域名同样适用**：每次拿到新主机名走
-   同一流程认领；固定前缀/固定域名则首次登记后隧道重启无需再重启 Authelia）
-6. 状态写入 state.json；输出公网 URL（弹窗/CLI 打印）
-7. stop <port|name>：杀隧道进程 → 移除 nginx server 块 reload → 移除 cookie 登记
-   （若域名固定可保留）
+1. 本地 app 端口就绪等待（readyTimeoutMs，默认 5000ms；瞬态错误窗口内重试，超时报错，
+   不启动任何 provider/nginx/tunnel）
+2. 发现/端口归属校验（端口起来后验证 owner；--force 跳过）
+3. auth provider prepare/start/validate（provider 与 Redis 按 site 共享）
+4. 为该 expose 生成并启动独立 nginx 实例（catch-all、配置定稿）→ 等监听就绪
+5. spawn 隧道进程（target = 本 expose 专属 nginx 端口）→ 解析公网主机名
+6. public host 校验后仅做 provider 侧登记（portal policy / authelia config-tunnels.yml）
+   ── 不再改 nginx 配置、无 reload/restart
+7. 状态写入 state.json；输出公网 URL（弹窗/CLI 打印）
+8. stop <port|name>：停隧道 → 停该 expose 专属 nginx → 清理实例目录 / provider 登记
 ```
 
 ### 4.8 tools.ts —— 工具解析与自动下载
@@ -360,12 +365,11 @@ interface AuthProvider {
 
 ```
 共享基础设施（各 1 个，常驻）：
-  nginx   127.0.0.1:4180    多域名 Host 路由；location /authelia/ → Authelia
   Authelia 127.0.0.1:9091   base path /authelia；session.cookies 动态登记
-  Redis   127.0.0.1:<随机>  AOF 落盘，会话跨重启不丢
+  Redis    127.0.0.1:<随机>  AOF 落盘，会话跨重启不丢
 
-每域名（隧道多进程，按需启停）：
-  ngrok / frpc / ssh / cloudflared / lt 进程 ×1 → nginx 4180（纯透传）
+每 expose/域名（隔离，按需启停）：
+  ngrok / frpc / ssh / cloudflared / lt 进程 ×1 → 专属 nginx 实例（随机 loopback 端口）→ app
 ```
 
 - **域名机制**（调研核实，实现必须遵守）：
@@ -425,15 +429,11 @@ await st.tunnels.add({ name, type, target });
 await st.tunnels.start("ngrok-web");
 await st.tunnels.stop("ngrok-web");
 const status = await st.tunnels.list();       // { name, running, pid, url }
-// 网关（nginx+authelia+redis）
-await st.gateway.start(); await st.gateway.reload();
-// 认证登记
-await st.auth.register(host); await st.auth.unregister(host);
-// 一键暴露
-const url = await st.expose({ port, tunnel: "ngrok", auth: true });
+// 一键暴露（内部自动为该 expose 起独立 nginx，隧道就绪前配置已定稿）
+const url = await st.expose({ port, tunnel: "ngrok", auth: true, readyTimeoutMs: 5000 });
 await st.expose.stop(port);
 
-st.on("tunnel", (e) => console.log(e));       // 事件：tunnel/url/nginx/authelia 状态变化
+st.on("tunnel", (e) => console.log(e));       // 事件：tunnel/url/authelia 等状态变化
 await st.shutdown();                          // 清理全部子进程
 ```
 

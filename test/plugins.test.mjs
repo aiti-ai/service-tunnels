@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtempSync, rmSync, writeFileSync, chmodSync, mkdirSync, readFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync, chmodSync, mkdirSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -109,7 +109,6 @@ test("loadProviderPlugins loads ESM factories from configDir/providers", async (
 
 test("basic provider: htpasswd generation + nginx auth_basic config", { timeout: 30_000 }, async () => {
   const { BasicAuthProvider } = await loadBasic();
-  const { generateGatewayNginx } = await loadGateway();
   const { configDir, cacheDir, base } = tempDirs();
   try {
     const p = new BasicAuthProvider(providerCtx(configDir, cacheDir), {
@@ -123,12 +122,11 @@ test("basic provider: htpasswd generation + nginx auth_basic config", { timeout:
     // not a plaintext password
     assert.equal(htpasswd.includes("pw123"), false);
 
-    // nginx config in basic mode has auth_basic and NO auth_request (in the
-    // per-host conf.d file — generateHostNginx)
-    const { generateHostNginx } = await loadGateway();
-    const host = generateHostNginx(
-      { host: "demo.ngrok-free.app", port: 5173, authMode: "basic", htpasswdFile: join(cacheDir, "tmp", "basic", "htpasswd") },
-      { nginxPort: 4100, nginxRoot: join(cacheDir, "tmp", "nginx") },
+    // nginx config in basic mode has auth_basic and NO auth_request
+    const { generateTunnelNginx } = await loadGateway();
+    const host = generateTunnelNginx(
+      { port: 5173, authMode: "basic", htpasswdFile: join(cacheDir, "tmp", "basic", "htpasswd") },
+      { nginxPort: 4100, nginxRoot: join(cacheDir, "tmp", "nginx"), instanceKey: "basic-test" },
     );
     // the basic realm now carries the site (990f4ae: tunnel-domain realms carry it too, "service-tunnels default")
     assert.match(host, /auth_basic "service-tunnels( [a-z0-9-]+)?"/);
@@ -136,9 +134,9 @@ test("basic provider: htpasswd generation + nginx auth_basic config", { timeout:
     assert.equal(host.includes("auth_request"), false, "basic mode must not use auth_request");
 
     // default (forward-auth) mode still has auth_request
-    const host2 = generateHostNginx(
-      { host: "demo.ngrok-free.app", port: 5173, authMode: "forward-auth", authPort: 9091, basePath: "/authelia" },
-      { nginxPort: 4100, nginxRoot: join(cacheDir, "tmp", "nginx") },
+    const host2 = generateTunnelNginx(
+      { port: 5173, authMode: "forward-auth", authPort: 9091, basePath: "/authelia" },
+      { nginxPort: 4100, nginxRoot: join(cacheDir, "tmp", "nginx"), instanceKey: "fwd-test" },
     );
     assert.match(host2, /auth_request \/authelia\/api\/authz\/auth-request/);
   } finally {
@@ -170,6 +168,7 @@ test("expose --auth basic end-to-end with real nginx", { timeout: 40_000 }, asyn
   }
 
   const { configDir, cacheDir, base } = tempDirs();
+  let gatewaysRef;
   try {
     // a fake app server on a random port
     const app = httpServer((_req, res) => res.end("app-ok"));
@@ -185,6 +184,14 @@ test("expose --auth basic end-to-end with real nginx", { timeout: 40_000 }, asyn
 
     const tm = new TunnelManager({ cacheDir, resolveTool: async () => fake, log: (l) => console.error("[tm]", l) });
     const internal = new InternalRegistry();
+    const { TunnelGatewayRegistry } = await import("../src/gateway.ts");
+    const gateways = new TunnelGatewayRegistry({
+      cacheDir,
+      registerInternal: (role, p) => internal.register(role, { port: p, pid: 0, process: "nginx", cmdline: "nginx", addresses: ["127.0.0.1"] }),
+      unregisterInternal: (role) => internal.unregister(role),
+      log: (l) => console.error("[test]", l),
+    });
+    gatewaysRef = gateways;
     console.error("[test] before expose");
     const res = await expose(appPort, {
       port: appPort,
@@ -198,6 +205,7 @@ test("expose --auth basic end-to-end with real nginx", { timeout: 40_000 }, asyn
       resolveTool: async (name) => name === "authelia" ? "/usr/bin/authelia" : fake,
       internal,
       tunnels: tm,
+      gateways,
       log: (l) => console.error("[test]", l),
     });
     console.error("[test] after expose, tunnel:", JSON.stringify(tm.get("expose-" + appPort)));
@@ -206,18 +214,21 @@ test("expose --auth basic end-to-end with real nginx", { timeout: 40_000 }, asyn
     assert.ok(nginxPort > 0);
     assert.equal(res.url, "https://demo-basic.trycloudflare.com");
 
-    // the gateway config carries auth_basic for this host — inline in the
-    // main nginx.conf (single-config mode, per-ppid folder).
+    // the isolated per-expose gateway config carries auth_basic and uses the catch-all server
     const { readdirSync } = await import("node:fs");
-    const nginxDir = readdirSync(join(cacheDir, "tmp")).find((n) => /^nginx-\d+$/.test(n));
-    assert.ok(nginxDir, "per-ppid nginx dir exists");
-    const hostConf = readFileSync(join(cacheDir, "tmp", nginxDir, "conf.d", "demo-basic.trycloudflare.com.conf"), "utf8");
+    const parent = readdirSync(join(cacheDir, "tmp")).find((n) => /^nginx-\d+$/.test(n));
+    assert.ok(parent, "per-ppid nginx dir exists");
+    const inst = readdirSync(join(cacheDir, "tmp", parent)).find((n) => existsSync(join(cacheDir, "tmp", parent, n, "conf.d", "tunnel.conf")));
+    assert.ok(inst, "per-expose nginx instance dir exists");
+    const instRoot = join(cacheDir, "tmp", parent, inst);
+    const hostConf = readFileSync(join(instRoot, "conf.d", "tunnel.conf"), "utf8");
     assert.match(hostConf, /auth_basic "service-tunnels( [a-z0-9-]+)?"/);
-    assert.match(hostConf, /server_name demo-basic/);
-    const mainConf = readFileSync(join(cacheDir, "tmp", nginxDir, "nginx.conf"), "utf8");
+    assert.match(hostConf, /server_name _;/);
+    assert.equal(hostConf.includes("demo-basic"), false, "no public host literal in the isolated config");
+    const mainConf = readFileSync(join(instRoot, "nginx.conf"), "utf8");
     assert.match(mainConf, /include .*conf\.d\/\*\.conf;/);
     // and nginx -t still validates it
-    execFileSync(nginxBin, ["-t", "-c", join(cacheDir, "tmp", nginxDir, "nginx.conf")], { stdio: "ignore" });
+    execFileSync(nginxBin, ["-t", "-c", join(instRoot, "nginx.conf")], { stdio: "ignore" });
 
     // HTTP round trip (guarded: some CI sandboxes hang http to our nginx)
     const requestWithTimeout = (authorization) =>
@@ -255,27 +266,7 @@ test("expose --auth basic end-to-end with real nginx", { timeout: 40_000 }, asyn
     await tm.stopAll();
     app.close();
   } finally {
-    // expose() spawns the gateway nginx as OUR child (no st instance /
-    // guardian to reap it) — stop it by pid file, else every run leaks an
-    // orphaned nginx master that lingers after the test process exits.
-    try {
-      const { readdirSync } = await import("node:fs");
-      const { join } = await import("node:path");
-      const tmp = join(cacheDir, "tmp");
-      for (const d of readdirSync(tmp)) {
-        const m = /^nginx-(\d+)$/.exec(d);
-        if (!m) continue;
-        const pidFile = join(tmp, d, "nginx.pid");
-        try {
-          const pid = Number(readFileSync(pidFile, "utf8").trim());
-          if (pid > 0) process.kill(pid, "SIGTERM");
-        } catch {
-          // already gone
-        }
-      }
-    } catch {
-      // tmp dir already cleaned — nothing to stop
-    }
+    await gatewaysRef?.stopAll().catch(() => {});
     rmSync(base, { recursive: true, force: true });
   }
 });

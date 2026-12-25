@@ -146,11 +146,12 @@ test("token provider: spawned probe server validates Bearer over HTTP (nginx aut
 });
 
 test("token gateway mode: nginx config has auth_request → /token-authz/auth, no @auth_redirect, WWW-Authenticate", async () => {
-  const { generateHostNginx } = await import("../src/gateway.ts");
-  const host = generateHostNginx(
-    { host: "api.ngrok-free.app", port: 5173, authMode: "token", authPort: 4181, site: "default" },
-    { nginxPort: 8080, nginxRoot: "/tmp/st-gw" },
+  const { generateTunnelNginx } = await import("../src/gateway.ts");
+  const host = generateTunnelNginx(
+    { port: 5173, authMode: "token", authPort: 4181, site: "default" },
+    { nginxPort: 8080, nginxRoot: "/tmp/st-gw", instanceKey: "api-token" },
   );
+  assert.match(host, /server_name _;/);
   assert.match(host, /auth_request \/token-authz\/auth;/);
   assert.match(host, /location = \/token-authz\/auth/);
   assert.match(host, /proxy_pass http:\/\/127\.0\.0\.1:4181\/token-authz\/auth/);

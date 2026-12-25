@@ -6,8 +6,8 @@
  *   - the upgrade assistant's plugin ctx normalizes a logger object, the manual
  *     plugin implements (name, spec), the status page escapes quotes and only
  *     links http(s) sources, and the exit is injectable
- *   - nginx always has a default 444 server placed before the host include, and
- *     `nginx -t` accepts the generated config incl. a quoted setup template
+ *   - isolated per-tunnel nginx config is catch-all (server_name _), path-relative
+ *     redirects and `nginx -t` accepts it incl. a quoted setup template
  */
 import assert from "node:assert/strict";
 import test, { before, after } from "node:test";
@@ -79,27 +79,29 @@ test("upgrade status page escapes quotes and only links http(s) sources", () => 
   assert.match(orch, /typeof deps\.exit === "function"/, "assistant exit is injectable");
 });
 
-test("nginx: default 444 server precedes the host include and nginx -t accepts the config", async (t) => {
-  const { generateGatewayNginx, generateHostNginx } = await import("../../src/gateway.ts");
+test("nginx: isolated catch-all config (relative redirects, quoted setup) passes nginx -t", async (t) => {
+  const { generateTunnelNginx, generateTunnelNginxMain } = await import("../../src/gateway.ts");
   const root = mkdtempSync(join(tmpdir(), "st-sec-nginx-"));
   try {
     for (const d of ["", "conf.d", "logs", "proxy_temp", "client_body_temp", "fastcgi_temp", "uwsgi_temp", "scgi_temp"]) mkdirSync(join(root, d), { recursive: true });
     const nginxPort = 18080;
-    const hostConf = generateHostNginx(
+    const hostConf = generateTunnelNginx(
       {
-        host: "demo.example.com", port: app.port, authMode: "forward-auth", authPort: 18081, basePath: "/authelia",
-        scheme: "http", loginRedirect: "https://$host/authelia/?rd=https://$host$request_uri",
+        port: app.port, authMode: "forward-auth", authPort: 18081, basePath: "/authelia",
+        scheme: "http", loginRedirect: "https://$http_host/authelia/?rd=$request_uri",
         setup: { verification: [{ path: "/.well-known/x.txt", content: "ok" }], infoPath: "/oauth2-setup",
           infoHtmlTemplate: `<div>It's "quoted" \\ back</div>` },
       },
-      { nginxPort, nginxRoot: root, authPort: 18081, basePath: "/authelia", authMode: "forward-auth" },
+      { nginxPort, nginxRoot: root, instanceKey: "security-test", authPort: 18081, basePath: "/authelia", authMode: "forward-auth" },
     );
-    writeFileSync(join(root, "conf.d/demo.example.com.conf"), hostConf);
-    const main = generateGatewayNginx({ nginxPort, hosts: [{ host: "demo.example.com", port: app.port }], nginxRoot: root });
+    assert.match(hostConf, /server_name _;/);
+    assert.match(hostConf, /return 302 \/authelia\/\?rd=\$request_uri;/);
+    assert.equal(hostConf.includes("demo.example.com"), false);
+    writeFileSync(join(root, "conf.d/tunnel.conf"), hostConf);
+    const main = generateTunnelNginxMain(root);
     writeFileSync(join(root, "nginx.conf"), main);
-    assert.match(main, /default_server;/);
-    assert.match(main, /return 444;/);
-    assert.ok(main.indexOf("default_server;") < main.indexOf("include "), "the default server is declared before the include");
+    assert.match(main, /include .*conf\.d\/\*\.conf;/);
+    assert.match(main, /absolute_redirect off;/);
 
     const bin = ["nginx", "/usr/sbin/nginx"].find((p) => spawnSync(p, ["-v"], { encoding: "utf8" }).status === 0);
     if (!bin) { t.diagnostic("nginx not installed — config generation asserted, `nginx -t` skipped"); return; }

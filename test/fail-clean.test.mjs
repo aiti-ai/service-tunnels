@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtempSync, rmSync, readdirSync, existsSync } from "node:fs";
+import { mkdtempSync, rmSync, readdirSync, existsSync, mkdirSync, writeFileSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:http";
 
 /** TODO-1 (fail-clean): atomic expose — a failure fully cleans up per-expose components;
- *  shared singletons (nginx/redis) are not cleared. */
+ *  shared singletons (redis/provider) are not cleared; isolated per-expose gateways clean up. */
 
 test("TODO-1: ssh provider tunnel failure → the backing domain created this time is rolled back", { timeout: 60_000 }, async () => {
   if (process.platform === "win32") return; // needs a real ngrok download (win32 zip source 404); covered on Linux
@@ -58,13 +58,20 @@ test("TODO-1: ssh provider expose stop → backing domain cleanup (domains not c
   }
 });
 
-test("TODO-1: daemon-shared nginx singleton — consecutive exposes do not accumulate nginx", { timeout: 90_000 }, async () => {
+test("per-expose isolated nginx — consecutive exposes each get their own instance, stopAll cleans them", { timeout: 90_000 }, async () => {
   if (process.platform === "win32") return; // needs a real nginx; covered on Linux
   const { startDaemon, stopDaemon, requestDaemon } = await import("../src/daemon.ts");
   const base = mkdtempSync(join(tmpdir(), "st-fc3-"));
   const cacheDir = join(base, "cache");
   try {
-    const started = startDaemon(cacheDir);
+    // fake cloudflared printing a URL (so the tunnel actually starts; a failed
+    // tunnel now rolls back its isolated gateway — fail-clean behavior)
+    const fakeBin = join(base, "bin");
+    mkdirSync(fakeBin, { recursive: true });
+    const fakeCloudflared = join(fakeBin, "cloudflared");
+    writeFileSync(fakeCloudflared, "#!/bin/sh\necho 'https://fake-'$$'.trycloudflare.com'\nsleep 60\n", "utf8");
+    chmodSync(fakeCloudflared, 0o755);
+    const started = startDaemon(cacheDir, { env: { SERVICE_TUNNELS_TOOLPATHS: JSON.stringify({ cloudflared: fakeCloudflared }) } });
     assert.ok(started.pid > 0);
     for (let i = 0; i < 60; i++) {
       await new Promise((r) => setTimeout(r, 150));
@@ -78,18 +85,24 @@ test("TODO-1: daemon-shared nginx singleton — consecutive exposes do not accum
       await new Promise((res) => srv.listen(0, "127.0.0.1", res));
       apps.push(srv);
       const port = srv.address().port;
-      // http auth-none → through the shared nginx gateway; whether the tunnel (cloudflared) succeeds does not affect the assertion
+      // http auth-none → its own isolated nginx gateway; whether the tunnel (cloudflared) succeeds does not affect the assertion
       await requestDaemon(cacheDir, "expose", { port, auth: false, protocol: "http", tunnelType: "cloudflared", force: true }, 60_000);
     }
-    // shared singleton → only one nginx-* root directory (previously per-expose accumulated)
+    // one isolated instance dir per expose (nested under nginx-<parentPid>/<instanceKey>)
     const tmp = join(cacheDir, "tmp");
-    const nginxDirs = existsSync(tmp) ? readdirSync(tmp).filter((n) => n.startsWith("nginx-")) : [];
-    assert.ok(nginxDirs.length <= 1, `daemon shares the nginx singleton (got ${nginxDirs.length} nginx-* dirs)`);
+    const roots = existsSync(tmp) ? readdirSync(tmp).filter((n) => /^nginx-\d+$/.test(n)) : [];
+    const instDirs = roots.flatMap((r) =>
+      readdirSync(join(tmp, r)).filter((k) => existsSync(join(tmp, r, k, "conf.d", "tunnel.conf"))),
+    );
+    assert.equal(instDirs.length, 2, `one nginx instance per expose (got ${instDirs.length})`);
 
-    // stop everything → the shared singleton stays (not cleared), but tunnels are cleared
+    // stopAll tears down every per-expose gateway (config dirs removed, no shared singleton survives)
     await requestDaemon(cacheDir, "expose.stopAll", undefined, 10_000);
-    const still = existsSync(tmp) ? readdirSync(tmp).filter((n) => n.startsWith("nginx-")) : [];
-    assert.ok(still.length <= 1, "the nginx singleton survives stopAll (not cleared)");
+    const rootsAfter = existsSync(tmp) ? readdirSync(tmp).filter((n) => /^nginx-\d+$/.test(n)) : [];
+    const instAfter = rootsAfter.flatMap((r) =>
+      readdirSync(join(tmp, r)).filter((k) => existsSync(join(tmp, r, k, "conf.d", "tunnel.conf"))),
+    );
+    assert.equal(instAfter.length, 0, "all per-expose nginx instances stopped and removed on stopAll");
     for (const srv of apps) await new Promise((res) => srv.close(res));
   } finally {
     await stopDaemon(cacheDir);

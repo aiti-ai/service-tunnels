@@ -61,11 +61,12 @@ function gzipNavGet(port, host, path) {
 const NGNIX_BIN = ["/usr/sbin/nginx", "/usr/local/sbin/nginx", "/opt/homebrew/sbin/nginx"].find(existsSync) ?? "nginx";
 
 test("gateway inject: config generation (head via sub_filter, prepend via add_before_body)", async () => {
-  const { generateHostNginx } = await import("../src/gateway.ts");
+  const { generateTunnelNginx } = await import("../src/gateway.ts");
   // head mode: map (inject only for Sec-Fetch-Mode navigation) + sub_filter (the replacement is a variable)
-  const head = generateHostNginx(
-    { host: "demo.ngrok-free.app", port: 5173, authMode: "basic", htpasswdFile: "/tmp/h", inject: { html: `<script src="x.js"></script>`, position: "head" } },
-    { nginxPort: 4180, nginxRoot: "/tmp/x/nginx" },
+  const defaults = { nginxPort: 4180, nginxRoot: "/tmp/x/nginx", instanceKey: "demo" };
+  const head = generateTunnelNginx(
+    { port: 5173, authMode: "basic", htpasswdFile: "/tmp/h", inject: { html: `<script src="x.js"></script>`, position: "head" } },
+    defaults,
   );
   assert.match(head, /map \$http_sec_fetch_mode\$http_x_requested_with \$st_injh_[0-9a-f]{16} \{/);
   assert.match(head, /cors '<\/head>';/); // XHR/fetch → identity (no injection)
@@ -82,28 +83,28 @@ test("gateway inject: config generation (head via sub_filter, prepend via add_be
   assert.ok(head.indexOf("sub_filter") > head.indexOf("location /"), "sub_filter lives inside location /");
 
   // prepend mode: add_before_body + an internal location (map switches to an empty response)
-  const prep = generateHostNginx(
-    { host: "demo.ngrok-free.app", port: 5173, authMode: "none", inject: { html: "<script>prepend()</script>", position: "prepend" } },
-    { nginxPort: 4180, nginxRoot: "/tmp/x/nginx" },
+  const prep = generateTunnelNginx(
+    { port: 5173, authMode: "none", inject: { html: "<script>prepend()</script>", position: "prepend" } },
+    defaults,
   );
-  assert.match(prep, /add_before_body \/__st_inj_demo\.ngrok-free\.app\.html;/);
-  assert.match(prep, /location = \/__st_inj_demo\.ngrok-free\.app\.html \{/);
-  assert.match(prep, /if \(\$st_injp_[0-9a-f]{16} = "1"\) \{ rewrite \^ \/__st_empty_demo\.ngrok-free\.app\.html last; \}/);
+  assert.match(prep, /add_before_body \/__st_inj_demo\.html;/);
+  assert.match(prep, /location = \/__st_inj_demo\.html \{/);
+  assert.match(prep, /if \(\$st_injp_[0-9a-f]{16} = "1"\) \{ rewrite \^ \/__st_empty_demo\.html last; \}/);
   assert.equal(prep.includes("$http_x_requested_with) { rewrite"), false, "x-requested-with folded into the map key");
   assert.match(prep, /return 200 '';/); // the empty response (no injection) comes from the internal location
   assert.equal(prep.includes("sub_filter"), false, "prepend mode must not use sub_filter");
   assert.match(prep, /gzip on;/); // prepend mode re-compresses too (addition → … → gzip chain order)
   // string shorthand → head mode
-  const str = generateHostNginx(
-    { host: "a.example.com", port: 5173, inject: "<b>hi</b>" },
-    { nginxPort: 4180, nginxRoot: "/tmp/x/nginx" },
+  const str = generateTunnelNginx(
+    { port: 5173, inject: "<b>hi</b>" },
+    defaults,
   );
   assert.match(str, /sub_filter '<\/head>' '\$st_injh_[0-9a-f]{16}';/);
 
   // bypass allowlist locations get injection too (every directly requested page is injected)
-  const bypass = generateHostNginx(
-    { host: "b.example.com", port: 5173, authMode: "none", bypassPaths: ["/health", "/app"], inject: "<b>hi</b>" },
-    { nginxPort: 4180, nginxRoot: "/tmp/x/nginx" },
+  const bypass = generateTunnelNginx(
+    { port: 5173, authMode: "none", bypassPaths: ["/health", "/app"], inject: "<b>hi</b>" },
+    defaults,
   );
   const subCount = (bypass.match(/sub_filter '<\/head>'/g) ?? []).length;
   assert.equal(subCount, 3, "location / + 2 bypass locations each carry sub_filter (all direct pages inject)");
@@ -111,15 +112,15 @@ test("gateway inject: config generation (head via sub_filter, prepend via add_be
   assert.equal(gzipCount, 3, "gzip recompression follows every injected location");
 
   // recompress: false → recompression off (streaming flush preferred); no inject → compression untouched
-  const noRecomp = generateHostNginx(
-    { host: "c.example.com", port: 5173, authMode: "none", inject: { html: "<b>x</b>", recompress: false } },
-    { nginxPort: 4180, nginxRoot: "/tmp/x/nginx" },
+  const noRecomp = generateTunnelNginx(
+    { port: 5173, authMode: "none", inject: { html: "<b>x</b>", recompress: false } },
+    defaults,
   );
   assert.equal(noRecomp.includes("gzip on;"), false, "recompress:false disables re-gzip");
   assert.match(noRecomp, /proxy_set_header Accept-Encoding "";/, "strip still required (sub_filter needs identity)");
-  const noInject = generateHostNginx(
-    { host: "d.example.com", port: 5173, authMode: "none" },
-    { nginxPort: 4180, nginxRoot: "/tmp/x/nginx" },
+  const noInject = generateTunnelNginx(
+    { port: 5173, authMode: "none" },
+    defaults,
   );
   assert.equal(noInject.includes("gzip"), false, "non-inject host: compression passes through untouched");
 });
@@ -129,17 +130,16 @@ test("gateway inject: real nginx e2e — injects only into text/html main naviga
     t.skip("nginx not installed");
     return;
   }
-  const { GatewayController } = await import("../src/gateway.ts");
+  const { TunnelGateway, gatewayInstanceKey } = await import("../src/gateway.ts");
   const { cacheDir, configDir, base } = tempDirs();
   const backend = await startBackend();
-  const gateway = new GatewayController({
-    configDir, cacheDir, nginxBin: NGNIX_BIN, port: 0,
+  const gateway = new TunnelGateway({
+    cacheDir, nginxBin: NGNIX_BIN, instanceKey: gatewayInstanceKey("inject-head"),
     registerInternal: () => {}, unregisterInternal: () => {}, registerPid: () => {}, log: () => {},
   });
   const inject = { html: `<script>window.__INJECTED__ = true</script>`, position: "head" };
   try {
-    const gwPort = await gateway.start("none");
-    await gateway.registerHost("demo.inject.test", backend.port, { authMode: "none", inject, bypassPaths: ["/public"] });
+    const gwPort = await gateway.start({ port: backend.port, authMode: "none", inject, bypassPaths: ["/public"] });
     const host = { host: "127.0.0.1", port: gwPort, headers: { Host: "demo.inject.test" } };
 
     // 1) main navigation (Sec-Fetch-Mode: navigate) → injected
@@ -200,17 +200,16 @@ test("gateway inject: prepend e2e — add_before_body injects only into main nav
     t.skip("nginx not installed");
     return;
   }
-  const { GatewayController } = await import("../src/gateway.ts");
+  const { TunnelGateway, gatewayInstanceKey } = await import("../src/gateway.ts");
   const { cacheDir, configDir, base } = tempDirs();
   const backend = await startBackend();
-  const gateway = new GatewayController({
-    configDir, cacheDir, nginxBin: NGNIX_BIN, port: 0,
+  const gateway = new TunnelGateway({
+    cacheDir, nginxBin: NGNIX_BIN, instanceKey: gatewayInstanceKey("inject-prepend"),
     registerInternal: () => {}, unregisterInternal: () => {}, registerPid: () => {}, log: () => {},
   });
   const inject = { html: `<script>window.__PREPEND__=1</script>`, position: "prepend" };
   try {
-    const gwPort = await gateway.start("none");
-    await gateway.registerHost("demo.inject.test", backend.port, { authMode: "none", inject });
+    const gwPort = await gateway.start({ port: backend.port, authMode: "none", inject });
     const host = { host: "127.0.0.1", port: gwPort, headers: { Host: "demo.inject.test" } };
 
     // 1) main navigation → injected at the start of the response (before the doctype)

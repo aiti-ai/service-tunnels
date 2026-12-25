@@ -32,7 +32,7 @@ test("nginx gateway + portal provider: 302→login→cookie→200 (real nginx)",
   }
 
   const { PortalAuthProvider } = await import("../src/providers/portal.ts");
-  const { GatewayController } = await import("../src/gateway.ts");
+  const { TunnelGateway, gatewayInstanceKey } = await import("../src/gateway.ts");
   const { cacheDir, configDir, base } = tempDirs();
 
   // fake backend app on a random port
@@ -63,10 +63,9 @@ test("nginx gateway + portal provider: 302→login→cookie→200 (real nginx)",
   await portal.addUser("admin", "pw");
   await portal.start();
 
-  const gateway = new GatewayController({
-    configDir, cacheDir,
-    port: 0,
-    basePath: "/portal",
+  const gateway = new TunnelGateway({
+    cacheDir,
+    instanceKey: gatewayInstanceKey("portal-e2e"),
     registerInternal: () => {},
     unregisterInternal: () => {},
     registerPid: () => {},
@@ -74,8 +73,7 @@ test("nginx gateway + portal provider: 302→login→cookie→200 (real nginx)",
   });
   let gatewayPort = 0;
   try {
-    gatewayPort = await gateway.start();
-    await gateway.registerHost("demo.local.test", backendPort, { authPort: portal.port, basePath: "/portal", authMode: "forward-auth" });
+    gatewayPort = await gateway.start({ port: backendPort, authPort: portal.port, basePath: "/portal", authMode: "forward-auth" });
 
   // 1) unauthenticated → 401 via auth_request
   const unauth = await httpReq({
@@ -85,16 +83,17 @@ test("nginx gateway + portal provider: 302→login→cookie→200 (real nginx)",
   assert.equal(unauth.status, 302);
   assert.match(String(unauth.headers["location"] || ""), /\/portal\/login/, "302 redirects to the login page");
 
-  // 1b) tunnels with a random port such as bore/ssh: Host carries the port → the 302 must keep it
-  // (the old implementation dropped the port from $host and hardcoded https, so browsers hit https://host and errored)
+  // 1b) tunnels with a random port such as bore/ssh: Host carries the port. The isolated
+  // gateway emits a path-relative Location (absolute_redirect off), so the browser resolves
+  // it against the original http(s)://host:port without nginx knowing the public host.
   const tunnelHost = await httpReq({
     host: "127.0.0.1", port: gatewayPort,
     path: "/dev", headers: { Host: "demo.local.test:34567" },
   });
   assert.equal(tunnelHost.status, 302);
   const loc = String(tunnelHost.headers["location"] || "");
-  assert.match(loc, /\/portal\/login/, "302 redirects to the login page");
-  assert.ok(loc.includes("demo.local.test:34567"), "redirect preserves the tunnel port: " + loc);
+  assert.match(loc, /^\/portal\/login/, "302 redirect is path-relative: " + loc);
+  assert.ok(new URL(loc, "https://demo.local.test:34567/dev").href.includes("demo.local.test:34567"), "resolved against the public URL it preserves host/port");
 
   // 2) login through the nginx portal location → cookie
   const loginBody = new URLSearchParams({ username: "admin", password: "pw", next: "/" }).toString();

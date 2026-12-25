@@ -247,12 +247,21 @@ export function findOnPathAll(def: ToolDef): string | null {
   return null;
 }
 
-/** Cache location for a downloaded tool. Windows binaries carry .exe. */
+/** Cache location for a downloaded tool. Windows binaries carry .exe; npm
+ *  tools are linked to a `.cmd` forwarder (see ensureNpmTool) — without that
+ *  suffix in the probe the cache lookup missed the wrapper and every resolve
+ *  re-ran `npm install`. */
 function downloadedPath(cacheDir: string, name: string): string {
   const base = join(cacheDir, "bin");
   const plain = join(base, name);
   const exe = join(base, `${name}.exe`);
-  if (process.platform === "win32") return existsSync(plain) ? plain : exe;
+  if (process.platform === "win32") {
+    if (existsSync(plain)) return plain;
+    if (existsSync(exe)) return exe;
+    const cmd = join(base, `${name}.cmd`);
+    if (existsSync(cmd)) return cmd;
+    return exe;
+  }
   return plain;
 }
 

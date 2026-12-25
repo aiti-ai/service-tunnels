@@ -154,8 +154,8 @@ test("upstream: response fixes can be disabled individually", async () => {
 });
 
 async function hostNginx(host) {
-  const { generateHostNginx } = await import("../src/gateway.ts");
-  return generateHostNginx(host, { nginxPort: 18080, nginxRoot: "/tmp/st-test" });
+  const { generateTunnelNginx } = await import("../src/gateway.ts");
+  return generateTunnelNginx(host, { nginxPort: 18080, nginxRoot: "/tmp/st-test", instanceKey: "upstream-test" });
 }
 
 test("gateway: no upstream override keeps the historical header block", async () => {
@@ -267,7 +267,7 @@ function httpReq({ port, path, headers }) {
 }
 
 test("gateway e2e: upstream Host/header/rewrite + Location mapping (real nginx)", { timeout: 60_000, skip: !existsSync("/usr/sbin/nginx") && !existsSync("/usr/bin/nginx") }, async (t) => {
-  const { GatewayController } = await import("../src/gateway.ts");
+  const { TunnelGateway, gatewayInstanceKey } = await import("../src/gateway.ts");
   const base = mkdtempSync(join(tmpdir(), "st-upstream-nginx-"));
   const seen = {};
   const app = createServer((req, res) => {
@@ -283,10 +283,9 @@ test("gateway e2e: upstream Host/header/rewrite + Location mapping (real nginx)"
     res.end("ok");
   });
   const appPort = await new Promise((resolve) => app.listen(0, "127.0.0.1", () => resolve(app.address().port)));
-  const gateway = new GatewayController({
-    configDir: join(base, "conf"),
+  const gateway = new TunnelGateway({
     cacheDir: join(base, "cache"),
-    port: 0,
+    instanceKey: gatewayInstanceKey("upstream-e2e"),
     registerInternal: () => {},
     unregisterInternal: () => {},
     registerPid: () => {},
@@ -296,8 +295,8 @@ test("gateway e2e: upstream Host/header/rewrite + Location mapping (real nginx)"
     try { await gateway.stop(); } catch { /* best effort */ }
     await new Promise((resolve) => app.close(resolve));
   });
-  const gatewayPort = await gateway.start();
-  await gateway.registerHost("upstream.local.test", appPort, {
+  const gatewayPort = await gateway.start({
+    port: appPort,
     authMode: "none",
     upstream: {
       host: "app.internal:8080",

@@ -292,7 +292,7 @@ shell、无选项注入）；authelia 每次重启前 `config validate`（畸形
 | basePath 消毒 | `src/expose.ts` `sanitizeBasePath` |
 | baseDomain 正则 | `src/cli.ts` `parseCliConfigValue` |
 | site 名正则 + 保留字 | `src/sites.ts` `validateSiteName` |
-| 隧道 URL host 拒绝（nginx 注册前） | `src/expose.ts` `gateway.registerHost` |
+| 隧道 URL host 拒绝（provider 登记前） | `src/expose.ts` `sanitizePublicHost` + `provider.registerHost` |
 | prototype pollution 防护 | `src/expose.ts` `unflattenParams` |
 | 工具下载 URL http(s) 前缀校验 | `src/cli.ts` `parseCliConfigValue`(toolMirrors) |
 | 下载原子性 | `src/tools.ts` `downloadTo` |

@@ -10,7 +10,6 @@ import {
   type ServiceHostMatch,
 } from "./proxy.ts";
 import type { AuthRegistry } from "./auth-registry.ts";
-import type { GatewayController } from "./gateway.ts";
 import type { AuthPolicy, AuthProvider } from "./auth-provider.ts";
 import type { UpstreamRequestOverride } from "./upstream.ts";
 
@@ -110,8 +109,6 @@ export interface ProxyManagerOptions {
   verifyInternalProcess?: (remoteAddress: string | undefined) => boolean;
   /** Auth provider registry (lazy provider starts). */
   registry?: AuthRegistry;
-  /** Shared nginx gateway (basic backends); created lazily when omitted. */
-  gateway?: GatewayController;
   /** Register the proxy transport port as a framework helper (discovery exclusion). */
   registerInternal?: (role: string, port: number) => void;
   /** Unregister the internal role on stop() (avoid stale registry entries when
@@ -163,16 +160,15 @@ export class ProxyManager {
   /** All base domains (primary first): config/CLI + env. Host only. */
   #baseDomains: string[] = [];
   #bindings = new Map<string, ProxyBinding>(); // key `${port}:${label}`
-  /** Vhosts already registered with their provider/gateway (avoid re-register).
+  /** Vhosts already registered with their auth provider (avoid re-register).
    *  Key `${port}:${label}:${vhost}` — one binding may serve multiple hosts
-   *  (default localhost + base domain), each needs its own provider/gateway
-   *  registration (authelia cookie domains are per host). */
+   *  (default localhost + base domain), each needs its own provider
+   *  registration (authelia cookie domains are per host). Basic/token are
+   *  verified in-process by the decision API; no nginx gateway is involved. */
   #registered = new Set<string>();
-  #gateway: GatewayController | null;
 
   constructor(opts: ProxyManagerOptions = {}) {
     this.#opts = opts;
-    this.#gateway = opts.gateway ?? null;
     const { host, port } = splitHostPort(opts.baseDomain);
     this.#baseDomain = host;
     this.#basePort = port;
@@ -523,26 +519,14 @@ export class ProxyManager {
     const key = `${port}:${label}:${vhost}`;
     try {
       const provider = await this.#ensureProvider(binding);
-      // basic: provider self-description (nginx auth_basic, no forward-auth probe)
+      // basic: verified in-process by the decision API (verifyHtpasswd); no nginx involved
       if ((provider.gatewayMode ?? "forward-auth") === "basic") {
-        const gw = await this.#ensureGateway();
         const htpasswd = (provider as unknown as { htpasswdFile?: string }).htpasswdFile;
-        if (!this.#registered.has(key)) {
-          await gw.registerHost(vhost, binding.port, { authMode: "basic", htpasswdFile: htpasswd, scheme: "http", site: binding.site, ...(binding.upstream ? { upstream: binding.upstream } : {}) });
-          this.#registered.add(key);
-        }
-        return { basicGatewayPort: gw.port, htpasswdFile: htpasswd, serviceBasePath: binding.serviceBasePath, targetHost: binding.targetHost, upstream: binding.upstream };
+        return { basicAuth: true, htpasswdFile: htpasswd, serviceBasePath: binding.serviceBasePath, targetHost: binding.targetHost, upstream: binding.upstream };
       }
-      // token: provider self-description (nginx auth_request → Bearer probe; the decision API
-      // verifies in-process, see proxy.ts gateBackend)
+      // token: verified in-process by the decision API (verifyBearerToken); no nginx involved
       if ((provider.gatewayMode ?? "forward-auth") === "token") {
-        const gw = await this.#ensureGateway();
-        const authPort = (provider as unknown as { port?: number }).port ?? 0;
         const tokensFile = (provider as unknown as { tokensFile?: string }).tokensFile;
-        if (!this.#registered.has(key)) {
-          await gw.registerHost(vhost, binding.port, { authMode: "token", authPort, scheme: "http", site: binding.site, ...(binding.upstream ? { upstream: binding.upstream } : {}) });
-          this.#registered.add(key);
-        }
         return { tokenFile: tokensFile, serviceBasePath: binding.serviceBasePath, targetHost: binding.targetHost, upstream: binding.upstream };
       }
       if (!this.#registered.has(key)) {
@@ -601,33 +585,6 @@ export class ProxyManager {
       await provider.start();
     }
     return provider;
-  }
-
-  /** Shared nginx gateway for basic backends (created lazily when absent). */
-  async #ensureGateway(): Promise<GatewayController> {
-    if (this.#gateway) {
-      if (!(await gatewayReady(this.#gateway))) await this.#gateway.start("basic");
-      return this.#gateway;
-    }
-    const { GatewayController } = await import("./gateway.ts");
-    const gw = new GatewayController({
-      configDir: "", // unused by gateway internals beyond logs/nginxRoot
-      cacheDir: (this.#opts as { cacheDir?: string }).cacheDir ?? "/tmp",
-      registerInternal: this.#opts.registerInternal ?? (() => {}),
-      unregisterInternal: () => {},
-      log: this.#opts.log ?? (() => {}),
-    });
-    this.#gateway = gw;
-    await gw.start("basic");
-    return gw;
-  }
-}
-
-async function gatewayReady(gw: GatewayController): Promise<boolean> {
-  try {
-    return await gw.ready();
-  } catch {
-    return false;
   }
 }
 

@@ -215,6 +215,7 @@ expose(port, opts?: {
   tunnelType?: string;                   // 缺省 "ngrok"
   tunnelName?: string;
   policy?: "one_factor" | "two_factor" | "deny";
+  readyTimeoutMs?: number;               // 本地 app 端口就绪等待窗口（默认 5000ms；0 = 立即失败）
   nginxPort?: number;                    // 0 = 随机
   autheliaPort?: number;                 // 0 = 随机
   redisPort?: number;                    // 0 = 随机
@@ -223,10 +224,12 @@ expose(port, opts?: {
 }): Promise<{url, tunnel, provider, gateway: {nginx, authelia, redis}}>
 ```
 
-流程（design.md §4.7）：provider 校验 → 需要会话存储时启 Redis → authelia 绿色启动
-（配置生成 / argon2 / 校验 / spawn）→ nginx 网关（随机端口 + 默认 444 server + 热重载）
-→ 隧道指向网关端口 → 等公网 URL → `gateway.registerHost` + `authelia.registerHost`
-（动态登记 + 重启）。所有组件端口随机且内部互知。
+流程（design.md §4.7）：本地 app 端口就绪等待（`readyTimeoutMs`，瞬态错误窗口内重试，超时明确报错）
+→ 端口归属校验 → provider 校验 → 需要会话存储时启 Redis → authelia 绿色启动（配置生成 /
+argon2 / 校验 / spawn）→ **该 expose 专属隔离 nginx**（独立 loopback 端口、catch-all
+`server_name _`、配置在隧道启动前一次定稿 — 无共享多域名网关，无 reload/restart）→ 隧道指向
+该专属端口 → 等公网 URL → 仅做 provider 侧 `registerHost`（portal policy / authelia 动态登记，
+不再动 nginx）。`gateway.nginx` 为该 expose 自己的 nginx 端口；authelia/redis 仍按 site 共享。
 
 `upstream` 定制发往真实端口的请求（缺省 = 完整透传浏览器语义）：
 
@@ -263,14 +266,12 @@ onRole(role, cb): () => void           // 辅助进程端口变化事件
 框架自启的端口不进入 `discoverPorts()`；调用方可据此展示/健康检查，但不得把
 它们当作用户服务来代理。
 
-## `st.gateway` —— nginx + Authelia + Redis 组合
+## nginx（每 expose 隔离）
 
-```ts
-start(opts?: {nginxPort?: number; autheliaPort?: number}): Promise<void>
-stop(): Promise<void>
-reload(): Promise<void>                  // nginx -s reload（新 server 块后）
-status(): Promise<GatewayStatus>
-```
+已删除共享 `GatewayController` / `generateGatewayNginx`。每个 HTTP(S) expose 拥有独立的
+`TunnelGateway`（一个 nginx 进程 + 独立 loopback 端口 + 独立配置/日志目录），随 expose 创建与销毁。
+导出构件：`TunnelGateway`、`TunnelGatewayRegistry`、`generateTunnelNginx`、
+`generateTunnelNginxMain`、`waitForLocalPort`、`detectProtocol`。没有运行期 reload/restart API。
 
 ## `st.expose` —— 一键公网暴露
 
@@ -284,7 +285,7 @@ listExposes(): Promise<ExposeInfo[]>
 ## 事件
 
 ```ts
-st.on("tunnel:start" | "tunnel:url" | "tunnel:stop" | "nginx:reload" |
+st.on("tunnel:start" | "tunnel:url" | "tunnel:stop" |
       "authelia:restart" | "auth:register", (e) => {});
 ```
 

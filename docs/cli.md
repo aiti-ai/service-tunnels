@@ -308,17 +308,12 @@ false` (or `SERVICE_TUNNELS_ALLOW_DOWNLOAD=0`) disables step 4 entirely. Mirrors
 public Gitee mirror set are configured in `service-tunnels.json` `toolMirrors` — see
 [mirrors.md](mirrors.md).
 
-## gateway — auth infrastructure (nginx + Authelia + Redis)
+## gateway — auth infrastructure (per-expose nginx + shared Authelia/Redis)
 
-```
-service-tunnels gateway start [--nginx-port 4180] [--authelia-port 9091]
-service-tunnels gateway stop
-service-tunnels gateway status [--json]
-service-tunnels gateway reload            # nginx -s reload (after new server blocks)
-```
-
-Framework-managed nginx/authelia/redis helper ports appear under `internal list`, not
-`discover`.
+Each HTTP(S) expose starts its own isolated nginx gateway before its tunnel; there is no
+shared gateway, reload, or restart command. `expose` also accepts `--ready-timeout <ms>`
+(default 5000) for the local app port wait window. Framework-managed nginx/authelia/redis
+helper ports appear under `internal list`, not `discover`.
 
 ## site — auth realms
 

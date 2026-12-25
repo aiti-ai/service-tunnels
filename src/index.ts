@@ -49,7 +49,7 @@ import { readRegistryConfig, writeRegistryConfig, registerTunnel, registerPortma
 import { readTunnelConfigs, writeTunnelConfigs } from "./tunnels-config.ts";
 import { expose as exposeFlow, listIpv6Transports, stopIpv6Transport, type ExposeOptions, type ExposeResult, sweepIpv6Firewall } from "./expose.ts";
 import { probePortmap as portmapProbe, listPortmaps, stopPortmap, type PortmapProbe } from "./portmap/index.ts";
-import { GatewayController, type GatewayInject } from "./gateway.ts";
+import { TunnelGatewayRegistry, type GatewayInject } from "./gateway.ts";
 import { RedisController } from "./redis.ts";
 import { AutheliaProvider } from "./authelia.ts";
 import { AuthRegistry, loadProviderPlugins, authProviderSchemas, authProviderMetas, AUTH_SCHEMAS_VERSION } from "./auth-registry.ts";
@@ -93,7 +93,21 @@ export {
 export type { Lang, Resources } from "./i18n.ts";
 export type { AuthProvider, ProviderContext, AuthPolicy, AuthProviderCapabilities, AuthUser, AuthToken, UserManager, TokenManager } from "./auth-provider.ts";
 export { AutheliaProvider } from "./authelia.ts";
-export { GatewayController, generateGatewayNginx, detectProtocol, normalizeInject, nginxQuote, type GatewayInject } from "./gateway.ts";
+export {
+  TunnelGateway,
+  TunnelGatewayRegistry,
+  generateTunnelNginx,
+  generateTunnelNginxMain,
+  detectProtocol,
+  normalizeInject,
+  nginxQuote,
+  sanitizePublicHost,
+  gatewayInstanceKey,
+  waitForLocalPort,
+  type GatewayInject,
+  type GatewayAuthMode,
+  type TunnelGatewaySpec,
+} from "./gateway.ts";
 export { ProxyManager } from "./proxy-manager.ts";
 export type { ProxyBinding, ProxyManagerStatus, ProxyManagerOptions } from "./proxy-manager.ts";
 export { RedisController } from "./redis.ts";
@@ -742,15 +756,15 @@ export function createServiceTunnels(opts: ServiceTunnelsOptions = {}): ServiceT
   for (const cfg of readTunnelConfigs(dirs.configDir)) tm.add(cfg);
   tm.hydrate(readState(cachePaths(dirs.cacheDir).stateFile).tunnels);
 
-  // Shared singletons — ONE nginx gateway + ONE redis for ALL exposes, so
-  // repeated expose() calls reuse them instead of spawning a fresh nginx/
-  // redis each time (which leaked processes and confused discovery). Both
-  // register their port in `internal` so discovery excludes them.
-  const gateway = new GatewayController({
-    configDir: dirs.configDir,
+  // Per-expose isolated nginx gateways (one instance per expose/tunnel) +
+  // shared redis singleton. Both register their ports in `internal` so
+  // discovery excludes framework helpers.
+  const gateways = new TunnelGatewayRegistry({
     cacheDir: dirs.cacheDir,
-    port: 0,
-    registerInternal: (role, p) => internal.register(role, { port: p, pid: 0, process: role, cmdline: role, addresses: ["127.0.0.1"] }),
+    registerInternal: (role, p) => {
+      const nginx = role.startsWith("nginx");
+      internal.register(role, { port: p, pid: 0, process: nginx ? "nginx" : role, cmdline: nginx ? "nginx" : role, addresses: ["127.0.0.1"] });
+    },
     unregisterInternal: (role) => internal.unregister(role),
     registerPid,
     log: () => {},
@@ -806,7 +820,6 @@ export function createServiceTunnels(opts: ServiceTunnelsOptions = {}): ServiceT
     basePath: (opts.deployBasePath ?? "").replace(/\/+$/, ""),
     serviceBasePath: opts.serviceBasePath,
     registry: authRegistry,
-    gateway,
     getSites: () => readSites(dirs.configDir),
     // IP:port direct access (the external entry point of mode portmap) — only hits enrolled open bindings;
     // enrollment (D4) and auth apply as usual, so the security surface does not grow.
@@ -908,7 +921,7 @@ const r = await exposeFlow(port, { ...o, inject: effInject, allowAuthNone: effAl
   internal,
   tunnels: tm,
   auth: authRegistry,
-  gateway,
+  gateways,
   proxy,
   redis,
   registerPid,
@@ -1000,15 +1013,9 @@ exposes.set(r.tunnel || `proxy:${port}:${r.label ?? ""}`, {
   // provider + url), for display. Not persisted across restarts.
   const exposes = new Map<string, { port: number; mode?: string; tunnelName?: string; tunnelType?: string; provider?: string; loginUrl?: string; protocol?: string; host?: string; site?: string; label?: string; localUrl?: string; baseUrl?: string; domainUrl?: string; portmap?: { backend: string; gateway: string; externalIp: string; externalPort: number; internalPort: number; leaseSeconds: number }; ipv6?: { address: string; transportPort: number; addresses: string[] }; upstream?: UpstreamRequestOverride; ddns?: { profile?: string; actions: Array<{ type: string; name: string; value: string; ok: boolean; error?: string }> }; startedAt?: number }>();
 
-  /** Unregister the gateway host an expose registered (so stopping one expose
-   *  doesn't leave a stale nginx server block — localhost:PORT hosts would
-   *  otherwise collide with the next expose since nginx server_name ignores
-   *  the port part). */
+  /** Stop the per-expose isolated nginx gateway attached to an expose/tunnel. */
   const unregisterExposeHost = async (name: string): Promise<void> => {
-    const ex = exposes.get(name);
-    if (ex?.host) {
-      try { await gateway.unregisterHost(ex.host); } catch { /* best effort */ }
-    }
+    try { await gateways.stop(name); } catch { /* best effort */ }
   };
 
   return {
@@ -1604,7 +1611,7 @@ exposes.set(r.tunnel || `proxy:${port}:${r.label ?? ""}`, {
     shutdown: async () => {
       await tm.stopAll();
       try { await authRegistry.stopAll(); } catch {}
-      try { await gateway.stop(); } catch {}
+      try { await gateways.stopAll(); } catch {}
       try { await redis.stop(); } catch {}
       try { await proxy.stop(); } catch {}
       try { internalRing.stop(); } catch {}
@@ -1619,8 +1626,7 @@ exposes.set(r.tunnel || `proxy:${port}:${r.label ?? ""}`, {
     exposes: () =>
       [...exposes.entries()].map(([name, m]) => {
         const tun = m.tunnelName ? tm.get(m.tunnelName) : null;
-        const host = tun?.url ? new URL(tun.url).host : null;
-        const logs = host ? gateway.logPaths(host) : null;
+        const logs = m.tunnelName ? gateways.logPaths(m.tunnelName) : null;
         return {
           name,
           port: m.port,

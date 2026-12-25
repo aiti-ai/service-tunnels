@@ -222,7 +222,7 @@ cacheDir/
 └── daemon.sock            Unix socket for daemon IPC (TCP + per-instance secret on Windows)
 ```
 
-Generated artifacts are rewritten on demand; `nginx -t` must pass before `-s reload`.
+Each expose's isolated nginx config is generated once and validated with `nginx -t` before nginx/tunnel start; there is no runtime reload/restart.
 Authelia's dynamic file (`config-tunnels.yml`) carries `session.cookies` (registered
 domains) and `access_control` (`domain_regex` per domain class); the static
 `configuration.yml` deliberately omits both sections (they are not merged across files).

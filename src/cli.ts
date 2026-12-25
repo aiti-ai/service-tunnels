@@ -43,7 +43,7 @@ function usage(lang: Lang = "en"): void {
   schemas [--type <tunnel-type|auth>]   ${translate(lang, "cli.schemasHint")}
   site list | show <name> | add <name> [--provider <p>] [--auth true|false] [--base-path <p>]
        [--policy <p>] [--domain <d>] [--suffix <s>] [--provider-set k=v ...] | remove <name>
-  expose <port> [--tunnel <t>] [--tunnel-set k=v ...] [--auth [auto|none|<provider>]] [--provider-set k=v ...] [--portmap-set k=v ...] [--name <n>] [--nginx-port <p>] [--mode tunnel|proxy|both|portmap|ipv6] [--ipv6-address <addr>] [--site <s>] [--proxy-port <p>] [--base-domain <d>] [--bypass-path <path> ...] [--inject-html <fragment>] [--inject-position head|prepend] [--upstream-host <h>] [--upstream-header 'Name: value' ...] [--strip-prefix <p>] [--add-prefix <p>] [--rewrite-pattern <re>] [--rewrite-replacement <r>] [--no-response-rewrite] [--allow-tool-download <true|false>] [--allow-auth-none <true|false>] [--force]
+  expose <port> [--tunnel <t>] [--tunnel-set k=v ...] [--auth [auto|none|<provider>]] [--provider-set k=v ...] [--portmap-set k=v ...] [--name <n>] [--nginx-port <p>] [--ready-timeout <ms>] [--mode tunnel|proxy|both|portmap|ipv6] [--ipv6-address <addr>] [--site <s>] [--proxy-port <p>] [--base-domain <d>] [--bypass-path <path> ...] [--inject-html <fragment>] [--inject-position head|prepend] [--upstream-host <h>] [--upstream-header 'Name: value' ...] [--strip-prefix <p>] [--add-prefix <p>] [--rewrite-pattern <re>] [--rewrite-replacement <r>] [--no-response-rewrite] [--allow-tool-download <true|false>] [--allow-auth-none <true|false>] [--force]
   run [--port <p>] [--wait <ms>] [--keep] [--no-expose] [--cwd <dir>] [--app-env k=v] [expose options] -- <command> [args...]   # launch a command, auto-detect its port, expose it
   portmap probe [--gateway <ip>] | list | stop <key>   # router UPnP/NAT-PMP mapping (mode portmap)
   ipv6 diagnose | list | stop <key>                    # public IPv6 diagnosis + direct-expose transports (mode ipv6, no tunnel)
@@ -155,6 +155,7 @@ interface CliArgs {
   tunnel?: string;
   name?: string;
   nginxPort?: number;
+  readyTimeoutMs?: number;
   auth?: boolean | string;
   displayName?: string;
   provider?: string;
@@ -443,6 +444,9 @@ function parseArgs(argv: string[]): { cmd: string[]; args: CliArgs; rest: string
         break;
       case "--nginx-port":
         args.nginxPort = Number(argv[++i]!);
+        break;
+      case "--ready-timeout":
+        args.readyTimeoutMs = Number(argv[++i]!);
         break;
       case "--mode":
         args.mode = argv[++i]!;
@@ -955,6 +959,7 @@ async function exposeViaDaemon(
       // the explicit opt-in (same gate as tunnel add).
       dangerous: args.tunnel === "command",
       nginxPort: args.nginxPort ? Number(args.nginxPort) : undefined,
+      readyTimeoutMs: args.readyTimeoutMs != null ? Number(args.readyTimeoutMs) : undefined,
       basePath: args.basePath,
       tunnelParams,
       providerParams,

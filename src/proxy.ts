@@ -156,12 +156,13 @@ export interface ProxySiteBackend {
    */
   forwardAuth?: ProxyAuth;
   /**
-   * basic (D2): pipe the request to the nginx gateway port with the Host
-   * header preserved — nginx runs auth_basic against the per-site htpasswd
-   * file and routes to the app. The gateway must already have the vhost
-   * registered (authMode "basic").
+   * Legacy basic-auth marker (kept for embedders/tests that set the old
+   * gateway port field): basic auth is verified IN-PROCESS by the decision
+   * API (verifyHtpasswd) — no nginx gateway is required.
    */
   basicGatewayPort?: number;
+  /** basic auth backend: verify credentials in-process against htpasswdFile. */
+  basicAuth?: boolean;
   /** per-site htpasswd file for the basic gate (decision-API verification). */
   htpasswdFile?: string;
   /** per-site tokens file for the token gate (decision-API verification). */
@@ -528,7 +529,7 @@ export async function resolveServiceHost(
     // An alias exists to put an auth gate in front of an app. A binding without any auth
     // backend (exposed with --auth none) would turn the alias into an anonymous open
     // proxy for port 20341 — refuse instead of silently forwarding.
-    const aliasHasAuth = Boolean(aliasBackend.forwardAuth || aliasBackend.basicGatewayPort || aliasBackend.tokenFile);
+    const aliasHasAuth = Boolean(aliasBackend.forwardAuth || aliasBackend.basicGatewayPort || aliasBackend.basicAuth || aliasBackend.tokenFile);
     if (!internalBypass && !aliasHasAuth) {
       return {
         kind: "deny",
@@ -600,12 +601,10 @@ async function gateBackend(
   backend: ProxySiteBackend,
   input: ServiceHostResolveInput,
 ): Promise<ServiceHostDecision | null> {
-  if (backend.basicGatewayPort) {
+  if (backend.basicAuth || backend.basicGatewayPort) {
     // basic auth is verified inside the decision API process: an embedder (Next-middleware-style host) rewrite
-    // cannot preserve the vhost Host (forbidden header), and the nginx gateway's server_name would not match,
-    // falling back to the default server → auth_basic bypassed. Valid credentials → pipe straight to the service;
-    // missing/invalid → 401. The gateway still emits auth_basic config (a standalone createProxyServer direct path
-    // that preserves Host goes through the same decision — belt and braces).
+    // cannot preserve the vhost Host (forbidden header), so basic credentials are checked in-process. Valid
+    // credentials → pipe straight to the service; missing/invalid → 401.
     const { verifyHtpasswd } = await import("./providers/basic.ts");
     if (!backend.htpasswdFile || !verifyHtpasswd(input.authorization, backend.htpasswdFile)) {
       return { kind: "deny-auth", status: 401, wwwAuthenticate: 'Basic realm="service-tunnels", charset="UTF-8"' };

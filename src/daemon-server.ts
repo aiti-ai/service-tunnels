@@ -41,7 +41,7 @@ import { listPresets, getPreset, savePreset, removePreset, loadPresetsKey, type 
 import { DEFAULT_SUFFIXES } from "./proxy.ts";
 import { ProxyManager } from "./proxy-manager.ts";
 import { probePortmap, listPortmaps, stopPortmap, ensurePortmap } from "./portmap/index.ts";
-import { GatewayController } from "./gateway.ts";
+import { TunnelGatewayRegistry } from "./gateway.ts";
 import { RedisController } from "./redis.ts";
 import { SshManager } from "./ssh/manager.ts";
 import type { AutheliaProvider } from "./authelia.ts";
@@ -232,35 +232,39 @@ const methods = new Map<string, Handler>([
     validateTunnelName(name);
     return tunnels.start(name).then((i) => ({ ...i }));
   }],
-  ["tunnel.stop", (params) => {
+  ["tunnel.stop", async (params) => {
     const name = String(params);
     validateTunnelName(name);
     // M0b: tunnel-mode exposes are stopped here too — drop the registry record
     // so expose.list stops showing them.
     exposeRegistry.delete(name);
-    return tunnels.stop(name).then(() => {
-      persistExposeRegistry();
-      return { ok: true };
-    });
+    await tunnels.stop(name);
+    await gateways.stop(name);
+    persistExposeRegistry();
+    return { ok: true };
   }],
-  ["tunnel.stopAll", () => tunnels.stopAll().then(() => {
+  ["tunnel.stopAll", async () => {
+    await tunnels.stopAll();
+    await gateways.stopAll();
     exposeRegistry.clear();
     persistExposeRegistry();
     return { ok: true };
-  })],
+  }],
   // ── Expose registry (M0b): list + stop with the proxy-mode dual path ──
   ["expose.list", () =>
     [...exposeRegistry.values()]
       .sort((a, b) => a.startedAt - b.startedAt)
       .map((rec) => {
         const cfg = rec.tunnelName ? tunnels.configs.find((c) => c.name === rec.tunnelName) : null;
-        const logs = findExposeLogs(rec.host);
+        const logs = rec.tunnelName ? gateways.logPaths(rec.tunnelName) : null;
+        const accessLog = logs?.access ?? (rec.accessLog && existsSync(rec.accessLog) ? rec.accessLog : null);
+        const errorLog = logs?.error ?? (rec.errorLog && existsSync(rec.errorLog) ? rec.errorLog : null);
         return {
           ...rec,
           running: exposeRunning(rec),
           params: cfg ? maskedTunnelParams(cfg) : null,
-          accessLog: logs.access,
-          errorLog: logs.error,
+          accessLog,
+          errorLog,
         };
       }),
   ],
@@ -270,6 +274,7 @@ const methods = new Map<string, Handler>([
     if (!rec) throw new Error(`expose ${name} not found`);
     if (rec.tunnelName) {
       await tunnels.stop(rec.tunnelName);
+      await gateways.stop(rec.tunnelName);
       // a provider-declared local port is mirrored by a relay in this process
       closeLocalMirror(rec.tunnelName);
     } else {
@@ -315,6 +320,7 @@ const methods = new Map<string, Handler>([
   }],
   ["expose.stopAll", async () => {
     await tunnels.stopAll();
+    await gateways.stopAll();
     for (const b of proxy.bindings()) {
       try {
         proxy.removeBinding(b.port, b.label);
@@ -668,6 +674,9 @@ const methods = new Map<string, Handler>([
           throw new Error(`expose: ${err instanceof Error ? err.message : String(err)}`);
         }
       }
+      if (o?.readyTimeoutMs !== undefined && (typeof o.readyTimeoutMs !== "number" || !Number.isFinite(o.readyTimeoutMs) || o.readyTimeoutMs < 0 || o.readyTimeoutMs > 600_000)) {
+        throw new Error("expose: readyTimeoutMs must be a number between 0 and 600000");
+      }
       // auth-none ban at the IPC boundary (defense in depth; exposeFlow
       // re-checks): the effective auth is none and the daemon's resolution
       // (env SERVICE_TUNNELS_ALLOW_AUTH_NONE / config file, sticky — a per-call
@@ -708,10 +717,8 @@ const methods = new Map<string, Handler>([
         tunnels,
         auth: authRegistry,
         proxy,
-        // TODO-1: shared singletons — one nginx gateway + one redis for ALL
-        // exposes (eliminates per-expose nginx accumulation); not cleaned
-        // per-expose.
-        gateway,
+        // per-expose isolated nginx gateways + shared redis singleton
+        gateways,
         redis,
         log: (line) => console.error(`[service-tunnels] ${line}`),
         sshGatewayPort: (domain: string) => ssh.get(domain)?.port,
@@ -734,6 +741,7 @@ const methods = new Map<string, Handler>([
       }).then((r) => {
         // Record expose metadata in the registry (M0b) for expose.list/stop.
         if (r && r.tunnel) {
+          const gwLogs = gateways.logPaths(r.tunnel);
           exposeRegistry.set(r.tunnel, {
             name: r.tunnel,
             port: o.port,
@@ -753,6 +761,7 @@ const methods = new Map<string, Handler>([
             portmap: r.portmap,
             ipv6: r.ipv6 ? { address: r.ipv6.address, addresses: r.ipv6.addresses } : undefined,
             upstream: o.upstream,
+            ...(gwLogs ? { accessLog: gwLogs.access, errorLog: gwLogs.error } : {}),
             startedAt: Date.now(),
           });
         } else if (r && (r.localUrl || r.mode)) {
@@ -908,6 +917,7 @@ const methods = new Map<string, Handler>([
       // carry SERVICE_TUNNELS_ROLE) so nothing becomes an orphan. nginx strips
       // its inherited env, so also match by PPID/direct-child + per-PPID path.
       await tunnels.stopAll();
+      await gateways.stopAll();
       await killRoleProcesses("SIGTERM", 300, process.env.SERVICE_TUNNELS_MARKER ?? "", process.pid, `nginx-${process.pid}`);
       setTimeout(() => process.exit(0), 100);
       return { ok: true };
@@ -1197,16 +1207,15 @@ const proxy = new ProxyManager({
 proxy.restore(readState(stateFile).bindings);
 
 
-// TODO-1 (fail-clean): SHARED nginx gateway + redis singletons. Previously
-// every expose created its own GatewayController (`ctx.gateway ?? new …`)
-// → nginx processes accumulated per expose. The daemon now owns ONE gateway
-// (nginx) + ONE redis for all exposes; they are NOT cleaned per-expose
-// (shared singletons stay for the daemon lifetime — restart cost > keep).
-const gateway = new GatewayController({
-  configDir,
+// Per-expose isolated nginx gateways (one instance per expose/tunnel) +
+// shared redis singleton. Gateway instances are created/stopped per expose
+// and never shared or reloaded.
+const gateways = new TunnelGatewayRegistry({
   cacheDir,
-  port: 0,
-  registerInternal: (role, p) => internal.register(role, { port: p, pid: 0, process: role, cmdline: role, addresses: ["127.0.0.1"] }),
+  registerInternal: (role, p) => {
+    const nginx = role.startsWith("nginx");
+    internal.register(role, { port: p, pid: 0, process: nginx ? "nginx" : role, cmdline: nginx ? "nginx" : role, addresses: ["127.0.0.1"] });
+  },
   unregisterInternal: (role) => internal.unregister(role),
   registerPid: (role, pid) => {
     try { registerPid(cacheDir, process.pid, role, pid); } catch {}
@@ -1298,7 +1307,7 @@ for (const rec of exposeRegistry.values()) {
         tunnels,
         auth: authRegistry,
         proxy,
-        gateway,
+        gateways,
         redis,
         log: (line) => console.error(`[service-tunnels] ${line}`),
         sshGatewayPort: (domain: string) => ssh.get(domain)?.port,
@@ -1384,32 +1393,9 @@ function exposeRunning(rec: ExposeRuntimeState): boolean {
   return proxy.bindings().some((b) => b.port === rec.port && (b.label ?? "") === (rec.label ?? ""));
 }
 
-/** Locate an expose's nginx access/error logs by host. Each expose creates its
- *  own GatewayController (per-expose nginx root under cacheDir/tmp/nginx-\*),
- *  so scan every nginx-* dir for <host>.access/error.log (M2). */
-function findExposeLogs(host: string | undefined): { access: string | null; error: string | null } {
-  if (!host) return { access: null, error: null };
-  const tmpRoot = join(cacheDir, "tmp");
-  let dir: string | null = null;
-  try {
-    if (!existsSync(tmpRoot)) return { access: null, error: null };
-    for (const name of readdirSync(tmpRoot)) {
-      if (!name.startsWith("nginx-")) continue;
-      const logsDir = join(tmpRoot, name, "logs");
-      if (!existsSync(join(logsDir, `${host}.access.log`))) continue;
-      dir = logsDir;
-      break;
-    }
-  } catch {
-    return { access: null, error: null };
-  }
-  if (!dir) return { access: null, error: null };
-  return {
-    access: join(dir, `${host}.access.log`),
-    error: join(dir, `${host}.error.log`),
-  };
-}
-
+/** Resolve an expose's nginx access/error logs: live per-expose gateway
+ *  registry first, then the paths persisted with the expose record (daemon
+ *  restart). */
 function resolveDaemonUserTargets(registry: AuthRegistry, provider?: string | string[]): string[] {
   const all = registry.userManagers();
   if (!provider || provider === "all") return all;

@@ -1,4 +1,12 @@
-import { GatewayController, type GatewayAuthMode, type GatewayInject, detectProtocol } from "./gateway.ts";
+import {
+  TunnelGatewayRegistry,
+  detectProtocol,
+  sanitizePublicHost,
+  waitForLocalPort,
+  type GatewayAuthMode,
+  type GatewayInject,
+  type TunnelGatewaySpec,
+} from "./gateway.ts";
 import { ProxyManager } from "./proxy-manager.ts";
 import { readSites, validateSiteSegment, type SiteConfig } from "./sites.ts";
 import { randomBytes } from "node:crypto";
@@ -241,6 +249,10 @@ export interface ExposeOptions {
   /** Forwarding protocol: "http"/"https" via the nginx gateway (auth/logs);
    *  "tcp" raw direct tunnel (no gateway). Default: auto-detect the app port. */
   protocol?: "http" | "https" | "tcp";
+  /** Configurable wait window for the local app port to become ready before the
+   *  expose starts anything (nginx/tunnel). Transient connection failures are
+   *  retried within this window; 0 = fail fast. Default 5000ms. */
+  readyTimeoutMs?: number;
   /** Local app upstream listen address (127.0.0.1 by default; pass "::1" when the app only binds ::1).
    *  Probed by port when omitted (127.0.0.1 first, then ::1). Applies to the local dialing of
    *  proxy/nginx/tunnel alike. */
@@ -420,13 +432,12 @@ export interface ExposeContext {
   registerPid?: (role: string, pid: number) => void;
   /** Auth provider registry (built-ins + plugins). */
   auth?: AuthRegistry;
-  /** Called after every internal tunnel stop — lets the owner unregister the
-   *  gateway host an old expose registered (nginx server_name ignores the
-   *  port, so stale localhost:PORT hosts collide with the next expose). */
+  /** Called after every internal tunnel stop — lets the owner stop the
+   *  per-expose gateway (nginx) attached to that tunnel. */
   onTunnelStop?: (name: string) => void | Promise<void>;
-  /** Shared nginx gateway singleton (one instance for all exposes). When
-   *  omitted, expose() falls back to a local GatewayController. */
-  gateway?: GatewayController;
+  /** Per-owner isolated gateway registry (one nginx per expose/tunnel). When
+   *  omitted, expose() falls back to a registry bound to ctx.tunnels. */
+  gateways?: TunnelGatewayRegistry;
   /** Shared proxy transport + enrollment registry (mode proxy/both). When
    *  omitted, expose() falls back to a local ProxyManager. */
   proxy?: ProxyManager;
@@ -443,6 +454,49 @@ export interface ExposeContext {
   sshEnsureDomain?: (site: string, forwardPort: number) => Promise<{ port: number; created: boolean } | undefined>;
   /** TODO-1: remove the site's backing ssh domain (rollback / stop cleanup). */
   sshRemoveDomain?: (site: string) => Promise<unknown>;
+}
+
+/** Default wait window for the local app port to accept connections before an
+ *  expose starts nginx/tunnel. Configurable per expose via readyTimeoutMs. */
+export const DEFAULT_READY_TIMEOUT_MS = 5_000;
+
+const fallbackGateways = new WeakMap<object, TunnelGatewayRegistry>();
+
+/** Per-owner isolated gateway registry. Expose callers (daemon/library) pass
+ *  ctx.gateways; direct callers get one bound to their TunnelManager so
+ *  repeated exposes on the same context do not spawn orphan nginx instances. */
+function gatewaysFor(ctx: ExposeContext): TunnelGatewayRegistry {
+  if (ctx.gateways) return ctx.gateways;
+  let reg = fallbackGateways.get(ctx.tunnels);
+  if (!reg) {
+    reg = new TunnelGatewayRegistry({
+      cacheDir: ctx.cacheDir,
+      registerInternal: (role, port) => registerInternalPort(ctx, role, port),
+      unregisterInternal: (role) => ctx.internal.unregister(role),
+      registerPid: (role, pid) => ctx.registerPid?.(role, pid),
+      log: ctx.log,
+    });
+    fallbackGateways.set(ctx.tunnels, reg);
+  }
+  return reg;
+}
+
+function registerInternalPort(ctx: ExposeContext, role: string, port: number): void {
+  const nginx = role.startsWith("nginx");
+  ctx.internal.register(role, {
+    port,
+    pid: 0,
+    process: nginx ? "nginx" : role,
+    cmdline: nginx ? "nginx" : role,
+    addresses: ["127.0.0.1"],
+  });
+}
+
+/** Best-effort public scheme before the tunnel URL exists (used only for
+ *  provider.loginRedirect templates whose scheme is stripped to a relative
+ *  Location anyway; external absolute plugin redirects keep it). */
+function predictedPublicScheme(tunnelType: string): "http" | "https" {
+  return tunnelType === "bore" || tunnelType === "ssh" ? "http" : "https";
 }
 
 async function pickPort(): Promise<number> {
@@ -990,8 +1044,42 @@ async function exposeTunnel(
   siteCfg: SiteConfig | undefined,
 ): Promise<ExposeResult> {
   const log = ctx.log ?? (() => {});
-  
-  // Security check: verify port ownership (unless --force is specified)
+  const providerType = opts.provider ?? siteCfg?.provider ?? (opts.auth === "auto" ? getDefaultAuthProvider() : "portal");
+  const site = opts.site ?? "default";
+  // "none" is a first-class provider = expose WITHOUT auth (like basic but
+  // no auth): skip the whole gateway/auth flow and make a plain tunnel.
+  const useAuth = (opts.auth === true || opts.auth === "auto") && providerType !== "none";
+  // Local port readiness comes FIRST: nothing (provider/nginx/tunnel) starts
+  // until the local app accepts TCP connections. Transient failures are
+  // retried inside the configured window so an app that is still starting (or
+  // briefly restarting) is tolerated.
+  const readyTimeoutMs = Number.isFinite(opts.readyTimeoutMs)
+    ? Math.max(0, Number(opts.readyTimeoutMs))
+    : DEFAULT_READY_TIMEOUT_MS;
+  const portReady = await waitForLocalPort(port, {
+    host: opts.targetHost ?? "auto",
+    timeoutMs: readyTimeoutMs,
+  });
+  if (!portReady) {
+    return {
+      url: null,
+      tunnel: "",
+      protocol: opts.protocol,
+      error:
+        `local port ${port} is not accepting connections` +
+        (readyTimeoutMs > 0 ? ` after waiting ${readyTimeoutMs}ms` : "") +
+        " — start the app first or increase readyTimeoutMs",
+      kind: "unreachable",
+    };
+  }
+  // Forwarding protocol: explicit opts win; else detect the app port
+  // (http/https/tcp). tcp → direct raw tunnel; http/https → isolated nginx gateway.
+  // Probe via targetHost (probe ::1 when the app only binds ::1, otherwise it is misdetected as tcp).
+  const protocol = opts.protocol ?? (await detectProtocol(port, 1500, opts.targetHost ?? "auto"));
+
+  // Security check: verify port ownership (unless --force is specified).
+  // Runs after the readiness wait because a port that is still starting has no
+  // owning process yet; once it accepts connections we verify its owner.
   if (!opts.force) {
     const { verifyPortOwner } = await import("./discovery.ts");
     const check = verifyPortOwner(port, ctx.internal);
@@ -1000,6 +1088,7 @@ async function exposeTunnel(
       return {
         url: null,
         tunnel: "",
+        protocol,
         error: check.reason ?? "Port ownership verification failed",
       };
     }
@@ -1007,16 +1096,7 @@ async function exposeTunnel(
   } else {
     log(`--force specified: skipping port ownership check for port ${port}`);
   }
-  
-  const providerType = opts.provider ?? siteCfg?.provider ?? (opts.auth === "auto" ? getDefaultAuthProvider() : "portal");
-  const site = opts.site ?? "default";
-  // "none" is a first-class provider = expose WITHOUT auth (like basic but
-  // no auth): skip the whole gateway/auth flow and make a plain tunnel.
-  const useAuth = (opts.auth === true || opts.auth === "auto") && providerType !== "none";
-  // Forwarding protocol: explicit opts win; else detect the app port
-  // (http/https/tcp). tcp → direct raw tunnel; http/https → nginx gateway.
-  // Probe via targetHost (probe ::1 when the app only binds ::1, otherwise it is misdetected as tcp).
-  const protocol = opts.protocol ?? (await detectProtocol(port, 1500, opts.targetHost ?? "auto"));
+
   // ngrok authtoken → NGROK_AUTHTOKEN env on the tunnel process (so ngrok
   // authenticates instead of exiting ERR_NGROK_4018). Harmless for other types.
   const tunnelEnv = opts.ngrokAuthtoken ? { NGROK_AUTHTOKEN: opts.ngrokAuthtoken } : undefined;
@@ -1058,11 +1138,16 @@ async function exposeTunnel(
       if (!gwPort) {
         return { url: null, tunnel: "", error: `ssh gateway domain "${opts.sshGateway}" not found (create it first: service-tunnels ssh domain create ...)` };
       }
+      const sshReady = await waitForLocalPort(gwPort, { host: "127.0.0.1", timeoutMs: readyTimeoutMs });
+      if (!sshReady) {
+        return { url: null, tunnel: "", protocol: "tcp", error: `ssh gateway port ${gwPort} is not ready — cannot start the tunnel` };
+      }
       target = gwPort;
     }
     const name = opts.tunnelName ?? defaultTunnelName(port, { site: opts.site, provider: opts.provider, protocol: "tcp", label: opts.label });
     await ctx.tunnels.stop(name);
     await ctx.onTunnelStop?.(name);
+    await gatewaysFor(ctx).stop(name);
     ctx.tunnels.add({
       ...(opts.tunnelParams ?? {}),
       name,
@@ -1089,74 +1174,83 @@ async function exposeTunnel(
   }
 
   if (!useAuth) {
-    // "none" auth — route through the shared nginx gateway TOO (like basic but
-    // with no auth), so access/error logs are recorded for every expose. The
-    // only difference from basic is the absence of auth directives.
+    // "none" auth — still goes through a per-expose isolated nginx (no auth
+    // directives) so access/error logs and injection/upstream options apply.
     const name = opts.tunnelName ?? defaultTunnelName(port, { site: opts.site, label: opts.label });
-    const nginxPort = opts.nginxPort ?? 0;
-    const gateway = ctx.gateway ?? new GatewayController({
-      configDir: ctx.configDir,
-      cacheDir: ctx.cacheDir,
-      port: nginxPort,
-      registerInternal: (role, p) => ctx.internal.register(role, { port: p, pid: 0, process: role, cmdline: role, addresses: ["127.0.0.1"] }),
-      unregisterInternal: (role) => ctx.internal.unregister(role),
-      log,
-    });
-    const gatewayPort = await gateway.start("none");
+    const gateways = gatewaysFor(ctx);
+    const tunnelType = (opts.tunnelType as string) ?? "ngrok";
+    const scheme: "http" | "https" = protocol === "https" ? "https" : "http";
     await ctx.tunnels.stop(name);
     await ctx.onTunnelStop?.(name);
-    ctx.tunnels.add({
-      ...(opts.tunnelParams ?? {}),
-      name,
-      type: (opts.tunnelType as never) ?? "ngrok",
-      target: gatewayPort,
-      env: tunnelEnv,
-    });
-    await ctx.tunnels.start(name);
-    const url = await waitForUrl(ctx.tunnels, name, 30_000);
-    let finalUrl = url;
-    if (url) {
-      const host = new URL(url).host;
-      const scheme = protocol === "https" ? "https" : "http";
-      try {
-        await gateway.registerHost(host, port, { authMode: "none", scheme, ...(opts.targetHost ? { targetHost: opts.targetHost } : {}), ...(opts.inject ? { inject: opts.inject } : {}), ...(opts.upstream ? { upstream: opts.upstream } : {}) });
-        // Registering a host restarts nginx; that window kills the tunnel child on
-        // Windows, so re-arm after the nginx restart (and re-register a fresh host).
+    await gateways.stop(name);
+    let gatewayPort = 0;
+    try {
+      const gw = await gateways.start(
+        name,
         {
-          const still = ctx.tunnels.list?.().find((x) => x.name === name)?.running;
-          if (!still) {
-            await ctx.tunnels.start(name).catch(() => {});
-            const again = await waitForUrl(ctx.tunnels, name, 20_000);
-            if (again && again !== url) {
-              try {
-                const host2 = new URL(again).hostname;
-                await gateway.registerHost(host2, port, { authMode: "none", scheme, ...(opts.targetHost ? { targetHost: opts.targetHost } : {}), ...(opts.inject ? { inject: opts.inject } : {}), ...(opts.upstream ? { upstream: opts.upstream } : {}) });
-                finalUrl = again;
-              } catch { finalUrl = again || url; }
-            }
+          port,
+          ...(opts.targetHost ? { targetHost: opts.targetHost } : {}),
+          scheme,
+          authMode: "none",
+          ...(opts.inject ? { inject: opts.inject } : {}),
+          ...(opts.upstream ? { upstream: opts.upstream } : {}),
+          tunnelType,
+        },
+        { port: opts.nginxPort ?? 0 },
+      );
+      gatewayPort = gw.port;
+      ctx.tunnels.add({
+        ...(opts.tunnelParams ?? {}),
+        name,
+        type: (opts.tunnelType as never) ?? "ngrok",
+        target: gatewayPort,
+        env: tunnelEnv,
+      });
+      await ctx.tunnels.start(name);
+      const url = await waitForUrl(ctx.tunnels, name, 30_000);
+      let finalUrl = url;
+      if (url) {
+        try {
+          sanitizePublicHost(new URL(url).host);
+        } catch (err) {
+          await ctx.tunnels.stop(name).catch(() => {});
+          closeLocalMirror(name);
+          await ctx.onTunnelStop?.(name);
+          await gateways.stop(name);
+          return { url: null, tunnel: name, protocol, error: `tunnel URL host rejected: ${err instanceof Error ? err.message : String(err)}` };
+        }
+        // The provider may forward to a port IT chose (natapp keeps it on natapp.cn).
+        // Mirror that port onto this gateway so the public URL actually reaches the app.
+        const declaredPort = ctx.tunnels.get(name)?.declaredLocalPort ?? 0;
+        if (declaredPort && declaredPort !== gatewayPort) {
+          const mirror = await startLocalMirror(name, declaredPort, gatewayPort, log);
+          if (!mirror.ok) {
+            await ctx.tunnels.stop(name).catch(() => {});
+            closeLocalMirror(name);
+            await ctx.onTunnelStop?.(name);
+            await gateways.stop(name);
+            return { url: null, tunnel: name, protocol, error: mirror.error };
           }
         }
-      } catch (err) {
-        // unsafe host (injection attempt / non-domain) — roll the tunnel back
+      } else {
         await ctx.tunnels.stop(name).catch(() => {});
-        closeLocalMirror(name);
         await ctx.onTunnelStop?.(name);
-        return { url: null, tunnel: name, protocol, error: `tunnel URL host rejected: ${err instanceof Error ? err.message : String(err)}` };
+        await gateways.stop(name);
       }
-      // The provider may forward to a port IT chose (natapp keeps it on natapp.cn).
-      // Mirror that port onto this gateway so the public URL actually reaches the app;
-      // if it cannot be bound, say exactly which port and why instead of leaving a 502.
-      const declaredPort = ctx.tunnels.get(name)?.declaredLocalPort ?? 0;
-      if (declaredPort && declaredPort !== gatewayPort) {
-        const mirror = await startLocalMirror(name, declaredPort, gatewayPort, log);
-        if (!mirror.ok) {
-          await ctx.tunnels.stop(name).catch(() => {});
-          await ctx.onTunnelStop?.(name);
-          return { url: null, tunnel: name, protocol, error: mirror.error };
-        }
-      }
+      return {
+        url: finalUrl,
+        tunnel: name,
+        protocol,
+        gateway: { nginx: gatewayPort, authelia: 0, redis: 0 },
+        ...(finalUrl ? {} : tunnelFailure(ctx.tunnels, name)),
+      };
+    } catch (err) {
+      await ctx.tunnels.stop(name).catch(() => {});
+      closeLocalMirror(name);
+      await ctx.onTunnelStop?.(name);
+      await gateways.stop(name);
+      throw err;
     }
-    return { url: finalUrl, tunnel: name, protocol, ...(finalUrl ? {} : tunnelFailure(ctx.tunnels, name)) };
   }
 
   // ── auth flow: shared infrastructure ──────────────────────────────────────
@@ -1217,6 +1311,7 @@ async function exposeTunnel(
     const tunnelAuth = provider.renderTunnelAuth?.() ?? {};
     await ctx.tunnels.stop(name);
     await ctx.onTunnelStop?.(name);
+    await gatewaysFor(ctx).stop(name);
     ctx.tunnels.add({
       ...(opts.tunnelParams ?? {}),
       name,
@@ -1236,31 +1331,19 @@ async function exposeTunnel(
     return { url, tunnel: name, provider: providerType, protocol, ...(url ? {} : tunnelFailure(ctx.tunnels, name)) };
   }
 
-  const nginxPort = opts.nginxPort ?? 0; // 0 = random
+  // ── per-expose isolated nginx gateway + auth provider ───────────────────
   // Gateway mode: provider self-description (basic → auth_basic; oauth2-proxy → /oauth2/ protocol)
   const authMode: GatewayAuthMode = provider.gatewayMode ?? "forward-auth";
   const htpasswdFile = (provider as { htpasswdFile?: string }).htpasswdFile;
-  // Shared gateway singleton (one nginx for all exposes); fall back to a
-  // local instance when no shared one is provided (standalone/tests).
-  const gateway = ctx.gateway ?? new GatewayController({
-    configDir: ctx.configDir,
-    cacheDir: ctx.cacheDir,
-    port: nginxPort,
-    basePath: providerBasePath,
-    htpasswdFile,
-    registerInternal: (role, p) => ctx.internal.register(role, { port: p, pid: 0, process: role, cmdline: role, addresses: ["127.0.0.1"] }),
-    unregisterInternal: (role) => ctx.internal.unregister(role),
-    log,
-  });
+  const tunnelType = (opts.tunnelType as string) ?? "ngrok";
+  const name = opts.tunnelName ?? defaultTunnelName(port, { site: opts.site, provider: providerType, label: opts.label });
 
-  // Redis first (provider may need it for sessions), then provider, then nginx.
-  // Shared singleton: started once on first need, reused across exposes.
+  // Redis first (provider may need it for sessions) — shared singleton.
   let redis = ctx.redis ?? null;
   if (provider.capabilities.needsSessionStore) {
     if (!redis) redis = new RedisController({ cacheDir: ctx.cacheDir, port: opts.redisPort, log });
-    // start() is idempotent (reuses the running instance) → shared singleton
     const redisPort = await redis.start();
-    ctx.internal.register("redis", { port: redisPort, pid: 0, process: "redis", cmdline: "redis", addresses: ["127.0.0.1"] });
+    registerInternalPort(ctx, "redis", redisPort);
   }
 
   await provider.start();
@@ -1268,106 +1351,105 @@ async function exposeTunnel(
     await (provider as UserManager).addUser(extractedUser.name, extractedUser.password);
   }
   const authPort = (provider as unknown as { port?: number }).port ?? 9091;
-  // start the shared gateway once (auth backend is per-host now)
-  const gatewayPort = await gateway.start(authMode);
+  if (opts.loginInfoButton && (authMode === "token" as string)) {
+    log(`expose ${port}: loginInfoButton ignored for ${authMode} auth (no session semantics)`);
+  }
+  const o2Setup = provider.setupConfig?.();
+  // Provider login redirect template is stripped to a path relative to the
+  // public URL by the isolated gateway (absolute_redirect off), so the public
+  // scheme/host do not have to be known before the tunnel starts.
+  const loginRedirect =
+    authMode === "token" || authMode === "basic"
+      ? ""
+      : (provider.loginRedirect?.(providerBasePath, predictedPublicScheme(tunnelType))
+        ?? `${predictedPublicScheme(tunnelType)}://$http_host${providerBasePath}/login?next=$request_uri`);
+  const scheme: "http" | "https" = protocol === "https" ? "https" : "http";
+  const spec: TunnelGatewaySpec = {
+    port,
+    ...(opts.targetHost ? { targetHost: opts.targetHost } : {}),
+    scheme,
+    authMode,
+    authPort,
+    basePath: providerBasePath,
+    ...(htpasswdFile ? { htpasswdFile } : {}),
+    ...(loginRedirect ? { loginRedirect } : {}),
+    site,
+    ...(o2Setup
+      ? { setup: { verification: o2Setup.verification, infoPath: o2Setup.infoPath, infoHtmlTemplate: o2Setup.infoHtmlTemplate } }
+      : {}),
+    ...(opts.bypassPaths ? { bypassPaths: validateBypassPaths(opts.bypassPaths) } : {}),
+    ...(opts.inject ? { inject: opts.inject } : {}),
+    ...(opts.loginInfoButton ? { loginInfoButton: true } : {}),
+    ...(opts.upstream ? { upstream: opts.upstream } : {}),
+    tunnelType,
+  };
 
-  // tunnel pointing at the gateway
-  const name = opts.tunnelName ?? defaultTunnelName(port, { site: opts.site, provider: providerType, label: opts.label });
+  const gateways = gatewaysFor(ctx);
   await ctx.tunnels.stop(name);
   await ctx.onTunnelStop?.(name);
-  ctx.tunnels.add({
-    ...(opts.tunnelParams ?? {}),
-    name,
-    type: (opts.tunnelType as never) ?? "ngrok",
-    target: gatewayPort,
-    env: tunnelEnv,
-  });
-  await ctx.tunnels.start(name);
-
-  // wait for the public URL, then register it with the provider AND the
-  // gateway (nginx needs a server block for the host before it listens)
-  const url = await waitForUrl(ctx.tunnels, name, 30_000);
-  const publicHost = url ? new URL(url).host : null;
-  if (publicHost) {
-    // provider-specific login redirect target — self-described (loginRedirect
-    // method), defaulting to the portal style (fallback for plugins that do not implement it).
-    const o2Setup = provider.setupConfig?.();
-    // Local backend protocol (used by nginx proxy_pass, probed on the local port): https app → upstream https.
-    const scheme = protocol === "https" ? "https" : "http";
-    // The login redirect must use the public protocol: https tunnels (localtunnel/ngrok/cloudflared etc.)
-    // terminate TLS at the edge, so the public URL is https; raw TCP tunnels such as bore/ssh are http.
-    // The local port protocol must not be used for this — pi-web is local http + localtunnel public https,
-    // using the local protocol would redirect the login page to http → browser mixed-content block.
-    const publicScheme = /^https:\/\//i.test(url ?? "") ? "https" : "http";
-    // Cookie Secure flag: the https tunnel terminates TLS at the edge, so the local
-    // portal cannot infer the public scheme. Flip it here (a provider restart, once per
-    // expose) — otherwise the session cookie travels without Secure on an https site.
-    if (publicScheme === "https") {
-      const secureProvider = provider as unknown as { setSecureCookies?: (v: boolean) => Promise<void> | void };
-      try { await secureProvider.setSecureCookies?.(true); } catch { /* keep the non-Secure cookie instead of failing the expose */ }
-    }
-    // $http_host keeps the port (tunnels with a random port such as bore/ssh; equals $host when there is none)
-    // token/basic have no login page: no 302 redirect is generated (gateway's token mode has no
-    // @auth_redirect, 401 goes straight back; basic mode never references loginRedirect)
-    const loginRedirect =
-      authMode === "token" || authMode === "basic"
-        ? ""
-        : (provider.loginRedirect?.(providerBasePath, publicScheme)
-          ?? `${publicScheme}://$http_host${providerBasePath}/login?next=$request_uri`);
-    if (opts.loginInfoButton && (authMode === "token" as string)) {
-      log(`expose ${port}: loginInfoButton ignored for ${authMode} auth (no session semantics)`);
-    }
-    try {
-      await gateway.registerHost(publicHost, port, {
-        authPort,
-        basePath: providerBasePath,
-        authMode,
-        htpasswdFile,
-        loginRedirect,
-        scheme,
-        site: site,
-        // App upstream listen address (IPv6-loopback-only app → ::1)
-        ...(opts.targetHost ? { targetHost: opts.targetHost } : {}),
-        // oauth2-proxy integration: nginx renders the domain verification file + setup page directly (the template contains $host)
-        ...(o2Setup
-          ? { setup: { verification: o2Setup.verification, infoPath: o2Setup.infoPath, infoHtmlTemplate: o2Setup.infoHtmlTemplate } }
-          : {}),
-        // Auth bypass allowlist: these locations carry no auth_request
-        ...(opts.bypassPaths ? { bypassPaths: validateBypassPaths(opts.bypassPaths) } : {}),
-        // Static response injection (text/html main navigation only; XHR/fetch/subresources are not injected)
-        ...(opts.inject ? { inject: opts.inject } : {}),
-        // Login info button (FAB: username + logout) — token/none are ignored by the gateway
-        ...(opts.loginInfoButton ? { loginInfoButton: true } : {}),
-        // Upstream request override (Host/headers/path rewrite + response fixes)
-        ...(opts.upstream ? { upstream: opts.upstream } : {}),
-      });
-    } catch (err) {
-      // unsafe host — tear down the tunnel so nothing is left half-registered
+  await gateways.stop(name);
+  const gw = await gateways.start(name, spec, { port: opts.nginxPort ?? 0 });
+  const gatewayPort = gw.port;
+  try {
+    ctx.tunnels.add({
+      ...(opts.tunnelParams ?? {}),
+      name,
+      type: (opts.tunnelType as never) ?? "ngrok",
+      target: gatewayPort,
+      env: tunnelEnv,
+    });
+    await ctx.tunnels.start(name);
+    const url = await waitForUrl(ctx.tunnels, name, 30_000);
+    if (url) {
+      try {
+        const publicHost = sanitizePublicHost(new URL(url).host);
+        const publicScheme = /^https:\/\//i.test(url) ? "https" : "http";
+        // Cookie Secure flag: the https tunnel terminates TLS at the edge, so the local
+        // portal cannot infer the public scheme. Flip it here (once per expose).
+        if (publicScheme === "https") {
+          const secureProvider = provider as unknown as { setSecureCookies?: (v: boolean) => Promise<void> | void };
+          try { await secureProvider.setSecureCookies?.(true); } catch { /* keep the non-Secure cookie instead of failing the expose */ }
+        }
+        await provider.registerHost(publicHost, { policy: opts.policy });
+        log(`expose ${port}: ${url} (auth via ${providerType}, host ${publicHost} registered, scheme ${scheme})`);
+      } catch (err) {
+        await ctx.tunnels.stop(name).catch(() => {});
+        await ctx.onTunnelStop?.(name);
+        await gateways.stop(name);
+        const msg = err instanceof Error ? err.message : String(err);
+        return {
+          url: null,
+          tunnel: name,
+          provider: providerType,
+          protocol,
+          error: /^invalid host/.test(msg) ? `tunnel URL host rejected: ${msg}` : msg,
+        };
+      }
+    } else {
+      // TODO-1 (fail-clean): tunnel failed → stop the tunnel/runtime and the provider started this time
       await ctx.tunnels.stop(name).catch(() => {});
       await ctx.onTunnelStop?.(name);
-      return { url: null, tunnel: name, provider: providerType, protocol, error: `tunnel URL host rejected: ${err instanceof Error ? err.message : String(err)}` };
+      await gateways.stop(name);
+      try { await provider.stop(); } catch { /* best effort */ }
     }
-    await provider.registerHost(publicHost, { policy: opts.policy });
-    log(`expose ${port}: ${url} (auth via ${providerType}, host ${publicHost} registered, scheme ${scheme})`);
-  }
-
-  // TODO-1 (fail-clean): tunnel failed → stop the tunnel + stop the provider started this time (shared gateway/redis are not cleared)
-  if (!url) {
+    return {
+      url,
+      tunnel: name,
+      provider: providerType,
+      protocol,
+      loginUrl: url
+        ? (provider.loginUrl?.(url, providerBasePath) ?? (providerBasePath ? `${url}${providerBasePath}/login` : undefined))
+        : undefined,
+      gateway: { nginx: gatewayPort, authelia: authPort, redis: redis?.port ?? 0 },
+      ...(url ? {} : tunnelFailure(ctx.tunnels, name)),
+    };
+  } catch (err) {
     await ctx.tunnels.stop(name).catch(() => {});
+    await ctx.onTunnelStop?.(name);
+    await gateways.stop(name);
     try { await provider.stop(); } catch { /* best effort */ }
+    throw err;
   }
-  return {
-    url,
-    tunnel: name,
-    provider: providerType,
-    protocol,
-    loginUrl: url
-      ? (provider.loginUrl?.(url, providerBasePath) ?? (providerBasePath ? `${url}${providerBasePath}/login` : undefined))
-      : undefined,
-    gateway: { nginx: gatewayPort, authelia: authPort, redis: redis?.port ?? 0 },
-
-    ...(url ? {} : tunnelFailure(ctx.tunnels, name)),
-  };
 }
 
 /** Random memorable base path: {provider}-{adjective}-{animal} (e.g.

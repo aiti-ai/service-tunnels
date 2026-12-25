@@ -154,113 +154,107 @@ wait
   rmSync(base, { recursive: true, force: true });
 });
 
-test("gateway: nginx config generation + host registration", async () => {
-  const { generateGatewayNginx, generateHostNginx } = await loadGateway();
-  // main config: global + http, includes conf.d, NO server blocks
-  const cfg = generateGatewayNginx({
-    nginxPort: 4180,
-    nginxRoot: "/tmp/x/nginx",
-    hosts: [{ host: "demo.ngrok-free.app", port: 5173 }],
-  });
-  assert.match(cfg, /include \/tmp\/x\/nginx\/conf\.d\/\*\.conf;/);
-  assert.doesNotMatch(cfg, /server_name demo\.ngrok-free\.app/);
-  // per-host file carries the server block + auth
-  const host = generateHostNginx(
-    { host: "demo.ngrok-free.app", port: 5173, authPort: 9091, basePath: "/authelia", authMode: "forward-auth" },
-    { nginxPort: 4180, nginxRoot: "/tmp/x/nginx" },
+test("gateway: isolated nginx config generation (catch-all, relative redirect, timeout tuning)", async () => {
+  const { generateTunnelNginx, generateTunnelNginxMain } = await loadGateway();
+  const main = generateTunnelNginxMain("/tmp/x/nginx");
+  assert.match(main, /include \/tmp\/x\/nginx\/conf\.d\/\*\.conf;/);
+  assert.match(main, /absolute_redirect off;/);
+  assert.equal(main.includes("default_server"), false, "isolated gateway has no shared default server");
+
+  const host = generateTunnelNginx(
+    {
+      port: 5173,
+      authPort: 9091,
+      basePath: "/authelia",
+      authMode: "forward-auth",
+      loginRedirect: "https://$http_host/authelia/?rd=$request_uri",
+      tunnelType: "localtunnel",
+    },
+    { nginxPort: 4180, nginxRoot: "/tmp/x/nginx", instanceKey: "demo-abc" },
   );
-  assert.match(host, /server_name demo\.ngrok-free\.app/);
+  assert.match(host, /listen 127\.0\.0\.1:4180;/);
+  assert.match(host, /server_name _;/);
+  assert.match(host, /absolute_redirect off;/);
+  assert.match(host, /client_header_timeout 7d;/);
+  assert.ok(!/client_header_timeout 0;/.test(host), "0 makes nginx close pre-connected tunnel sockets immediately");
+  assert.match(host, /keepalive_timeout 0;/, "localtunnel rotates agent sockets via Connection: close");
+  assert.match(host, /access_log \/tmp\/x\/nginx\/logs\/access\.log;/);
+  assert.match(host, /error_log \/tmp\/x\/nginx\/logs\/error\.log warn;/);
   assert.match(host, /auth_request \/authelia\/api\/authz\/auth-request/);
   assert.match(host, /proxy_pass http:\/\/127\.0\.0\.1:5173/);
   assert.match(host, /location \/authelia\//);
-});
-test("gateway: IP-literal host also answers on loopback (ssh -R binds 127.0.0.1)", async () => {
-  const { generateHostNginx } = await loadGateway();
-  // ssh/portmap tunnels register the remote IP as the host; the forward only
-  // binds loopback, so requests carry Host: 127.0.0.1:<port> / localhost.
-  const ip = generateHostNginx(
-    { host: "192.168.5.48", port: 5173, authMode: "none" },
-    { nginxPort: 4180, nginxRoot: "/tmp/x/nginx" },
+  assert.match(host, /return 302 \/authelia\/\?rd=\$request_uri;/, "login redirect is path-relative");
+  assert.equal(host.includes("demo.example"), false, "config does not embed any public host literal");
+
+  const other = generateTunnelNginx(
+    { port: 5173, authMode: "none", tunnelType: "ngrok" },
+    { nginxPort: 4181, nginxRoot: "/tmp/x/nginx", instanceKey: "other-xyz" },
   );
-  assert.match(ip, /server_name 192\.168\.5\.48 127\.0\.0\.1 localhost;/);
-  // domain hosts keep a single matching name (no extra aliases)
-  const dom = generateHostNginx(
-    { host: "demo.ngrok-free.app", port: 5173, authMode: "none" },
-    { nginxPort: 4180, nginxRoot: "/tmp/x/nginx" },
-  );
-  assert.match(dom, /server_name demo\.ngrok-free\.app;/);
+  assert.match(other, /keepalive_timeout 24h;/, "non-localtunnel tunnels keep connections alive");
+  assert.match(other, /server_name _;/);
 });
-test("gateway: loopback aliases go to at most one IP-literal host", async () => {
-  const { generateHostNginx, loopbackAliasOwner } = await loadGateway();
-  // One IP-literal host (next to domain hosts) keeps the loopback aliases.
-  assert.equal(loopbackAliasOwner([{ host: "192.168.5.48" }, { host: "demo.ngrok-free.app" }]), "192.168.5.48");
-  assert.equal(loopbackAliasOwner([{ host: "demo.ngrok-free.app" }]), undefined);
-  // Two IP-literal hosts: nginx keeps only one server-name namespace per
-  // listen port ("conflicting server name ... ignored"), so neither claims
-  // the aliases: requests fall to the 444 default instead of being served by
-  // the wrong tunnel (possibly with a weaker auth mode).
-  assert.equal(loopbackAliasOwner([{ host: "192.168.5.48" }, { host: "10.0.0.9" }]), undefined);
-  const suppressed = generateHostNginx(
-    { host: "192.168.5.48", port: 5173, authMode: "none" },
-    { nginxPort: 4180, nginxRoot: "/tmp/x/nginx", loopbackAliases: false },
-  );
-  assert.match(suppressed, /server_name 192\.168\.5\.48;/);
-  assert.doesNotMatch(suppressed, /127\.0\.0\.1 localhost/);
-});
-test("gateway: start/stop lifecycle with a real nginx binary", { timeout: 30_000 }, async () => {
-  const { GatewayController } = await loadGateway();
-  const { cacheDir, configDir, base } = tempDirs();
-  // use system nginx if available, else skip
-  let nginxBin = "nginx";
-  try {
-    execFileSync("which", ["nginx"], { stdio: "ignore" });
-  } catch {
+
+test("gateway: start/stop lifecycle with a real nginx binary (isolated, catch-all Host)", { timeout: 30_000 }, async () => {
+  const { TunnelGateway, gatewayInstanceKey } = await loadGateway();
+  const { cacheDir, base } = tempDirs();
+  const nginxBin = ["/usr/sbin/nginx", "/usr/local/sbin/nginx", "/opt/homebrew/sbin/nginx", "nginx"].find((c) => {
+    try {
+      if (c.includes("/")) return existsSync(c);
+      execFileSync("which", [c], { stdio: "ignore" });
+      return true;
+    } catch {
+      return false;
+    }
+  });
+  if (!nginxBin) {
     rmSync(base, { recursive: true, force: true });
     return;
   }
+  const app = (await import("node:http")).createServer((_q, r) => {
+    r.writeHead(200, { "content-type": "text/plain" });
+    r.end("hello isolated");
+  });
+  await new Promise((r) => app.listen(0, "127.0.0.1", r));
+  const appPort = app.address().port;
   const internal = [];
-  const gw = new GatewayController({
-    configDir,
+  const gw = new TunnelGateway({
     cacheDir,
     nginxBin,
-    port: 4180,
-    basePath: "/authelia",
+    instanceKey: gatewayInstanceKey("demo-lifecycle"),
     registerInternal: (role, port) => internal.push({ role, port }),
     unregisterInternal: (role) => {
       const i = internal.findIndex((x) => x.role === role);
       if (i >= 0) internal.splice(i, 1);
     },
+    registerPid: () => {},
     log: () => {},
   });
   try {
-    await gw.registerHost("demo.ngrok-free.app", 5173, 9091); // validates + (no process yet)
-    const port = await gw.start(9091);
-    assert.equal(port, 4180);
-    assert.equal(internal.some((x) => x.role === "nginx"), true);
-    // host list survives
-    const registeredHosts = gw.hosts();
-    assert.equal(registeredHosts.length, 1);
-    assert.equal(registeredHosts[0].host, "demo.ngrok-free.app");
-    assert.equal(registeredHosts[0].port, 5173);
-    // actual HTTP round trip through the gateway
-    const res = await new Promise((resolve, reject) => {
-      const req = httpRequest(
-        { host: "127.0.0.1", port: 4180, path: "/", headers: { host: "demo.ngrok-free.app" } },
-        (r) => {
+    const port = await gw.start({ port: appPort, authMode: "none", scheme: "http" });
+    assert.ok(port > 0, "dedicated loopback port assigned");
+    assert.equal(internal.some((x) => x.role === gw.role), true, "internal registration uses a per-instance role");
+    // catch-all: an arbitrary Host reaches the app (public hostname is unknown before the tunnel starts)
+    for (const host of ["demo.ngrok-free.app", "another-host.example", "127.0.0.1"]) {
+      const res = await new Promise((resolve, reject) => {
+        const req = httpRequest({ host: "127.0.0.1", port, path: "/", headers: { host } }, (r) => {
           let b = "";
           r.on("data", (c) => (b += c));
           r.on("end", () => resolve({ status: r.statusCode, body: b }));
-        },
-      );
-      req.on("error", reject);
-      req.end();
-    });
-    // no upstream on 5173 → nginx returns 502 (auth_request to 9091 also empty)
-    assert.equal(res.status, 502);
+        });
+        req.on("error", reject);
+        req.end();
+      });
+      assert.equal(res.status, 200, `Host ${host} served by the dedicated gateway`);
+      assert.equal(res.body, "hello isolated");
+    }
+    assert.ok(existsSync(gw.accessLog), "access log written under the per-instance dir");
   } finally {
     await gw.stop();
+    app.close();
     rmSync(base, { recursive: true, force: true });
   }
+  assert.equal(internal.length, 0, "internal unregistered on stop");
+  assert.equal(existsSync(gw.rootDir), false, "per-instance config/log dir removed on stop");
 });
 
 test("redis: green start reports a port and stops", { timeout: 30_000 }, async () => {

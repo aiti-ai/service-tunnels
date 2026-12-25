@@ -82,6 +82,9 @@ export interface ExposeRuntimeState {
   };
   /** Upstream request override applied to this expose (display / restore). */
   upstream?: UpstreamRequestOverride;
+  /** Per-expose isolated nginx log paths (display; live registry wins). */
+  accessLog?: string;
+  errorLog?: string;
   startedAt: number;
 }
 

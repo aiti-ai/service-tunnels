@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { existsSync, mkdtempSync, rmSync, writeFileSync, chmodSync, mkdirSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync, chmodSync, mkdirSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
-import { createServer } from "node:http";
+import { createServer, request } from "node:http";
 
 /** Proof that the shared gateway/redis singletons work: two exposes with
  *  the SAME ServiceTunnels instance reuse ONE nginx (same port, one master
@@ -61,8 +61,20 @@ function countNginxMasters(cacheDir) {
   }
 }
 
-test("shared gateway: two exposes reuse ONE nginx (singleton)", { timeout: 60_000 }, async () => {
-  // find nginx robustly (it lives in /usr/sbin, often not on PATH)
+function instanceDirs(cacheDir) {
+  const tmp = join(cacheDir, "tmp");
+  if (!existsSync(tmp)) return [];
+  const out = [];
+  for (const d of readdirSync(tmp)) {
+    if (!/^nginx-\d+$/.test(d)) continue;
+    for (const sub of readdirSync(join(tmp, d))) {
+      if (existsSync(join(tmp, d, sub, "conf.d", "tunnel.conf"))) out.push(join(tmp, d, sub));
+    }
+  }
+  return out;
+}
+
+test("isolated gateways: two exposes get separate nginx processes, ports and dirs", { timeout: 60_000 }, async () => {
   const nginxBin = ["/usr/sbin/nginx", "/usr/local/sbin/nginx", "/opt/homebrew/sbin/nginx", "nginx"].find((c) => {
     try {
       if (c.includes("/")) return existsSync(c);
@@ -72,10 +84,8 @@ test("shared gateway: two exposes reuse ONE nginx (singleton)", { timeout: 60_00
       return false;
     }
   });
-  if (!nginxBin) {
-    return; // no nginx
-  }
-  const base = mkdtempSync(join(tmpdir(), "st-shared-"));
+  if (!nginxBin) return;
+  const base = mkdtempSync(join(tmpdir(), "st-isolated-"));
   const configDir = join(base, "config");
   const cacheDir = join(base, "cache");
   const binDir = join(base, "bin");
@@ -101,17 +111,32 @@ test("shared gateway: two exposes reuse ONE nginx (singleton)", { timeout: 60_00
     const r1 = await st.auth.expose(p1, { auth: true, provider: "portal", tunnelType: "ngrok", tunnelName: "t1", user: { name: "admin", password: "pw" } });
     const r2 = await st.auth.expose(p2, { auth: true, provider: "portal", tunnelType: "cloudflared", tunnelName: "t2", user: { name: "admin", password: "pw" } });
 
-    // both exposes produced a URL
     assert.equal(r1.url, "https://shared-a.ngrok.io");
     assert.equal(r2.url, "https://shared-b.trycloudflare.com");
+    assert.ok(r1.gateway?.nginx, "r1 has a per-expose gateway port");
+    assert.ok(r2.gateway?.nginx, "r2 has a per-expose gateway port");
+    assert.notEqual(r1.gateway.nginx, r2.gateway.nginx, "each expose gets its own nginx port");
+    assert.equal(countNginxMasters(cacheDir), 2, "one nginx master per expose");
+    assert.equal(instanceDirs(cacheDir).length, 2, "separate per-expose nginx config dirs");
+    // Both gateways are catch-all on their own port: an arbitrary Host reaches the right app.
+    const get = (port, host) => new Promise((resolve, reject) => {
+      request({ host: "127.0.0.1", port, path: "/", headers: { Host: host } }, (res) => {
+        let b = "";
+        res.on("data", (c) => (b += c));
+        res.on("end", () => resolve({ status: res.statusCode, body: b }));
+      }).on("error", reject).end();
+    });
+    const g1 = await get(r1.gateway.nginx, "any-host.example");
+    const g2 = await get(r2.gateway.nginx, "another-host.example");
+    // portal auth redirects (302) — the point is each dedicated port belongs to its own expose
+    assert.equal(g1.status, 302);
+    assert.equal(g2.status, 302);
 
-    // SAME nginx port → the shared singleton was reused (not a new nginx)
-    assert.ok(r1.gateway?.nginx, "r1 has a gateway port");
-    assert.equal(r1.gateway.nginx, r2.gateway.nginx, "two exposes share ONE nginx port");
-
-    // exactly ONE nginx master for this cache dir (no per-expose duplication)
-    const masters = countNginxMasters(cacheDir);
-    assert.equal(masters, 1, `expected 1 shared nginx master, found ${masters}`);
+    // Stopping one expose tears down only its isolated nginx; the other stays up.
+    await st.tunnels.stop("t1");
+    assert.equal(countNginxMasters(cacheDir), 1, "stopping expose t1 removes only its nginx");
+    assert.equal(instanceDirs(cacheDir).length, 1, "one instance dir remains");
+    assert.equal((await get(r2.gateway.nginx, "another-host.example")).status, 302, "t2 gateway still works after t1 stop");
   } finally {
     await st.shutdown();
     app1.close();

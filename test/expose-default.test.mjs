@@ -100,8 +100,8 @@ test("DEFAULT e2e: real cloudflared + authelia + redis + nginx (no stubs)", { ti
       `unauthed request blocked by authelia (got ${probe.status})`,
     );
 
-    // 4) SECOND expose (same ServiceTunnels) reuses the SAME nginx — the
-    //    singleton fix. Real cloudflared again, a different host, but ONE nginx.
+    // 4) SECOND expose (same ServiceTunnels) gets its OWN isolated nginx
+    //    (separate port/process), while authelia/redis stay shared.
     const exposed2 = await st.auth.expose(app2Port, {
       auth: true,
       provider: "authelia",
@@ -111,10 +111,10 @@ test("DEFAULT e2e: real cloudflared + authelia + redis + nginx (no stubs)", { ti
     summary.url2 = exposed2.url;
     summary.gateway2 = exposed2.gateway;
     assert.match(exposed2.url ?? "", /https:\/\/[a-z0-9-]+\.trycloudflare\.com/, "second real cloudflared URL");
-    assert.equal(
+    assert.notEqual(
       exposed2.gateway?.nginx,
       exposed.gateway.nginx,
-      "second expose reuses the SAME shared nginx (singleton)",
+      "second expose gets its own isolated nginx port",
     );
 
     summary.result = "PASS";

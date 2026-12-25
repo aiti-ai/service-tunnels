@@ -59,17 +59,17 @@ FAB init: fetch /__st_auth__ ──►  location = /__st_auth__
 
 ### 4.1 注入链路（gateway.ts）
 
-`GatewayHost` 新增选项：
+`TunnelGatewaySpec` 新增选项：
 
 ```ts
-interface GatewayHost {
+interface TunnelGatewaySpec {
   /** 注入「登录信息按钮」（悬浮 FAB：显示登录用户名 + 退出登录，可拖动四边
    *  停靠）。默认 false（显式开启）；仅 auth != "none" 时生效。 */
   loginInfoButton?: boolean;
 }
 ```
 
-conf 生成逻辑（`writeHostFile` / `generateGatewayNginx`）：
+conf 生成逻辑（`TunnelGateway` / `generateTunnelNginx`）：
 
 - `loginInfoButton && mode !== "none"` 时：
   1. **注入 HTML**：`<script id="__st_fab__">/* user-fab.js 内联 */</script>` 追加到现有 `inject` 内容之后（两个注入源拼接共用一个 sub_filter 槽位：`normalizeInject` 结果 + fabJS，或都不存在则单独创建）。导航过滤/map 机制、`Accept-Encoding` 剥离、gzip 重压全复用现有注入管道。
