@@ -24,6 +24,29 @@ function readBody(req, limit = 65536) {
   });
 }
 
+/** Standalone invalid-link page: served instead of the console when GET / carries no
+ *  (or a wrong) token. Deliberately self-contained (no JS, no data, no retry) — a
+ *  semi-anonymous visitor must not learn anything about the assistant or its URLs. */
+const INVALID_PAGE = [
+  '<!DOCTYPE html>',
+  '<html lang="en">',
+  '<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">',
+  '<title>Invalid link</title>',
+  '<style>',
+  'html,body{height:100%;margin:0}',
+  'body{display:flex;align-items:center;justify-content:center;background:#141415;color:#ededed;font:14px/1.7 -apple-system,\'Segoe UI\',Roboto,\'PingFang SC\',\'Microsoft YaHei\',sans-serif;padding:24px}',
+  '.box{max-width:420px;text-align:center}',
+  'h1{font-size:16px;font-weight:600;margin:0 0 10px}',
+  'p{margin:0 0 8px;color:#a1a1a6}',
+  'p.zh{color:#85858b;font-size:13px}',
+  '</style></head>',
+  '<body><div class="box">',
+  '<h1>Invalid or expired link</h1>',
+  '<p>This page requires a valid access token. Reopen the assistant from its card.</p>',
+  '<p class="zh" lang="zh-CN">链接无效或已过期：缺少或错误的访问令牌。请从助手卡片重新打开。</p>',
+  '</div></body></html>',
+].join("\n");
+
 function createHttpd(deps) {
   // deps: { port, token, log, cfg, assistantRoot, statusPageFile, urls, selfMeta }
   // NOTE: orch/orchestrator are wired later via wire() (created after the server listens).
@@ -51,16 +74,23 @@ function createHttpd(deps) {
 
     try {
       if (req.method === "GET" && (route === "/" || route === "/index.html")) {
+        // The page itself is token-gated too: a bare URL (no ?tk=) must show an
+        // invalid-link page, never the console with its URLs and action buttons.
+        if (!tokenOk(req, url)) {
+          res.writeHead(401, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+          res.end(INVALID_PAGE);
+          return;
+        }
         res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
-        res.end(statusPage || "<h1>upgrade-assistant</h1><p>status page missing</p>");
+        res.end(statusPage || "<h1>service-assistant</h1><p>status page missing</p>");
         return;
       }
       if (req.method === "GET" && route === "/status") {
         // token-gated: /status carries service identity, launch command, unit
         // paths — information a semi-anonymous visitor should not get for free
-        // (the page itself always has the tk from its URL)
         if (!tokenOk(req, url)) { json(res, 401, { error: "bad token" }); return; }
         if (!deps.orch) { json(res, 503, { error: "orchestrator not wired yet" }); return; }
+        try { await deps.orchestrator?.refreshParentHealth?.(); } catch (_) { /* probe is best-effort */ }
         json(res, 200, buildStatus());
         return;
       }

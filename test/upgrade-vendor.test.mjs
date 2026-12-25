@@ -817,3 +817,137 @@ test("vendored upgrade core imports every helper it calls", async () => {
   assert.ok(files.length > 10, `expected the whole vendored tree, got ${files.length} file(s)`);
   assert.deepEqual(findings, [], findings.join("\n"));
 });
+
+// ---- status page auth gate + restart-service hardening ------------------
+
+test("assistant page: GET / without a token answers 401 with an invalid-link page", async () => {
+  const { createHttpd } = require(path.join(vendor, "lib", "httpd.js"));
+  const { createLog } = require(path.join(vendor, "lib", "log.js"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ua-httpd-"));
+  try {
+    const log = createLog(dir);
+    const httpd = await createHttpd({
+      port: 0, token: "test-token-5dd6123b", log,
+      cfg: { plan: "restart-service", parent: { port: 1 }, upgrade: {}, assistant: {} },
+      assistantRoot: vendor,
+      statusPageFile: path.join(vendor, "lib", "status-page.html"),
+      urls: [],
+      selfMeta: { version: "test", runDir: dir, pid: process.pid, manager: "manual", startedAt: new Date().toISOString() },
+      orch: { phase: "ARMED", running: false, finalState: null, parentInfo: { name: "svc", port: 1 } },
+      orchestrator: { runtimeInfo: () => ({ armed: false }) },
+    });
+    const base = `http://127.0.0.1:${httpd.port}`;
+    const bare = await fetch(`${base}/`);
+    const bareBody = await bare.text();
+    assert.equal(bare.status, 401);
+    assert.match(bareBody, /Invalid or expired link/);
+    assert.ok(!/Trigger upgrade|Restart service|id="btnUp"/.test(bareBody), "no console controls leak without a token");
+    const good = await fetch(`${base}/?tk=test-token-5dd6123b`);
+    assert.equal(good.status, 200);
+    assert.match(await good.text(), /id="btnUp"/);
+    const hdr = await fetch(`${base}/`, { headers: { "X-Assistant-Token": "test-token-5dd6123b" } });
+    assert.equal(hdr.status, 200);
+    httpd.close();
+    log.close?.();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("status page: restart plan is plan-aware (title / banner / toast, no upgrade wording)", () => {
+  const html = fs.readFileSync(path.join(vendor, "lib", "status-page.html"), "utf8");
+  // plan-aware title keys exist in both languages and are mapped in applyI18n
+  assert.match(html, /"titleRestart": "Restart service"/);
+  assert.match(html, /"titleRestart": "重启服务"/);
+  assert.match(html, /key === "title"[\s\S]{0,200}titleRestart/);
+  assert.match(html, /"rbBannerRestart"/);
+  // primary action toast follows the plan instead of always saying "Upgrade started"
+  assert.match(html, /"restart-service": t\("restartStarted"/);
+  assert.match(html, /started\[plan\]/);
+  // the page no longer authenticates itself from sessionStorage when the server gates GET /
+  assert.ok(!/history\.replaceState\(null, "", location\.pathname\)/.test(html), "the tk stays in the URL (reload must work)");
+  // failed POSTs must throw (no false success toast)
+  assert.match(html, /if \(!res\.ok\) \{[\s\S]{0,200}throw new Error\(msg\);/);
+});
+
+test("restart-service drill (bare form): stop byPort, respawn parent.start, verify, DONE", { timeout: 60_000 }, async () => {
+  const MOCK_SRC = 'const http=require("http");const port=parseInt(process.env.MOCK_PORT,10);' +
+    'http.createServer((req,res)=>{res.writeHead(200,{"content-type":"application/json"});' +
+    'res.end(JSON.stringify({ok:true}));}).listen(port,"127.0.0.1");';
+  const pickPort = await new Promise((resolve) => {
+    const s = require("node:http").createServer();
+    s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => resolve(p)); });
+  });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ua-restart-bare-"));
+  const cfgFile = path.join(dir, "upgrade.json");
+  fs.writeFileSync(cfgFile, JSON.stringify({
+    plan: "restart-service",
+    parent: { port: pickPort, start: { cmd: process.execPath, args: ["-e", MOCK_SRC], env: { MOCK_PORT: String(pickPort) } } },
+  }));
+  const { spawn } = require("node:child_process");
+  const bare = spawn(process.execPath, ["-e", MOCK_SRC], { stdio: "ignore", env: { ...process.env, MOCK_PORT: String(pickPort) } });
+  await new Promise((r) => setTimeout(r, 400));
+  try {
+    const cfg = loadConfig(cfgFile).cfg;
+    const { createLog } = require(path.join(vendor, "lib", "log.js"));
+    const { createPlugins } = require(path.join(vendor, "lib", "plugins", "index.js"));
+    const { createOrchestrator } = require(path.join(vendor, "lib", "orchestrate.js"));
+    const runDir = path.join(dir, "run");
+    fs.mkdirSync(runDir, { recursive: true });
+    const log = createLog(runDir);
+    const plugins = createPlugins({ log: { log() {} }, assistantRoot: vendor, onConsole: () => {}, ptyModule: null });
+    const orch = createOrchestrator({
+      exit: () => {}, cfg, log, manager: plugins.byId.manual, plugins, availability: {},
+      runDir, ptyModule: null, urls: [], exposeCleanup: null, assistantMeta: {},
+    });
+    orch.armMaxRuntime();
+    await orch.runUpgrade();
+    assert.equal(orch.orch.finalState, "DONE", `finalState=${orch.orch.finalState} err=${orch.orch.error}`);
+    const oldPidGone = await new Promise((resolve) => {
+      try { process.kill(bare.pid, 0); resolve(false); } catch { resolve(true); }
+    });
+    assert.ok(oldPidGone, "the pre-existing bare process was stopped");
+    // the respawned parent is detached: clean it up so the test leaves nothing behind
+    try { if (orch.orch.parentInfo.pid) process.kill(orch.orch.parentInfo.pid, "SIGKILL"); } catch { /* gone */ }
+  } finally {
+    try { bare.kill("SIGKILL"); } catch { /* already gone */ }
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("restart-service failure keeps the assistant up (auto-stop countdown paused)", { timeout: 30_000 }, async () => {
+  const pickPort = await new Promise((resolve) => {
+    const s = require("node:http").createServer();
+    s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => resolve(p)); });
+  });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ua-restart-fail-"));
+  const cfgFile = path.join(dir, "upgrade.json");
+  fs.writeFileSync(cfgFile, JSON.stringify({
+    plan: "restart-service",
+    parent: { port: pickPort },
+    service: { name: "mock-svc", manager: "stub" },
+  }));
+  try {
+    const cfg = loadConfig(cfgFile).cfg;
+    const { createLog } = require(path.join(vendor, "lib", "log.js"));
+    const { createPlugins } = require(path.join(vendor, "lib", "plugins", "index.js"));
+    const { createOrchestrator } = require(path.join(vendor, "lib", "orchestrate.js"));
+    const runDir = path.join(dir, "run");
+    fs.mkdirSync(runDir, { recursive: true });
+    const log = createLog(runDir);
+    const plugins = createPlugins({ log: { log() {} }, assistantRoot: vendor, onConsole: () => {}, ptyModule: null });
+    const manager = { id: "stub", stop: async () => true, start: async () => { throw new Error("boom-start"); } };
+    const orch = createOrchestrator({
+      exit: () => {}, cfg, log, manager, plugins, availability: {},
+      runDir, ptyModule: null, urls: [], exposeCleanup: null, assistantMeta: {},
+    });
+    orch.armMaxRuntime();
+    await orch.runUpgrade();
+    assert.equal(orch.orch.finalState, "FAILED");
+    const ri = orch.runtimeInfo();
+    assert.equal(ri.paused, true, "max-runtime must be paused after a failed restart so the result page stays up");
+    assert.equal(ri.armed, true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

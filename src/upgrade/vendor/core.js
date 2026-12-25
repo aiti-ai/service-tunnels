@@ -505,7 +505,12 @@ async function main(argv, opts = {}) {
   process.on("SIGTERM", () => onSignal("SIGTERM"));
 
   // ---------- arm: wait for POST /upgrade (or auto-start) ----------
-  log.log("info", `assistant armed - open the status page and press "Trigger upgrade" (target ${cfg.upgrade.target})`);
+  const armedAction = cfg.plan === "restart-service" ? "Restart service"
+    : cfg.plan === "stop-service" ? "Stop service"
+    : cfg.plan === "unregister-service" ? "Unregister service"
+    : cfg.plan === "register-service" ? "Register & switch"
+    : "Trigger upgrade";
+  log.log("info", `assistant armed - open the status page and press "${armedAction}" (plan ${cfg.plan || "upgrade"}${cfg.upgrade.target ? `, target ${cfg.upgrade.target}` : ""})`);
   if (cfg.assistant.autoStart) {
     await sleep(1500);
     log.log("info", "autoStart=true - starting upgrade");

@@ -176,15 +176,16 @@ button:disabled{opacity:.35;cursor:not-allowed}
 <div class="dead" id="dead">
   <span data-i18n="deadTitle">Assistant has stopped (SSE closed)</span><br><br>
   <span class="mono" style="font-size:12px" id="reportPath"></span><br><br>
-  <span data-i18n="deadRefresh">Refresh your browser to reach the</span> <b data-i18n="newVersion">new version</b>
+  <span data-i18n="deadRefresh">Refresh your browser to reach the</span> <b id="newVerLabel" data-i18n="newVersion">new version</b>
 </div>
 
 <script>
 "use strict";
-// token: SHOW_ACCESS link carries ?tk=; park it in sessionStorage and scrub the address bar
+// token: SHOW_ACCESS link carries ?tk=; the server gates GET / on it too, so the
+// address bar keeps the token (a reload must still work). Store it for later actions.
 const qs = new URLSearchParams(location.search);
 let TK = qs.get("tk") || sessionStorage.getItem("ua_tk") || "";
-if (qs.get("tk")) { sessionStorage.setItem("ua_tk", TK); history.replaceState(null, "", location.pathname); }
+if (qs.get("tk")) sessionStorage.setItem("ua_tk", TK);
 
 // ---- i18n (zero-dependency, self-contained) ----
 // LANG resolution: ?lang= (the launcher's /launch appends the host UI locale)
@@ -198,9 +199,13 @@ const I18N_EN = {
   "consoleEmpty": "Waiting for the orchestration to start — the {name} console output and assistant event lines stream here.",
   "sourcePage": "Source page",
   "sourceOpen": "open",
+  "titleRestart": "Restart service",
+  "titleStop": "Stop service",
+  "titleUnreg": "Unregister service",
+  "titleRegister": "Register service",
   "rtLeft": "auto-stop in {t}",
   "rtPaused": "auto-stop paused",
-  "abortRollback": "Abort the running upgrade, roll back and stop the assistant?",
+  "abortRollback": "Abort the running operation, roll back and stop the assistant?",
   "stopNow": "Stop the assistant now?",
   "abortBtn": "Abort & rollback",
   "progressTitle": "PROGRESS &middot; NINE STEPS",
@@ -211,6 +216,8 @@ const I18N_EN = {
   "doneBanner": "Upgrade done",
   "doneRefresh": "refresh the target page to see the new version",
   "rbBanner": "Upgrade failed &mdash; rolled back automatically, {name} restored",
+  "rbBannerRestart": "Restart failed &mdash; rolled back automatically, {name} restored",
+  "rbBannerRegister": "Register failed &mdash; rolled back automatically, {name} restored",
   "failBanner": "FINAL STATE FAILED &mdash; rollback did not succeed, manual intervention required",
   "parentLabel": "service",
   "version": "version",
@@ -236,6 +243,7 @@ const I18N_EN = {
   "eventsTitle": "ASSISTANT EVENTS (events.jsonl)",
   "deadTitle": "Assistant has stopped (SSE closed)",
   "deadRefresh": "Refresh your browser to reach the",
+  "deadRefreshService": "Refresh your browser to reopen {name}",
   "newVersion": "new version",
   "confirmUpgrade": "Trigger the upgrade? Services will be stopped and the target rebuilt (recover: rollback button / standalone status page).",
   "confirmRegister": "Register and switch to the managed service? The bare process stops and the service takes over (assistant verifies; rollback is automatic on failure).",
@@ -258,7 +266,7 @@ const I18N_EN = {
   "SUB.VERIFY_STOPPED": "port free + unit inactive (confirmed stop)",
   "SUB.START_SERVICE": "start the registered service (manager-native)",
   "SUB.UPGRADE": "preCommands - SWAP - env rewrite (downtime)",
-  "SUB.RESTART_PARENT": "start {name} (argv+env restored)",
+  "SUB.RESTART_PARENT": "restart {name} (stop, then start with argv+env)",
   "SUB.VERIFY": "poll health + expect match",
   "SUB.DONE": "closing page + self-stop countdown",
   "SUB.STOP_ASS": "report persisted - exit",
@@ -266,6 +274,9 @@ const I18N_EN = {
   "degraded": "The live event stream is not arriving - falling back to polling (2s). Progress is still accurate; if a reverse proxy sits in front of the assistant, that path needs proxy_buffering off for instant updates.",
   "confirmRestart": "Restart {name}? (brief service interruption)",
   "upgradeStarted": "Upgrade started — progress in the nine-step panel",
+  "stopStarted": "Stop started — this page stays up for the result",
+  "registerStarted": "Register & switch started — the assistant takes over the service",
+  "unregisterStarted": "Unregister started — the unit is being removed",
   "rollbackStarted": "Rollback started — the service will be restored when it finishes",
   "restartStarted": "Restart started — the service comes back automatically (see the events table)",
   "shutdownStarted": "Assistant stopping…",
@@ -286,9 +297,13 @@ const I18N = {
     "consoleEmpty": "等待编排开始——{name} 控制台输出与助手事件行将在此实时滚动。",
     "sourcePage": "来源页面",
     "sourceOpen": "打开",
+    "titleRestart": "重启服务",
+    "titleStop": "停止服务",
+    "titleUnreg": "注销服务",
+    "titleRegister": "注册服务",
     "rtLeft": "{t} 后自动停止",
     "rtPaused": "自动停止已暂停",
-    "abortRollback": "中止升级并回滚，然后停止助手？",
+    "abortRollback": "中止当前操作并回滚，然后停止助手？",
     "stopNow": "立即停止助手？",
     "abortBtn": "中止并回滚",
     "progressTitle": "升级进度 · 九步编排",
@@ -299,6 +314,8 @@ const I18N = {
     "doneBanner": "升级完成",
     "doneRefresh": "请刷新目标页面查看新版本",
     "rbBanner": "升级失败——已自动回滚，{name} 已恢复",
+    "rbBannerRestart": "重启失败——已自动回滚，{name} 已恢复",
+    "rbBannerRegister": "注册失败——已自动回滚，{name} 已恢复",
     "failBanner": "终态失败——回滚未成功，需要人工处理",
     "version": "版本",
     "port": "端口",
@@ -324,6 +341,7 @@ const I18N = {
     "eventsTitle": "助手事件（events.jsonl）",
     "deadTitle": "助手已停止（SSE 断开）",
     "deadRefresh": "请刷新浏览器访问 {name} 的",
+    "deadRefreshService": "请刷新浏览器重新打开 {name}",
     "newVersion": "新版本",
     "confirmUpgrade": "确认开始升级？服务将停止并重建目标（恢复手段：回滚按钮 / 独立状态页）。",
     "confirmRegister": "确认注册并切换为服务托管？裸进程将停止，由服务接管（助手实时验证；失败自动回滚）。",
@@ -346,7 +364,7 @@ const I18N = {
     "SUB.VERIFY_STOPPED": "端口释放 + 单元已停（确认停止）",
     "SUB.START_SERVICE": "启动已注册的服务（管理器原生）",
     "SUB.UPGRADE": "preCommands · SWAP · env 改写（停机窗口）",
-    "SUB.RESTART_PARENT": "启动 {name}（argv+env 还原）",
+    "SUB.RESTART_PARENT": "重启 {name}（停止后按原参数启动）",
     "SUB.VERIFY": "健康轮询 + 期望比对",
     "SUB.DONE": "收尾页 + 自停倒计时",
     "SUB.STOP_ASS": "报告持久化 · 退出",
@@ -354,6 +372,9 @@ const I18N = {
     "degraded": "实时事件流没有到达，已自动降级为轮询（2 秒）。进度仍然准确；如果前面有反向代理，需要在该路径关闭 proxy_buffering 才能实时刷新。",
     "confirmRestart": "重启 {name}？（服务将短暂中断）",
     "upgradeStarted": "升级已开始 —— 进度见左侧九步编排",
+    "stopStarted": "停止已开始 —— 本页保持在线展示结果",
+    "registerStarted": "注册并切换已开始 —— 助手接管服务",
+    "unregisterStarted": "注销已开始 —— 正在移除服务单元",
     "rollbackStarted": "回滚已启动 —— 完成后服务将自动恢复",
     "restartStarted": "重启已启动 —— 完成后服务自动恢复（进度见事件表）",
     "shutdownStarted": "助手停止中…",
@@ -409,9 +430,22 @@ function applyI18n(){
       el.innerHTML = t(plan === "register-service" ? "h1Register" : plan === "stop-service" ? "h1Stop" : plan === "unregister-service" ? "h1Unreg" : plan === "restart-service" ? "h1Restart" : "h1").split("{name}").join(SVC_NAME);
       return;
     }
+    if (key === "title") {
+      key = plan === "register-service" ? "titleRegister" : plan === "stop-service" ? "titleStop" : plan === "unregister-service" ? "titleUnreg" : plan === "restart-service" ? "titleRestart" : "title";
+    }
+    if (key === "rbBanner") {
+      if (plan === "restart-service") key = "rbBannerRestart";
+      else if (plan === "register-service") key = "rbBannerRegister";
+    }
+    if (key === "deadRefresh" && plan !== "upgrade") {
+      el.innerHTML = t("deadRefreshService").split("{name}").join(SVC_NAME);
+      return;
+    }
     if (el.id === "copyLog" && el.dataset.copied === "1") return;
     el.innerHTML = t(key).split("{name}").join(SVC_NAME);
   });
+  const nv = document.getElementById("newVerLabel");
+  if (nv) nv.style.display = plan === "upgrade" ? "" : "none";
   document.documentElement.lang = LANG;
   $("btnLang").title = "Language / 语言";
 }
@@ -563,13 +597,32 @@ async function api(path, body){
   const res = await fetch(path, {method:"POST", headers:{"X-Assistant-Token":TK,"Content-Type":"application/json"},
     body: body?JSON.stringify(body):undefined});
   const j = await res.json().catch(()=>({}));
-  if (!res.ok) log("err", `${path} -> ${res.status} ${j.error||""}`);
-  else log("ok", `${path} -> ${res.status}`);
+  if (!res.ok) {
+    const msg = `${path} -> ${res.status} ${j.error||""}`.trim();
+    log("err", msg);
+    throw new Error(msg);
+  }
+  log("ok", `${path} -> ${res.status}`);
   return j;
+}
+// Replaced the page with the bare invalid-link notice when the token stops being
+// accepted (rotated token, reloaded old link): no controls, no data, no retry loop.
+function showInvalid(){
+  try {
+    document.title = "Invalid link";
+    document.body.innerHTML = '<div style="max-width:420px;margin:18vh auto;padding:0 24px;text-align:center;color:#a1a1a6;font:14px/1.7 -apple-system,\'Segoe UI\',Roboto,sans-serif">'
+      + '<h1 style="color:#ededed;font-size:16px;font-weight:600">Invalid or expired link</h1>'
+      + '<p>This page requires a valid access token. Reopen the assistant from its card.</p>'
+      + '<p lang="zh-CN">链接无效或已过期：缺少或错误的访问令牌。请从助手卡片重新打开。</p></div>';
+  } catch(_) { /* ignore */ }
 }
 async function refreshStatus(){
   try {
-    status = await (await fetch("/status?tk=" + encodeURIComponent(TK))).json();
+    const r = await fetch("/status?tk=" + encodeURIComponent(TK));
+    if (r.status === 401 || r.status === 403) { showInvalid(); return; }
+    if (!r.ok) return;
+    status = await r.json();
+    if (status && status.error) { showInvalid(); return; }
     renderStatus();
   } catch(_){ /* assistant gone -> SSE will die too */ }
 }
@@ -698,7 +751,9 @@ function startDegrade(){
   const tick = async () => {
     if (!degraded) return;
     try {
-      const s = await (await fetch("/status?tk=" + encodeURIComponent(TK))).json();
+      const rr = await fetch("/status?tk=" + encodeURIComponent(TK));
+      if (rr.status === 401 || rr.status === 403) { showInvalid(); return; }
+      const s = await rr.json().catch(() => null);
       if (s && s.snapshot) applySnapshot(s.snapshot);
       status = s;
       refreshStatus();
@@ -814,6 +869,7 @@ async function actBtn(btn, path, opts){
     btn.dataset.origHtml = btn.innerHTML;
     btn.innerHTML = "&#9888; " + t("confirmInline");
     btn.style.outline = "2px solid var(--warn,#d97706)";
+    toast(esc(String(o.confirmMsg)), "info");
     setTimeout(() => {
       if (btn.dataset.armed === "1") {
         btn.dataset.armed = "";
@@ -852,7 +908,14 @@ $("btnUp").onclick = ()=>{
     "stop-service": t("confirmStop", svcLabel()),
     "unregister-service": t("confirmUnregister", svcLabel()),
   };
-  actBtn($("btnUp"), "/upgrade", { confirmMsg: msgs[plan] || t("confirmUpgrade"), doneToast: t("upgradeStarted") });
+  const started = {
+    "upgrade": t("upgradeStarted"),
+    "register-service": t("registerStarted"),
+    "restart-service": t("restartStarted", svcLabel()),
+    "stop-service": t("stopStarted"),
+    "unregister-service": t("unregisterStarted"),
+  };
+  actBtn($("btnUp"), "/upgrade", { confirmMsg: msgs[plan] || t("confirmUpgrade"), doneToast: started[plan] || t("upgradeStarted") });
 };
 $("btnRb").onclick = ()=>{
   actBtn($("btnRb"), "/rollback", { confirmMsg: t("confirmRollback"), doneToast: t("rollbackStarted") });

@@ -79,8 +79,9 @@ function createOrchestrator(deps) {
   const plan = cfg.plan || "upgrade";
   // manual form = assistant owns start/stop by itself. register-service configs carry
   // parent.start too (rollback capital) but are NOT manual form: a real manager does
-  // the registration and the service start.
-  const manualForm = plan === "upgrade" && !!cfg.parent.start;
+  // the registration and the service start. A bare restart-service (no service block)
+  // respawns from parent.start the same way an upgrade manual parent does.
+  const manualForm = (plan === "upgrade" || (plan === "restart-service" && !cfg.service)) && !!cfg.parent.start;
   const svcName = cfg.service && cfg.service.name;
   const dirMode = !!(cfg.upgrade.releases && cfg.upgrade.current);
 
@@ -154,7 +155,7 @@ function createOrchestrator(deps) {
       log.log("info", `parent spawned: pid=${p.pid} mode=${p.mode}`);
       return { pid: p.pid };
     }
-    if (cfg.service.manager === undefined && cfg.service.start) {
+    if (cfg.service && cfg.service.manager === undefined && cfg.service.start) {
       // direct-command service form: start via detached spawn (commands are one-shot verbs)
       const { spawnParent } = require("./proc");
       const p = spawnParent(cfg.service.start, onConsole, deps.ptyModule);
@@ -185,7 +186,7 @@ function createOrchestrator(deps) {
         if (!r.stopped && r.reason !== "no listener") throw new Error(`stopByPort failed: ${r.reason}`);
         if (!r.stopped) log.log("info", "parent not running before switch (nothing to stop)");
       }
-    } else if (!manualForm && cfg.service.manager === undefined && cfg.service.stop) {
+    } else if (!manualForm && cfg.service && cfg.service.manager === undefined && cfg.service.stop) {
       const r = await runCommand({ cmd: cfg.service.stop.cmd, args: cfg.service.stop.args, cwd: cfg.service.stop.cwd, pty: false, ptyModule: deps.ptyModule }, onConsole);
       if (r.code !== 0) throw new Error(`service stop command failed: exit=${r.code}`);
     } else if (!manualForm) {
@@ -415,14 +416,22 @@ function createOrchestrator(deps) {
     let n = 0, code = 0;
     for (;;) {
       n++;
+      const t0 = Date.now();
       try {
         const ctl = new AbortController();
         const t = setTimeout(() => ctl.abort(), 5000);
         const res = await fetch(url, { signal: ctl.signal });
         clearTimeout(t);
         code = res.status;
-        if (res.status >= 200 && res.status < 300) { log.verify({ n, label: "verify", code, ms: 0, extracted: null, ok: true, expect: "2xx" }); return code; }
+        if (res.status >= 200 && res.status < 300) {
+          log.verify({ n, label: "verify", code, ms: Date.now() - t0, extracted: null, ok: true, expect: "2xx" });
+          return code;
+        }
       } catch { code = code || 0; }
+      // keep the page's verify bar alive while a slow boot is being waited on
+      if (n === 1 || n % 5 === 0) {
+        log.verify({ n, label: "verify", code, ms: Date.now() - t0, extracted: null, ok: false, expect: "2xx" });
+      }
       if (Date.now() >= deadline) throw new Error(`health probe failed after ${n} attempts in ${timeoutMs}ms (last code=${code})`);
       await sleep(1000);
     }
@@ -450,6 +459,15 @@ function createOrchestrator(deps) {
   /** restart-service: the assistant restarts the parent (manager.restart /
    *  byPort + respawn from parent.start) and verifies health. One retry on a
    *  failed start (restart-pipeline semantics). Terminal DONE page stays up. */
+  // A restart waits long enough for a slow boot (large app, first compile, a
+  // concurrent build finishing): giving up early leaves the service DOWN.
+  // `parent.restartHealthTimeoutMs` overrides the default for drill/tests.
+  const RESTART_HEALTH_TIMEOUT_MS = 240000;
+  const restartHealthTimeoutMs = () => {
+    const v = Number(cfg.parent && cfg.parent.restartHealthTimeoutMs);
+    return Number.isFinite(v) && v > 0 ? v : RESTART_HEALTH_TIMEOUT_MS;
+  };
+
   async function runRestartService() {
     if (orch.running) throw new ApiError(409, "orchestration already running");
     orch.running = true; orch.abortRequested = false; orch.finalState = null; orch.error = null;
@@ -473,7 +491,7 @@ function createOrchestrator(deps) {
       await step("VERIFY", async () => {
         // health-only probe synthesized here (restart-service configs carry no
         // upgrade.verify — the operator just wants "is it back up")
-        const code = await waitParentHealthy(cfg.parent.port);
+        const code = await waitParentHealthy(cfg.parent.port, restartHealthTimeoutMs());
         return `code=${code}`;
       });
       await step("DONE", async () => {
@@ -501,6 +519,9 @@ function createOrchestrator(deps) {
       }
       orch.phase = orch.finalState === "ROLLBACK" ? "ROLLBACK" : "FAILED";
       orch.running = false;
+      // never vanish on a failed restart: keep the result page (retry / manual
+      // recovery) up until the operator closes it or resumes the countdown
+      holdForOperator("restart failed - waiting for operator");
     }
   }
 
@@ -534,6 +555,7 @@ function createOrchestrator(deps) {
       orch.finalState = "FAILED";
       orch.phase = "FAILED";
       orch.running = false;
+      holdForOperator("stop failed - waiting for operator");
     }
   }
 
@@ -574,6 +596,7 @@ function createOrchestrator(deps) {
       orch.finalState = "FAILED";
       orch.phase = "FAILED";
       orch.running = false;
+      holdForOperator("unregister failed - waiting for operator");
     }
   }
 
@@ -651,6 +674,7 @@ function createOrchestrator(deps) {
         orch.phase = "FAILED";
         log.log("err", "FINAL STATE FAILED: switch left in broken state, assistant stays up for manual intervention (max-runtime still bounds it)");
         orch.running = false;
+        holdForOperator("register failed - waiting for operator");
       }
     }
   }
@@ -927,6 +951,13 @@ function createOrchestrator(deps) {
    *  The toggle must follow the OPERATOR's intent, not the internal flag: step()
    *  pauses max-runtime for its own duration, so `runtimePaused` is already true when
    *  a phase runs — keying off it turned the user's "pause" into a resume. */
+  /** Freeze the auto-stop countdown after a terminal failure so the operator
+   *  keeps the result page (and its retry button) in front of them. Marked as an
+   *  operator pause so the page toggle can resume it; step boundaries never
+   *  override it. */
+  function holdForOperator(why) {
+    try { pauseRuntime(why, { byUser: true }); } catch (_) { /* ignore */ }
+  }
   function toggleRuntimePause() {
     return runtimePausedByUser
       ? resumeRuntime("status page toggle", { byUser: true })
@@ -957,6 +988,28 @@ function createOrchestrator(deps) {
     log.log("warn", `max-runtime resumed (${Math.round(remain / 1000)}s remaining) — ${why}`);
     return { paused: false, remainingMs: runtimeRemaining };
   }
+  /** Live parent health probe for the status endpoint. Mid-flight states are owned
+   *  by verifyLoop / the crash monitor; when idle (armed or terminal) the recorded
+   *  healthy/pid go stale — e.g. after a failed restart the operator may bring the
+   *  service back by other means and the page must reflect that. */
+  async function refreshParentHealth() {
+    if (orch.running && !orch.finalState) return;
+    try {
+      const ctl = new AbortController();
+      const t = setTimeout(() => ctl.abort(), 1500);
+      const res = await fetch(`http://127.0.0.1:${cfg.parent.port}/`, { signal: ctl.signal });
+      clearTimeout(t);
+      orch.parentInfo.healthy = res.status >= 200 && res.status < 300;
+    } catch (_) {
+      orch.parentInfo.healthy = false;
+    }
+    try {
+      const pid = await findPidByPort(cfg.parent.port);
+      if (pid) orch.parentInfo.pid = orch.parentInfo.pid || pid;
+      else if (!orch.running) orch.parentInfo.pid = null;
+    } catch (_) { /* pid bookkeeping is best-effort */ }
+  }
+
   function runtimeInfo() {
     const remainingMs = runtimePaused ? runtimeRemaining : Math.max(0, runtimeDeadline - Date.now());
     return { paused: runtimePaused, pausedByUser: runtimePausedByUser, remainingMs, armed: !!(runtimeTimer || runtimePaused) };
@@ -973,7 +1026,7 @@ function createOrchestrator(deps) {
   return {
     orch, PHASES, ApiError,
     runUpgrade, rollbackOnly, restartParentOnly, shutdown, stopSelf,
-    startMonitor, stopMonitor, armMaxRuntime, writeStdin, toggleRuntimePause, runtimeInfo,
+    startMonitor, stopMonitor, armMaxRuntime, writeStdin, toggleRuntimePause, runtimeInfo, refreshParentHealth,
     serviceSpec,
     resumeFrom: (mainIdx) => { orch.resumeIdx = mainIdx; },
   };
