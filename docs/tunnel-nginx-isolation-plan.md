@@ -188,6 +188,19 @@ updated: 2026-12-25
 - 真实 nginx 配置验证：`nginx -t` 通过；`client_header_timeout 0` 实测导致连接立即被关闭，
   已改为 `7d`；catch-all 下任意 Host 均由该专属端口服务；注入/认证/oauth2/upstream e2e 通过。
 
+### 多平台实测记录（23 / 24 / 48-Docker）
+
+- **48 本机 Linux（Node 24.11，nginx 1.26.3）**：`npm test` 全绿（602 tests，595 pass / 7 skipped / 0 fail）。
+- **48 Docker（aiti/piweb-test:latest，Debian 12，Node 24，nginx 1.22.1）**：容器内 `apt install nginx procps openssh-client` 后 `npm test` 全绿（602 tests，592 pass / 10 skipped / 0 fail）。
+  - 实测发现容器以 root 运行时 nginx worker 会掉到编译期用户 www-data，无法读取 0700 实例目录（404/403）；已修复：`generateTunnelNginxMain` 在 POSIX uid=0 时输出 `user <owner>;`（非 root 不发该指令，Windows 不发）。
+- **23 macOS 11（Intel，Node 22.23，nginx 1.17.10）**：
+  - 修复 `resolveNginx` 增加 `/usr/local/bin/nginx`、`/opt/homebrew/bin/nginx`（brew 的 nginx 不在非交互 SSH PATH 里；修复后 expose/gateway 全部可用）。
+  - 关键定向套件 66/66 通过（tunnel-nginx-isolation、auth、gateway-portal、inject、user-fab、upstream-request、expose-shared、tools、token）。
+  - 全量 `node --test`：579 pass / 19 skipped / 4 fail；其中 3 个为环境/既有问题（portal timing 测试在慢机上 36ms vs 1ms 抖动；fail-clean 中两个用例需从镜像下载 ngrok 二进制，mac 上 `tar -xzf` 失败，疑网络/镜像内容问题），1 个 `tunnel-param-schema` 读 `dist/` 过期——esbuild 0.28.2 在 macOS 11 上 dyld 崩溃（已知限制，`npm run build` 的 justget 阶段失败）；改用 `npx tsc -p tsconfig.build.json && node scripts/fix-dts.mjs && node scripts/copy-vendor.mjs` 重建 dist 后该测试通过。
+- **24 Windows（Node 24.13，nginx 1.27.4）**：`ST_TEST_NGINX_BIN` / `SERVICE_TUNNELS_TOOLPATHS` 指向已有 nginx.exe 后，下列套件逐一全绿：`tunnel-nginx-isolation`（含 .cmd 假隧道、等待窗口、nginx 就绪后启动隧道、app 重启容错、同名替换、清理）、`auth`、`inject`、`user-fab`、`gateway-portal`、`upstream-request`、`security/vendor-and-gateway`、`token`、`hardening`、`proxy`、`tools`（含 `downloadedPath` 的 Windows `.cmd` forwarder 缓存探测）。
+  - 实测发现并修复：Windows 上整份配置 `slashPaths` 会把 `nginxQuote` 的 `\"` 转义也替换成 `/`（导致 `server_name _` 之外的加引号字符串配置解析失败）——改为只对路径值做 `cfgPath`，不再改整份配置文本；probe inject 能力时 Windows 需传 `-p dirname(bin)` 且路径走 `cfgPath`；测试用假隧道在 Windows 用 `.cjs`（避免家目录 `package.json` `"type":"module"`）。
+- **真实 localtunnel 2.0.2（未打补丁客户端）**：48 Linux 上双 expose 隔离、app 重启容错、空闲 68s 后公网 URL 仍 200、`Connection: close`、shutdown 清零均通过（见上）。
+
 ### 遗留事项与后续建议
 
 - Windows 上的 per-expose nginx 生命周期（taskkill /T 分支）未在本机做 e2e（Linux 已实测）；
