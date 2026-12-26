@@ -1,3 +1,8 @@
+## 0.8.1 (2026-12-26)
+
+- Tunnel picker favourites updated: `devtunnel` is now starred; `serveo` and
+  `bore` are no longer starred.
+
 ## 0.8.0 (2026-12-26)
 
 Microsoft Dev Tunnels support + generic CLI sign-in:

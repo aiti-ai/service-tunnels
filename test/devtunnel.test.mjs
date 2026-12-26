@@ -86,12 +86,17 @@ test("validateTunnelConfig: devtunnel accepts valid expiration and rejects bad v
   }
 });
 
-test("devtunnel schema: exposes the expiration parameter, not favorite/dangerous, HTTP-only", async () => {
+test("devtunnel schema: expiration param, favourite metadata, HTTP-only", async () => {
   const { tunnelParamSchema, tunnelMeta, tunnelSupportsTcp, TUNNEL_LOGIN } = await loadTunnels();
   const specs = tunnelParamSchema("devtunnel");
   assert.deepEqual(specs.map((s) => s.key), ["expiration"]);
   assert.equal(specs[0].label, "Tunnel lifetime");
-  assert.deepEqual(tunnelMeta("devtunnel"), {});
+  // Favourites: devtunnel starred; serveo/bore unstarred (cloudflared/localtunnel keep theirs).
+  assert.deepEqual(tunnelMeta("devtunnel"), { favorite: true });
+  assert.deepEqual(tunnelMeta("serveo"), {});
+  assert.deepEqual(tunnelMeta("bore"), {});
+  assert.deepEqual(tunnelMeta("cloudflared"), { favorite: true });
+  assert.deepEqual(tunnelMeta("localtunnel"), { favorite: true });
   assert.equal(tunnelSupportsTcp("devtunnel"), false);
   // Login is declared as data, not hardcoded in the generic login manager.
   assert.equal(TUNNEL_LOGIN.devtunnel?.tool, "devtunnel");

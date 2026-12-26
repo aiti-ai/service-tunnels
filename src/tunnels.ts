@@ -1130,11 +1130,11 @@ export function tunnelParamSchemas(): Record<string, ParamSpec[]> {
   );
 }
 
-/** Per-type UI metadata. `favorite` marks zero-account / few-params /
- *  immediately-usable types (localtunnel/serveo/cloudflared/bore) — clients
- *  sort them first and surface a badge. `dangerous` marks types that execute
- *  arbitrary user-supplied shell commands (e.g. `command`) — clients should
- *  hide or gate them behind explicit confirmation. */
+/** Per-type UI metadata. `favorite` marks recommended types
+ *  (cloudflared/localtunnel/devtunnel) — clients sort them first and surface
+ *  a badge. `dangerous` marks types that execute arbitrary user-supplied
+ *  shell commands (e.g. `command`) — clients should hide or gate them behind
+ *  explicit confirmation. */
 export interface TunnelMeta {
   favorite?: boolean;
   /** Type executes arbitrary shell / external tooling — clients must not
@@ -1146,14 +1146,14 @@ export const TUNNEL_META: Record<TunnelType, TunnelMeta> = {
   ngrok: {},
   frpc: {},
   ssh: {},
-  serveo: { favorite: true },
+  serveo: {},
   cloudflared: { favorite: true },
   localtunnel: { favorite: true },
-  bore: { favorite: true },
+  bore: {},
   // natapp needs a paid natapp.cn authtoken (not zero-account/instant) — never starred
   natapp: {},
-  // devtunnel requires a one-time Microsoft/GitHub account sign-in — never starred
-  devtunnel: {},
+  // devtunnel is the recommended Microsoft-relay option (one-time CLI sign-in)
+  devtunnel: { favorite: true },
   // `command` runs a raw shell command as the tunnel — dangerous by design;
   // consumers that expose a one-click tunnel picker must hide it (meta flag).
   command: { dangerous: true },
