@@ -22,7 +22,7 @@ authzPath / providerPaths / setupConfig 等字段）。加一个新 provider =
 
 | 消费方 | 用法 |
 |---|---|
-| 隧道/proxy 暴露的应用 | `expose --auth auto/<provider>`（nginx `auth_request` 或 Node proxy 探针） |
+| 隧道/proxy 公开的应用 | `expose --auth auto/<provider>`（nginx `auth_request` 或 Node proxy 探针） |
 | 独立认证服务（给外部 nginx 用） | `st.auth.server.start({site, port})`（auth-only 模式，无管理界面） |
 | **管理面板 `st ui`** | 同一 auth-only 服务 + 面板内置探针门（0.6.0 起默认开启）：未登录页面 302 到登录页、`/api/*` 401、provider 不可达 fail closed；`--auth none` 才显式关闭 |
 

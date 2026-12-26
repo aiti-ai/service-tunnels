@@ -3,7 +3,7 @@
 > 目标：像 `command` 隧道变体（`tunnels-custom.ts`）一样，**用一小段声明
 > 定义注册一个 oauth2 auth provider 变体**；固定参数（oauth2-proxy
 > `-provider`、端点、scope、凭据）全部**携带**在定义 + 配置档里，
-> 页面上**默认填入、零输入直接暴露**，想改现场改（复用 ParamSpec
+> 页面上**默认填入、零输入直接公开**，想改现场改（复用 ParamSpec
 > `default` 机制——携带值 = 表单字段的默认值）。
 >
 > 模式参考：oauth2-proxy 自身的 provider 列表（google/github/gitlab/
@@ -48,11 +48,11 @@ SaaS IdP（GitHub/Google/GitLab/Microsoft…）端点与 scope 都是**固定的
 
 > SaaS 变体（github/google/gitlab/microsoft）端点固定；所有变体的凭据一旦由
 > 配置档携带，页面表单字段**默认填入**（`default = 携带值`，可编辑覆盖；
-> 清空某项 = 回落配置档值）——不输入、不改，直接点「暴露」；想换凭据，
+> 清空某项 = 回落配置档值）——不输入、不改，直接点「公开」；想换凭据，
 > 改框里内容即可。自托管 IdP 变体（keycloak/okta/generic）的 issuerUrl
 > 同样可预先写进配置档自动预填。
 
-## 3. 参数从哪里来（携带 → 默认填入，零输入直点暴露）
+## 3. 参数从哪里来（携带 → 默认填入，零输入直点公开）
 
 优先级（高 → 低）：
 
@@ -66,7 +66,7 @@ SaaS IdP（GitHub/Google/GitLab/Microsoft…）端点与 scope 都是**固定的
 ```
 
 携带值作为表单字段的 **default**（复用 ParamSpec 机制）：页面上看到的是
-预填好的字段，不输入不改直接暴露；改了就
+预填好的字段，不输入不改直接公开；改了就
 以表单值为准（优先级 1）；把某字段清空提交 = 该字段不提交 → 回落配置档值。
 
 **秘密字段（clientSecret 等 `type: "password"` 字段）不回显明文**：页面只显示
@@ -151,7 +151,7 @@ interface OAuth2VariantDef {
 | `src/config.ts` | `ServiceTunnelsConfigFile.auth?: { oidc?, oauth2? }` |
 | `src/index.ts` | `schemas.authMetas()`；`providerOrder()` 变体按「已配置优先」排序 |
 | `src/daemon-server.ts` | `/schemas` 返回 `authMetas`；`expose` 校验 `providerParams` 为对象 |
-| `src/ui.ts` | 暴露页 auth 下拉数据驱动（label + ✓已配置），按需渲染变体参数输入框，POST 带 `providerParams` |
+| `src/ui.ts` | 公开页 auth 下拉数据驱动（label + ✓已配置），按需渲染变体参数输入框，POST 带 `providerParams` |
 | `src/cli.ts` | 零改动（`--auth oauth2-github` 直接可用；`--provider-set` 已按 schema 校验） |
 
 ## 5. 安全
@@ -179,7 +179,7 @@ sts expose 3000 --auth oauth2-keycloak \
 sts site add host --provider oauth2-google --provider-set clientId=... --provider-set clientSecret=...
 sts expose 8080 --site host --auth oauth2-google
 
-# 4) 页面：快速暴露 → 认证方式选「GitHub OAuth ✓已配置」→ 暴露
+# 4) 页面：快速公开 → 认证方式选「GitHub OAuth ✓已配置」→ 公开
 ```
 
 OIDC 回调白名单/域名验证文件机制与原始 oauth2-proxy provider 完全一致

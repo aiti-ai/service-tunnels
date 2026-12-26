@@ -216,4 +216,4 @@ updated: 2026-12-25
   导出已按确认删除），升级时请在 CHANGELOG 标注 breaking。
 - `TunnelGatewayRegistry` 的 fallback（未传 `gateways` 的直接 `expose()` 调用）只随 `TunnelManager`
   生命周期存在，不自动随 `tunnel.stop` 清理；建议嵌入方显式传 `gateways`，后续可考虑在库层
-  统一把 registry 挂到返回对象上暴露 `stop`。
+  统一把 registry 挂到返回对象上公开 `stop`。

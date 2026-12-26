@@ -1,10 +1,10 @@
-# IPv6 直连暴露（mode "ipv6"，免隧道）设计方案
+# IPv6 直连公开（mode "ipv6"，免隧道）设计方案
 
 > 状态：**已实现**（0.3.72；决策点 A=独立 transport、B=独立 `st ipv6` +
 > status/ddns 附带信息、C=AAAA+TXT，CNAME 不适用）。
 > 前置：0.3.71 已补全库内 IPv6 支持（validation/proxy/gateway/tunnels 全链路
 > 接受 IPv6 字面量与 `::1` 上游拨号、Host 头 `[v6]:port` 解析、AAAA DDNS）。
-> 本文回答：**怎么让普通用户不依赖隧道服务，直接用公网 IPv6 暴露本机服务？**
+> 本文回答：**怎么让普通用户不依赖隧道服务，直接用公网 IPv6 公开本机服务？**
 
 ---
 
@@ -30,12 +30,12 @@ st expose 3000 --mode ipv6 --auth auto
 
 ### 1.1 目标
 
-1. 新增 expose 模式 `"ipv6"`：把本机服务暴露到公网 IPv6 地址，无需隧道进程、
+1. 新增 expose 模式 `"ipv6"`：把本机服务公开到公网 IPv6 地址，无需隧道进程、
    无需路由器端口映射、无需任何账户/第三方服务。
 2. 让普通用户能自查「我有没有公网 IPv6」：`st ipv6` 诊断（全局单播 / ULA /
    链路本地 / 回环分类展示）。
 3. 安全闭环不缩水：认证照常（默认 portal）、`allow-auth-none` 总开关照样
-   约束公网裸暴露、本机防火墙自动放行（沿用 portmap 的模块）。
+   约束公网裸公开、本机防火墙自动放行（沿用 portmap 的模块）。
 4. 与既有 DDNS 能力联动：`ddns.aaaa` 把检测到的 v6 写成 AAAA 记录。
 
 ### 1.2 非目标（本迭代不做）
@@ -73,13 +73,13 @@ st expose 3000 --mode ipv6 --auth auto
 ```
 st ipv6                       # 分类列出全部 v6 地址 + 是否有 global
 ┌ ipv6 addresses
-├ global    2001:db8:1::2     (eth0)     ← 可用于直连暴露
+├ global    2001:db8:1::2     (eth0)     ← 可用于直连公开
 ├ ula       fd00::1234        (eth0)
 ├ link-local fe80::1%eth0     (eth0)
 └ (没有 global 时给出提示：ISP 未提供原生 v6 / 需要 HE 隧道或 VPS)
 ```
 
-### 3.2 暴露
+### 3.2 公开
 
 ```
 st expose 3000 --mode ipv6 --auth auto          # 自动挑第一个 global 地址
@@ -132,20 +132,20 @@ mode === "ipv6" → ipv6Expose(port, opts2, ctx, siteCfg)
 | IP 直连决策 | `proxy.ts resolveServiceHost` | `allowIpDirect && isIpv6Host(hostname)` 已实现（0.3.71） |
 | transportPort→appPort | `proxy-manager #resolveIpDirectPort` + binding `ipDirectPort` | portmap 已验证；ipv6 模式同样设置 `ipDirectPort: transportPort` |
 | 防火墙放行 | `portmap/firewall.ts` | 需补 **ip6tables** 分支（v6 地址 → `ip6tables` 而非 `iptables`）；ufw/firewalld/pfctl/netsh 族无关 |
-| 认证 | expose 现有 provider 流程 | 默认 portal；`allow-auth-none` 总开关照样约束（公网裸暴露必须显式允许） |
+| 认证 | expose 现有 provider 流程 | 默认 portal；`allow-auth-none` 总开关照样约束（公网裸公开必须显式允许） |
 | DDNS AAAA | `index.ts registerExposeDdns` / `ddns-registry.ts` | `ddns.aaaa` 已实现（0.3.71），ipv6 模式直接写检测到的 v6 |
 
 ### 4.3 安全
 
 1. **认证默认开**：`--mode ipv6` 未指定 auth 时走 provider（portal 默认）；
-   auth=none 需要 `resolveAllowAuthNone` 允许（与现有一致，公网暴露无认证被
+   auth=none 需要 `resolveAllowAuthNone` 允许（与现有一致，公网公开无认证被
    安全开关拦截）。
 2. **防火墙 fail-closed**：`openFirewall` 失败 → 回滚并返回错误 + 手动命令，
    绝不报「成功」。
 3. **不可达如实提示**：返回地址附注「请从公网另一端验证可达性」（ISP/上游
    过滤无法本地判断），避免假成功误导。
 4. **不泄露内网信息**：只返回 global 地址作为入口；ULA/link-local 仅诊断展示，
-   不作为暴露入口。
+   不作为公开入口。
 
 ---
 
@@ -172,7 +172,7 @@ mode === "ipv6" → ipv6Expose(port, opts2, ctx, siteCfg)
 | 防火墙权限（ip6tables/ufw 需 root） | 沿用 portmap：fire-and-forget + checkFirewall 兜底 + 手动命令提示；无后端 fail-closed |
 | 上游过滤/ISP 未路由 v6 | 本地无法验证：返回地址 + 「请从公网另一端验证」提示，不做假成功 |
 | 多 expose 端口冲突（ipDirectPort 同 transportPort） | 决策点 A：独立 transport per expose 可消除，见 §7 |
-| 公网裸暴露风险 | auth 默认开 + allow-auth-none 总开关 + 文档警示 |
+| 公网裸公开风险 | auth 默认开 + allow-auth-none 总开关 + 文档警示 |
 | ip6tables 不存在（精简系统） | detectFirewall 探测失败 → 提示 ufw/manual，不静默 |
 | 状态持久化兼容 | `ExposeRuntimeState.ipv6?` 可选字段，旧记录无该字段不受影响 |
 
@@ -182,8 +182,8 @@ mode === "ipv6" → ipv6Expose(port, opts2, ctx, siteCfg)
 
 - **A. transport 模型**
   - 方案①（改动最小）：复用共享 transport，与 portmap 一致 —— 但多个 ipv6
-    暴露会抢同一个 `ipDirectPort`，**同时只能一个 ipv6 暴露**。
-  - 方案②（**推荐**）：每个 ipv6 暴露独立 transport 端口（独立 ProxyManager，
+    公开会抢同一个 `ipDirectPort`，**同时只能一个 ipv6 公开**。
+  - 方案②（**推荐**）：每个 ipv6 公开独立 transport 端口（独立 ProxyManager，
     模块级 registry 托管 stop），支持多个并存、与 portmap 互不干扰。
 - **B. 诊断命令形态**：独立 `st ipv6`（推荐）／并进 `st ddns ip`／并入 `st status`。
 - **C. DDNS 联动范围**：仅 `ddns.aaaa`（推荐，最小）／CNAME+TXT 全套。

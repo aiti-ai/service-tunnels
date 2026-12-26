@@ -1,6 +1,6 @@
 # service-tunnels 适配套件（Adaptation Kit）
 
-> 让**任何跑得起来代码的工具/插件**都能通过 service-tunnels 对外暴露端口。
+> 让**任何跑得起来代码的工具/插件**都能通过 service-tunnels 对外公开端口。
 > 四层接入，成本从薄到厚：CLI（任何语言一行）→ 库（JS/TS 内嵌）→
 > **daemon IPC（任意语言原生协议，本文件给出完整规范）** → env 零代码扩展点。
 > 另含对外 schema 契约（冻结承诺）与参考实现规格。
@@ -123,7 +123,7 @@ daemon 运行后，`<cacheDir>/state.json`（0600）写入：
 | `tunnel.add` | `TunnelConfig` | **`type:"command"` 必须带 `dangerous:true`**（shell 门） |
 | `tunnel.start` / `tunnel.stop` / `tunnel.remove` / `tunnel.stopAll` | `name` / … | start 返回含解析出的 url |
 
-**暴露（一键流程）**
+**公开（一键流程）**
 
 | 方法 | params | 说明 |
 |---|---|---|
@@ -206,7 +206,7 @@ Python 简版 + Windows 变体（requests/urllib + secret 头）见
 ## L4. env 零代码扩展点
 
 ```bash
-# 自定义隧道（模板 {{token}} = 表单参数；{{localport}} = 被暴露端口）
+# 自定义隧道（模板 {{token}} = 表单参数；{{localport}} = 被公开端口）
 SERVICE_TUNNELS_TUNNEL_COMMAND_sshbox="ssh -R {{port}}:127.0.0.1:{{localport}} myuser@host"
 # URL 声明（可选，避免输出解析）：命令输出 ST_TUNNEL_URL:<url> 即显式声明
 SERVICE_TUNNELS_TUNNEL_COMMAND_box="echo ST_TUNNEL_URL:https://myapp.example.com && ssh -R 80:127.0.0.1:{{localport}} u@h"
@@ -264,7 +264,7 @@ i18n key（`labelKey`/`descriptionKey`/`placeholderKey`/`linkTitleKey`）。
 
 | 参考实现 | 接入层 | 行为 | 状态 |
 |---|---|---|---|
-| `examples/vite-plugin/` | L2 | `configureServer` 拿端口 → 可选暴露，终端打印 URL，关闭自动清理 | ✅ 已落地（含 README） |
+| `examples/vite-plugin/` | L2 | `configureServer` 拿端口 → 可选公开，终端打印 URL，关闭自动清理 | ✅ 已落地（含 README） |
 | `examples/ci-github-actions/` | L1/L3 | 起 daemon（CLI 自动）→ expose → `auth token create`（Bearer）→ 验证 → trap stop-all | ✅ 已落地（workflow + 脚本 + README） |
 | `examples/ipc-client-go/` | L3 | state.json 解析 + ping + expose + tunnel.list（POSIX unix socket） | ✅ 已落地（go.mod + main.go + README，编译通过 + 真机冒烟） |
 | `examples/ipc-client-python/` | L3 | Windows HTTP+secret 变体 | 未开始（可后补） |
@@ -272,7 +272,7 @@ i18n key（`labelKey`/`descriptionKey`/`placeholderKey`/`linkTitleKey`）。
 ## 7. 接入方检查清单
 
 - [ ] 端口归属：expose 门禁是"同 OS 用户"（verifyPortOwner），非进程树；
-      跨用户暴露需 `--force`（库/CLI 均支持）。
+      跨用户公开需 `--force`（库/CLI 均支持）。
 - [ ] 认证默认开：`--auth auto`（Windows→portal 零二进制；Linux/macOS→authelia）。
 - [ ] 机器访问用 `auth token create`（Bearer header），不要塞用户密码。
 - [ ] 自定义隧道过 daemon 必须 `dangerous:true`（shell 执行门）。

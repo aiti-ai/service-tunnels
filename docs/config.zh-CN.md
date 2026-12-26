@@ -74,7 +74,7 @@
   "allowToolDownload": true,         // false=禁止按需下载（只用 PATH/缓存）
 
   // ── 安全开关 ───────────────────────────────────────────────────────────
-  "allowAuthNone": true,             // false=禁止本机无认证暴露
+  "allowAuthNone": true,             // false=禁止本机无认证公开
                                      //   （--auth none / 开放 proxy 绑定 / 裸 tcp）——粘性禁
 
   // ── 已保存的参数组（"存为收藏"）─────────────────────────────────────────
@@ -109,7 +109,7 @@
   调用方传 `true` 永远无法解除运维通过环境变量/文件设下的禁；单次传 `false` 仍可收紧。
 - **预设是密文**：敏感字段用 AES-256-GCM（`enc:v1:<iv>:<tag>:<data>`），密钥在
   `cacheDir/presets.key`（`0600`，首次使用生成）。解密失败按损坏跳过（不致命）。
-  `list()` 返回脱敏值，`get()` 返回明文供暴露时合并。
+  `list()` 返回脱敏值，`get()` 返回明文供公开时合并。
 - **`auth.oidc` / `auth.oauth2` 只做表单预填**——`--provider-set` 与表单输入永远优先。
   见 [oauth2-variants.md](oauth2-variants.md)。
 - **`auth.enabled` / `auth.provider` / `redis` / `suffixes` / `allowedHosts` 已不存在**：
@@ -126,10 +126,10 @@
 |---|---|
 | `SERVICE_TUNNELS_CONFIG` / `SERVICE_TUNNELS_CACHE` | 覆盖 configDir / cacheDir |
 | `SERVICE_TUNNELS_BASE_DOMAIN` | 逗号分隔的 base domain（首个为主）；效果同 `baseDomain`，优先级更高 |
-| `SERVICE_TUNNELS_ALLOW_AUTH_NONE` | `0`/`false`/`off` 禁止无认证暴露（粘性） |
+| `SERVICE_TUNNELS_ALLOW_AUTH_NONE` | `0`/`false`/`off` 禁止无认证公开（粘性） |
 | `SERVICE_TUNNELS_ALLOW_DOWNLOAD` | `0`/`false`/`off` 关闭按需下载工具 |
 | `SERVICE_TUNNELS_TOOLPATHS` | JSON 映射 `{"frpc":"/opt/frpc"}`——最高优先级工具路径 |
-| `SERVICE_TUNNELS_EXPOSE` | 进程启动即自暴露：`mode=proxy,port=5173,provider=portal`（`k=v,k2=v2`；未知键告警跳过，非法 `mode` fail-closed） |
+| `SERVICE_TUNNELS_EXPOSE` | 进程启动即自公开：`mode=proxy,port=5173,provider=portal`（`k=v,k2=v2`；未知键告警跳过，非法 `mode` fail-closed） |
 | `SERVICE_TUNNELS_PORTAL_INITIAL_USER` / `_PASSWORD` | break-glass portal 凭据（仅站点零用户时有效；留空自动生成并写入 `initial-user.txt`） |
 | `SERVICE_TUNNELS_TUNNEL_COMMAND_<NAME>` | 注册自定义命令隧道类型（模板可用 `{{token}}` / `{{localport}}`） |
 | `SERVICE_TUNNELS_OAUTH2_VARIANT_<NAME>` | 注册自定义 oauth2 provider 变体（`provider=oidc;issuerUrl=…;clientId={{clientId}}`） |
@@ -236,7 +236,7 @@ section（跨文件不 merge，后加载者整体覆盖）。
 - `daemon`：CLI 模式常驻进程的 pid + IPC 地址（其他命令据此连接）；
 - `internal`：辅助端口注册表——`discover` 按它过滤，`st internal list` 输出它；
 - `bindings`：持久化的 proxy enrollment（mode proxy/both），daemon 重启后恢复；
-- `exposes`：暴露元数据（展示/恢复用，列出一律脱敏）；
+- `exposes`：公开元数据（展示/恢复用，列出一律脱敏）；
 - `serviceLabels`：运维自定义服务名（优先于探测到的 title）；
 - 进程退出时清理；`st stop-all` 等价。
 

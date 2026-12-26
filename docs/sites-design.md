@@ -21,7 +21,7 @@
 | 不同 domain 用户**独立管理** | 每 site 独立用户库；用户管理命令/API 一律 `--site`/`{ site }` 作用域化（缺省 default） |
 | 任意端口 × 任意认证域 | site 化落地：每个端口/vhost 经 `--site` 挂到任意 site，site 之间
   不同域名、不同用户库、不同 provider、不同 2FA 策略；**同一端口可同时以多个
-  vhost（label）暴露**——如 `5173-host.st.localhost`（site host）与
+  vhost（label）公开**——如 `5173-host.st.localhost`（site host）与
   `5173-services.st.localhost`（site services）并存，各自走自己的认证，
   `5173.st.localhost`（开放）互不干扰 |
 
@@ -31,7 +31,7 @@
 
 | # | 决策 | 结果 |
 |---|---|---|
-| D1 | 暴露模式 | **proxy 与 tunnel 地位对等**，同属 expose 的 mode；`tunnel` 保持默认（向后兼容） |
+| D1 | 公开模式 | **proxy 与 tunnel 地位对等**，同属 expose 的 mode；`tunnel` 保持默认（向后兼容） |
 | D2 | basic 本地认证 | **退回 nginx**（auth_basic per-host htpasswd），Node 不实现 APR1 |
 | D3 | hostsubfix 语法 | **短横线形式**：`5173-auth.st.localhost`（`-auth` 保留字 = default site）、`5173-portal.st.localhost`（label = site 名或 provider 类型）；**不用**点分隔 `<port>.<site>.<suffix>` 形式 |
 | D4 | 转发安全默认 | proxy 模式**默认零转发**：任何端口（含开放与认证虚拟主机）必须显式 enrollment（**唯一入口 `expose --mode proxy/both`**）后才可达；未 enroll → 403（not enrolled） |
@@ -229,7 +229,7 @@ expose 5173 --mode proxy --auth portal
 ---
 ---
 
-## 5. 暴露模式组合矩阵
+## 5. 公开模式组合矩阵
 
 **统一入口：所有 mode 都经 `expose` 发起。** proxy 与 tunnel 地位对等——都需要显式
 发起，传输层由调用方/daemon 持有，bindings 持久化在 state.json。
@@ -412,7 +412,7 @@ st.exposes() → 增加 site / localUrl / domainUrl 字段
 
 ### 6.8 UI（ui.ts，可选）
 
-`ui` 提供站点管理：site 列表/增删、per-site 用户管理、per-site 暴露入口、绑定列表。
+`ui` 提供站点管理：site 列表/增删、per-site 用户管理、per-site 公开入口、绑定列表。
 
 **面板本身要登录（0.6.0 起）**：默认用同一套 portal provider 做 forward-auth 门（未登录页面 302 到
 登录页、`/api/*` 401、provider 不可达 fail closed）；`--auth none` 才显式关闭。Host 白名单
@@ -493,7 +493,7 @@ site 不限于“宿主/子进程”二分——**每个端口（乃至同一端
  expose 8080 --mode proxy --auth none                    # 开放直连（enroll 后）
  expose 5000 --mode tunnel --auth auto --site host       # 公网隧道 + host 域用户
 
-# 同一端口以多个 vhost 暴露，各自走不同认证（binding key = port:label）
+# 同一端口以多个 vhost 公开，各自走不同认证（binding key = port:label）
  expose 5173 --mode proxy --auth auto --site host        # 5173-host.st.localhost
  expose 5173 --mode proxy --auth auto --site services    # 5173-services.st.localhost
  expose 5173 --mode proxy --auth none                    # 5173.st.localhost 开放

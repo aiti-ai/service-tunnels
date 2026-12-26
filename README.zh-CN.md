@@ -4,11 +4,11 @@
 
 服务端口发现 + 泛域名反向代理 + 隧道管理（ngrok/frpc/ssh/serveo/cloudflared/localtunnel/bore/natapp/devtunnel/command）+ 可插拔认证编排（nginx + Authelia + Redis + portal）。**npm 包 + CLI**，零运行时依赖。
 
-> 架构原则：**认证统一在本地端口侧**（nginx 网关 / 内置 proxy），所有隧道都是纯透传通道——与隧道工具无关。**Site（认证域）**：每个站点一套独立的 provider 实例 + 用户库（`st.sites` / `site` 子命令），互不共享配置和用户。暴露方式自由组合：`--mode tunnel|proxy|both` × `--auth none|auto|<provider>`（详见 [sites-design.md](docs/sites-design.md)）。
+> 架构原则：**认证统一在本地端口侧**（nginx 网关 / 内置 proxy），所有隧道都是纯透传通道——与隧道工具无关。**Site（认证域）**：每个站点一套独立的 provider 实例 + 用户库（`st.sites` / `site` 子命令），互不共享配置和用户。公开方式自由组合：`--mode tunnel|proxy|both` × `--auth none|auto|<provider>`（详见 [sites-design.md](docs/sites-design.md)）。
 
 ## 关于 aiti
 
-本包是 **aiti** 生态（<https://aiti.pw>）的组成部分——以 [pi](https://pi.dev) 为引擎的个人 AI 开发工作台与本地调试注入生态：**aiti-agent**（自托管 Web 工作台，基于开源项目 [pi-web](https://github.com/aiti-ai/aiti-ai) 构建，浏览器为主操作面）+ 各开发工具内的调试注入（aiti-devtools）+ 丰富的扩展体系。在 aiti 中负责带认证的端口分享——把本地端口安全地暴露出去，用于预览与远程访问。
+本包是 **aiti** 生态（<https://aiti.pw>）的组成部分——以 [pi](https://pi.dev) 为引擎的个人 AI 开发工作台与本地调试注入生态：**aiti-agent**（自托管 Web 工作台，基于开源项目 [pi-web](https://github.com/aiti-ai/aiti-ai) 构建，浏览器为主操作面）+ 各开发工具内的调试注入（aiti-devtools）+ 丰富的扩展体系。在 aiti 中负责带认证的端口分享——把本地端口安全地公开出去，用于预览与远程访问。
 
 - 工作台 / 生态仓库（aiti-agent，基于 pi-web）: <https://github.com/aiti-ai/aiti-ai>
 - 官网: <https://aiti.pw>
@@ -26,7 +26,7 @@ service-tunnels tunnel add nat --type natapp --target 4180 --token <authtoken>  
 service-tunnels tunnel add ssh1 --type ssh --target 4180 --host localhost --user <you> --remote-port 8080  # ssh -R 到本机
 service-tunnels tunnel start web      # 启动隧道 → URL 自动解析
 
-# 暴露 = 四种模式 × 认证可选（D4：proxy 默认零转发，必须显式 enrollment）
+# 公开 = 四种模式 × 认证可选（D4：proxy 默认零转发，必须显式 enrollment）
 service-tunnels expose 5173 --mode tunnel --auth auto     # 公网隧道 + 认证（默认）
 service-tunnels expose 5173 --mode proxy --auth portal   # 本地虚拟主机（无隧道）→ http://5173-portal.st.localhost:4180
 service-tunnels expose 5173 --mode both --auth auto      # 本地 + 公网，同一 site 同一批用户
@@ -34,11 +34,11 @@ service-tunnels expose 5173 --mode portmap --auth auto   # 路由器动态端口
 service-tunnels expose 5173 --mode proxy --auth none     # 本地开放（显式 enrollment，可选 --password）
 service-tunnels expose 5173 --auth authelia --bypass-path /health --bypass-path /metrics  # 白名单免认证（健康检查/指标）
 
-# run = 启动 + 自动认端口 + 暴露（Ctrl-C 一并收掉子进程树与隧道）
+# run = 启动 + 自动认端口 + 公开（Ctrl-C 一并收掉子进程树与隧道）
 service-tunnels run -- npx -y @aiti-ai/pi-web --port 12345     # `--` 之后原样交给子进程，与自身参数不冲突
-service-tunnels run --tunnel frpc --auth -- pnpm dev           # 暴露选项与 expose 完全一致
+service-tunnels run --tunnel frpc --auth -- pnpm dev           # 公开选项与 expose 完全一致
 service-tunnels run --port 5173 --wait 60000 -- vite --port 5173   # 显式端口 + 更长就绪窗口
-service-tunnels run --no-expose -- npm start                   # 只启动，不暴露
+service-tunnels run --no-expose -- npm start                   # 只启动，不公开
 
 # 站点（认证域）：宿主自身 vs 子进程各自独立用户库
 service-tunnels site add host --provider portal --domain web.example.com
@@ -80,7 +80,7 @@ service-tunnels expose 5173 --mode proxy --auth portal --base-domain example.com
   # → baseUrl:  http://5173-portal.example.com      （无端口）
 ```
 
-## 暴露模式：tunnel / proxy / both / portmap
+## 公开模式：tunnel / proxy / both / portmap
 
 `expose` 按"要不要公网隧道/路由器映射"区分四种模式，认证开关（`--auth none|auto|<provider>`）与之正交：
 
@@ -121,7 +121,7 @@ proxy 默认**零转发**（D4）：虚拟主机必须显式 enrollment（`expos
 
 > **自定义命令隧道（env 注册）**：设置 `SERVICE_TUNNELS_TUNNEL_COMMAND_<NAME>` 即可注册你自己的隧道方法，
 > NAME 自动出现在所有 schema 驱动的客户端（表单/下拉框）。值是一段 shell 命令模板，`{{token}}`
-> 占位符即表单参数：`{{port}}` 必填输入；`{{port:8080}}` 固定默认值；`{{localport}}` 自动填入被暴露的本地端口。
+> 占位符即表单参数：`{{port}}` 必填输入；`{{port:8080}}` 固定默认值；`{{localport}}` 自动填入被公开的本地端口。
 > 例如 `SERVICE_TUNNELS_TUNNEL_COMMAND_sshbox="ssh -R {{port}}:127.0.0.1:{{localport}} myuser@host"`
 > → 隧道列表出现 `sshbox`，要求输入 `port`，启动时自动组装为 `ssh -R <port>:127.0.0.1:<本地端口> myuser@host`。
 > **URL 返回**：命令输出 `ST_TUNNEL_URL:<url>` 标记即声明隧道 URL（冒号/等号/空格分隔均可，引号与 CRLF 容忍，大小写不敏感；
@@ -206,13 +206,13 @@ const st = createServiceTunnels({
   marker: "service-tunnels",              // 子进程环境标记
   // toolPaths: { ngrok: "/opt/ngrok" },   // 显式指定工具路径
   // preferMirrors: true,                  // 中国网络：镜像优先
-  // allowAuthNone: false,                 // 禁止无认证暴露（auth none）
+  // allowAuthNone: false,                 // 禁止无认证公开（auth none）
   // inject: `<script src="https://x.dev/launcher.js"></script>`, // 隧道注入（见下）
 });
 
 const ports = st.discovery.getPorts();          // 发现服务端口（排除框架内部端口）
 await st.tunnels.start("web");                   // 隧道（工具自动解析/下载）
-await st.auth.expose(5173, { auth: true });      // 一键暴露 + 认证（tunnel）
+await st.auth.expose(5173, { auth: true });      // 一键公开 + 认证（tunnel）
 
 // 站点隔离（认证域）
 st.sites.add("host", { provider: "portal", domain: "web.example.com" });
@@ -264,7 +264,7 @@ proxy start|stop|status [--port] [--suffix] [--base-path] [--password] [--foregr
 tunnel list | add | start | stop | remove
 site list | show <name> | add <name> [--provider <p>] [--auth true|false] [--base-path <p>] [--policy <p>] [--domain <d>] | remove <name>
 expose <port> [--mode tunnel|proxy|both] [--site <s>] [--tunnel <t>] [--proxy-port <p>] [--base-domain <d>] [--auth [auto|none|<provider>]] [--name <n>] [--allow-auth-none <true|false>]
-run [--port <p>] [--wait <ms>] [--keep] [--no-expose] [--cwd <dir>] [--app-env k=v] [expose 选项] -- <命令> [参数...]   # 启动命令 → 自动认端口 → 暴露
+run [--port <p>] [--wait <ms>] [--keep] [--no-expose] [--cwd <dir>] [--app-env k=v] [expose 选项] -- <命令> [参数...]   # 启动命令 → 自动认端口 → 公开
 auth provider list | register <host> | unregister <host>
 auth user list | add | set-password | remove [--site <s>] [--provider ...]   # 用户管理（按站点）
 auth totp enroll | disable | status <user> [--site <s>] [--provider ...]     # 2FA 管理
@@ -293,7 +293,7 @@ UI server listening on http://127.0.0.1:4181
 用它完成首次登录；建好真实用户（`auth user add <name> --password <pw>`）后它就失效。单用户机器上
 可以用 `--auth none` 显式关闭认证门，`--site <s>` 选另一个认证域。
 
-暴露面刻意拆成两个互不牵连的开关：
+公开面刻意拆成两个互不牵连的开关：
 
 ```bash
 service-tunnels ui --ui-host ui.example.com          # 只白名单这个 Host 头，仍然绑 127.0.0.1
@@ -303,9 +303,9 @@ service-tunnels ui --listen 0.0.0.0 --ui-host 203.0.113.10   # 才真正接受�
 `--ui-host` 是 Host 白名单（DNS rebinding 防御 + POST 同源校验），**不改监听地址**；隧道/反代转发到
 回环端口是常规用法。`--listen` 才是绑定地址。详见 [CLI 文档](docs/cli.zh-CN.md)。
 
-## 禁止无认证暴露（auth none 开关）
+## 禁止无认证公开（auth none 开关）
 
-默认允许 `--auth none`（无认证暴露）。安全要求严格的环境可一键禁止：
+默认允许 `--auth none`（无认证公开）。安全要求严格的环境可一键禁止：
 任何一层设为 **false** 即生效（安全开关，单次调用的 true 无法覆盖）：
 
 1. **API 参数**：`createServiceTunnels({ allowAuthNone: false })`，或单次
@@ -318,13 +318,13 @@ service-tunnels ui --listen 0.0.0.0 --ui-host 203.0.113.10   # 才真正接受�
 - `auth providers list` / `st.auth.providers()` 不再返回 `"none"`；UI 的认证
   下拉框隐藏「none（无认证）」选项并提示必须认证；daemon `schemas` RPC 带
   `authNoneAllowed` 字段供客户端判断。
-- 一切无认证暴露直接失败：`expose <port>`（不带 `--auth`）、`--auth none`、
+- 一切无认证公开直接失败：`expose <port>`（不带 `--auth`）、`--auth none`、
   `--mode proxy` 开放绑定、`protocol tcp`（tcp 本身无认证），错误信息提示
   改用 `--auth auto/<provider>`。
 
 ## Agent skills
 
-`service-tunnels` agent skill 教会编码 agent 安全地暴露端口（公网 URL 必带认证）、选择隧道并排查 daemon/网关/代理问题。可从 [skills.sh](https://skills.sh) 生态安装：
+`service-tunnels` agent skill 教会编码 agent 安全地公开端口（公网 URL 必带认证）、选择隧道并排查 daemon/网关/代理问题。可从 [skills.sh](https://skills.sh) 生态安装：
 
 ```sh
 npx skills add aiti-ai/service-tunnels
@@ -348,7 +348,7 @@ npm 包在 `skills/` 下同样携带该 skill：`npm install -D service-tunnels 
 
 **指南**
 
-- [`docs/ipv6-direct.md`](docs/ipv6-direct.md) — IPv6 直连暴露（`ipv6` 模式：免隧道、免路由器映射）
+- [`docs/ipv6-direct.md`](docs/ipv6-direct.md) — IPv6 直连公开（`ipv6` 模式：免隧道、免路由器映射）
 - [`docs/oauth2-variants.md`](docs/oauth2-variants.md) — 基于 oauth2-proxy 的声明式 OAuth2 变体
 - [`docs/ddns-integration.md`](docs/ddns-integration.md) — DDNS 集成（IP 跟随 + 隧道信标）
 - [`docs/mirrors.md`](docs/mirrors.md) — 下载镜像配置
@@ -356,10 +356,10 @@ npm 包在 `skills/` 下同样携带该 skill：`npm install -D service-tunnels 
 **设计**
 
 - [`docs/design.md`](docs/design.md) — 架构 / 模块 / 认证 provider 模型 / 平台矩阵
-- [`docs/sites-design.md`](docs/sites-design.md) — 站点（认证域）隔离 + proxy 暴露模式
+- [`docs/sites-design.md`](docs/sites-design.md) — 站点（认证域）隔离 + proxy 公开模式
 - [`docs/token-auth-design.md`](docs/token-auth-design.md) — Bearer token 认证方案（tunnel API 请求）
 - [`docs/portmap-analysis.md`](docs/portmap-analysis.md) — 路由器动态端口映射（UPnP/NAT-PMP/ssh-router）分析与设计
-- [`docs/ipv6-direct-expose-design.md`](docs/ipv6-direct-expose-design.md) — IPv6 直连暴露设计
+- [`docs/ipv6-direct-expose-design.md`](docs/ipv6-direct-expose-design.md) — IPv6 直连公开设计
 - [`docs/port-identity-design.md`](docs/port-identity-design.md) — 监听端口服务识别（title + favicon）
 - [`docs/biometric-2fa-design.md`](docs/biometric-2fa-design.md) — 人脸/语音 2FA + 记住我（portal provider）
 - [`docs/user-fab-inject-design.md`](docs/user-fab-inject-design.md) — 注入式登录信息按钮

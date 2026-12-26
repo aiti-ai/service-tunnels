@@ -64,7 +64,7 @@ const st = createServiceTunnels({
   baseDomains?: string[],
   /** 嵌入方的部署 base path（如 "/dev"），转发前剥离应用路径。 */
   deployBasePath?: string,
-  /** 禁止无认证暴露（"none"）；任一层 false 即粘性生效。 */
+  /** 禁止无认证公开（"none"）；任一层 false 即粘性生效。 */
   allowAuthNone?: boolean,
   /** 接入已有 daemon，而非在进程内管理辅助进程。 */
   connectDaemon?: string,
@@ -189,7 +189,7 @@ providers: {
 setDefault(type: string): Promise<void>;          // 全局默认 provider
 defaultProvider(): string;                        // 当前可用的最高优先级 provider
 providerOrder(): string[];                        // UI 推荐顺序（渲染时原样展示）
-noneAllowed(): boolean;                           // 是否允许无认证暴露
+noneAllowed(): boolean;                           // 是否允许无认证公开
 
 // 当前 provider 的动态域名登记
 register(host: string, policy?: AuthPolicy): Promise<void>
@@ -229,7 +229,7 @@ Auth-only 模式（给外部 nginx 用 `auth_request`）可用 `st.auth.server.s
 对应 CLI `authsetup`/`authonly`，见[CLI 参考](cli.zh-CN.md) 的 `authsetup` / `authonly` 两节。
 
 ```ts
-// 一键暴露
+// 一键公开
 expose(port, opts?: {
   auth?: boolean | "auto" | string;      // 网关认证；缺省 false = 直连
   provider?: string;                     // 缺省 "portal"（auto）或显式 provider
@@ -294,7 +294,7 @@ onRole(role, cb): () => void           // 辅助进程端口变化事件
 导出构件：`TunnelGateway`、`TunnelGatewayRegistry`、`generateTunnelNginx`、
 `generateTunnelNginxMain`、`waitForLocalPort`、`detectProtocol`。没有运行期 reload/restart API。
 
-## `st.expose` —— 一键公网暴露
+## `st.expose` —— 一键公网公开
 
 ```ts
 expose(opts: {port: number; tunnel?: string; auth?: boolean|"auto"|string;

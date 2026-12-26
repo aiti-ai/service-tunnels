@@ -70,12 +70,12 @@
                全部登记到 internal 注册表，**不进入端口发现结果**
 ```
 
-**两种暴露模式**：
+**两种公开模式**：
 
 | 模式 | 组成 | 适用 |
 |---|---|---|
 | **proxy（局域网/本机）** | 内置 Node 泛域名反代，零依赖 | 同机/局域网访问测试服务（`5173.st.localhost`），无认证 |
-| **expose（公网 + 认证）** | 隧道进程 + nginx 网关 + Authelia + Redis | 公网暴露并统一登录（见 §5），隧道按需启停 |
+| **expose（公网 + 认证）** | 隧道进程 + nginx 网关 + Authelia + Redis | 公网公开并统一登录（见 §5），隧道按需启停 |
 
 ## 4. 模块设计
 
@@ -99,7 +99,7 @@
   - 双保险：辅助进程监听端口同时登记进**内部端口注册表**
     `internalPorts: Map<role, ServicePortInfo>`，发现结果聚合时按注册表过滤；
   - 因此 `discoverPorts()` 只返回**用户测试服务**端口；框架内部端口通过
-    `st.internal.list()` 单独暴露（`[{ role: "nginx", port: 4180 }, ...]`），
+    `st.internal.list()` 单独公开（`[{ role: "nginx", port: 4180 }, ...]`），
     两者**互不混同**。
 
 ### 4.2 proxy.ts —— 泛域名反代（零依赖）
@@ -111,7 +111,7 @@
   upgrade 转发（Node `http` + `'upgrade'` 事件，可选开关）。
 - 安全门：端口必须命中发现缓存（403）；可选 Basic 密码（配置 `password`，
   沿用宿主应用中验证过的 web-auth 逻辑）；只代理 `127.0.0.1`（代码写死）。
-- 无认证/无隧道时这是唯一的暴露路径，适合局域网开发。
+- 无认证/无隧道时这是唯一的公开路径，适合局域网开发。
 
 ### 4.3 gateway.ts —— 每 tunnel 独立 nginx 网关（认证模式的本地反代）
 
@@ -256,7 +256,7 @@ service-tunnels daemon stop | status | logs
 - `daemon start` spawn 一个 detached 的后台进程（setsid/`detached: true`，脱离
   终端），它持有全部辅助进程 + 隧道进程；PID 与监听地址原子写入
   `~/.cache/service-tunnels/state.json`；
-- daemon 暴露 IPC：unix socket `~/.cache/service-tunnels/daemon.sock`
+- daemon 公开 IPC：unix socket `~/.cache/service-tunnels/daemon.sock`
   （Windows：`127.0.0.1:<随机端口>`，端口记在 state.json），JSON-RPC over
   socket；进程退出（SIGTERM/exit）时统一清理全部子进程；
 - **其他命令如何连接常驻服务**：`discover`/`proxy`/`tunnel`/`expose`/`auth`/
@@ -357,7 +357,7 @@ interface AuthProvider {
   `oauth2-<变体>` / 插件名）；
 - 全局默认 provider 由库 `st.auth.setDefault()` 决定；`sites.json` 里的站点可各自
   指定 provider（站点配置优先于全局默认）；
-- `validate()` 失败 → 拒绝暴露并给出修复提示；
+- `validate()` 失败 → 拒绝公开并给出修复提示；
 - **Redis 只由 `needsSessionStore` 的 provider 拉起**（authelia 需要；basic /
   oauth2-proxy / edge-oidc 插件不需要，固定成本仅 nginx 20MB）。
 
@@ -429,7 +429,7 @@ await st.tunnels.add({ name, type, target });
 await st.tunnels.start("ngrok-web");
 await st.tunnels.stop("ngrok-web");
 const status = await st.tunnels.list();       // { name, running, pid, url }
-// 一键暴露（内部自动为该 expose 起独立 nginx，隧道就绪前配置已定稿）
+// 一键公开（内部自动为该 expose 起独立 nginx，隧道就绪前配置已定稿）
 const url = await st.expose({ port, tunnel: "ngrok", auth: true, readyTimeoutMs: 5000 });
 await st.expose.stop(port);
 
@@ -445,7 +445,7 @@ await st.shutdown();                          // 清理全部子进程
 3. 服务虚拟主机后缀由配置/域名列表约束（防 DNS rebinding）；密码门可选 Basic；
 4. 密钥（Authelia secret、用户密码、frp token、tunnel auth）只存
    `~/.config/service-tunnels`（0600）或环境变量，不进日志/状态文件；
-5. 公网暴露默认要求 `--auth`（Authelia），未认证拒绝启动；云厂商隧道
+5. 公网公开默认要求 `--auth`（Authelia），未认证拒绝启动；云厂商隧道
    （trycloudflare 等）无认证能力时强制走 nginx+Authelia；
 6. 配置文件写前 `nginx -t` / `authelia config validate` 预校验，失败回滚。
 
@@ -458,7 +458,7 @@ await st.shutdown();                          // 清理全部子进程
     换用 ngrok/cloudflared；
   - `ngrok`：正规签名，低-中风险；`cloudflared`/`authelia`/`nginx`：低风险；
   - 未签名 exe（如 frpc）在 Windows 会触发 SmartScreen"未识别的应用"。
-- **行为检测**：任何"公网暴露 + 反向隧道"行为都可能被 Defender 网络保护 / 企业
+- **行为检测**：任何"公网公开 + 反向隧道"行为都可能被 Defender 网络保护 / 企业
   EDR / 网关的反隧道策略拦截——与程序名无关，属用户显式行为的预期成本。
 - **缓解措施（本包实现）**：
   1. 二进制只从官方源下载并校验 `checksums.sha256`；

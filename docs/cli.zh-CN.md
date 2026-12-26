@@ -84,7 +84,7 @@ proxy 只管传输层；把某个端口挂到认证之后要走 `expose --mode p
 - daemon 启动时读取该文件（重启后仍在）；修改后重启 daemon 生效。
 - 典型用法：前面放 nginx/隧道把原始 Host 透传进来，代理只负责登录门。
 
-## expose —— 一键暴露（tunnel / proxy / both / portmap / ipv6）
+## expose —— 一键公开（tunnel / proxy / both / portmap / ipv6）
 
 ```
 service-tunnels expose 5173                          # 默认 tunnel 模式，无认证
@@ -99,7 +99,7 @@ service-tunnels expose status
 
 默认值：
 - **mode**：`tunnel`（公网隧道）。可选 `proxy`（仅本地虚拟主机）、`both`（本地 + 公网，同站点同用户）、
-  `portmap`（路由器端口映射）、`ipv6`（IPv6 直连暴露，免隧道）。
+  `portmap`（路由器端口映射）、`ipv6`（IPv6 直连公开，免隧道）。
 - **auth**：省略 / `--auth none` = 无认证（受 `allow-auth-none` 约束）；`--auth` = `--auth auto` =
   默认 provider `portal`；也可显式 `basic`、`oauth2-proxy`、`token`、`oauth2-<变体>`、插件名。
 - **tunnel**：默认 `ngrok`；`--tunnel <type>` 可选 `frpc`、`cloudflared`、`ssh`、`serveo`、
@@ -112,9 +112,9 @@ service-tunnels expose status
 | `--tunnel-set k=v` | 隧道 provider 参数（如 `subdomain=app`） |
 | `--provider-set k=v` | 认证 provider 表单参数（`"oidc.issuerUrl=..."` 自动嵌套） |
 | `--portmap-set k=v` | 端口映射探测参数（gateway、method…） |
-| `--name <n>` | 暴露/隧道名 |
+| `--name <n>` | 公开/隧道名 |
 | `--nginx-port <p>` | 网关 nginx 端口（0 = 随机） |
-| `--mode tunnel\|proxy\|both\|portmap\|ipv6` | 暴露模式 |
+| `--mode tunnel\|proxy\|both\|portmap\|ipv6` | 公开模式 |
 | `--ipv6-address <addr>` | 强制指定 mode ipv6 使用的地址 |
 | `--site ` | 认证域，缺省 `default` |
 | `--proxy-port <p>` | proxy 传输端口 |
@@ -130,7 +130,7 @@ service-tunnels expose status
 | `--inject-html <fragment>` | 注入到被代理响应的 HTML 片段 |
 | `--inject-position head\|prepend` | 注入位置（默认 `head`） |
 | `--allow-tool-download <true\|false>` | 单次覆盖按需下载开关 |
-| `--allow-auth-none <true\|false>` | 单次覆盖无认证暴露禁令 |
+| `--allow-auth-none <true\|false>` | 单次覆盖无认证公开禁令 |
 | `--force` | 跳过确认提示 |
 
 `--auth` 语义：裸 `--auth` / `--auth true` = `auto`；`--auth none` = 关闭；其他字符串即 provider 名。
@@ -138,7 +138,7 @@ service-tunnels expose status
 ### oauth2 变体（`--auth oauth2-<变体>`）
 
 基于 oauth2-proxy 的声明式 provider 变体——端点/scope 由变体定义固定，凭据放在
-`service-tunnels.json`（`auth.oauth2.variants`），页面表单自动预填，暴露时零输入：
+`service-tunnels.json`（`auth.oauth2.variants`），页面表单自动预填，公开时零输入：
 
 ```
 service-tunnels expose 5173 --auth oauth2-github   # 端点/scope 固定；凭据来自配置档
@@ -181,21 +181,21 @@ URL 声明：隧道输出中出现 `ST_TUNNEL_URL:<url>`（容忍 `=`/空格分�
 优先于输出解析；无 scheme 的 `host:port` 补 `http://`，`tcp://` 原样保留。典型写法
 `echo ST_TUNNEL_URL:https://myapp.example.com && <真实隧道命令>`。进程非零退出会撤销该 URL（不报假成功）。
 
-## run — 启动命令并暴露它监听的端口
+## run — 启动命令并公开它监听的端口
 
 ```
 service-tunnels run -- npx -y @aiti-ai/pi-web --port 12345
 service-tunnels run --tunnel frpc --auth -- pnpm dev
 service-tunnels run --port 5173 --wait 60000 -- vite --port 5173
-service-tunnels run --no-expose -- npm start        # 只启动，不暴露
+service-tunnels run --no-expose -- npm start        # 只启动，不公开
 ```
 
 **`--` 之后**的一切原样交给子进程（不做 shell 改写），所以子进程自己的参数不会和
-`service-tunnels` 的参数冲突。暴露相关选项与 `expose` 完全一致（`--tunnel`、
+`service-tunnels` 的参数冲突。公开相关选项与 `expose` 完全一致（`--tunnel`、
 `--tunnel-set`、`--auth`、`--provider-set`、`--mode`、`--site`、`--proxy-port`、
 `--base-domain`、`--bypass-path`、`--inject-html`、`--name`…）。
 
-> **`--tunnel` 不会自动带认证**。与 `expose` 一样，`run` 不写 `--auth` 就是**无认证**暴露
+> **`--tunnel` 不会自动带认证**。与 `expose` 一样，`run` 不写 `--auth` 就是**无认证**公开
 > （受 `allow-auth-none` 开关约束）。凡是要上公网的，请显式加 `--auth auto`（默认 provider）或
 > 指定 provider——`examples/vue-demo` 的脚本就是 `--tunnel localtunnel` 配 `--auth auto`。
 
@@ -214,14 +214,14 @@ service-tunnels run --no-expose -- npm start        # 只启动，不暴露
 | `--port <p>` | 应用端口（跳过探测） |
 | `--wait <ms>` | 就绪等待上限，默认 `30000` |
 | `--keep` | 子进程退出后保留隧道（打印记录名，便于之后手动停） |
-| `--no-expose` | 只启动不暴露（不需要 daemon） |
+| `--no-expose` | 只启动不公开（不需要 daemon） |
 | `--cwd <dir>` | 子进程工作目录 |
 | `--app-env k=v` | 子进程额外环境变量（可重复；省去 POSIX 才有的 `VAR=x cmd` 写法）。Windows 下命令行含 `%` 会被拒绝：cmd.exe 在双引号内也会展开 `%VAR%`，所以 `run` 直接 fail-closed 而不是悄悄替换成机器环境变量 |
 
 ### 生命周期与收尾
 
 前台附随：命令与子进程同生共死。子进程退出或按 Ctrl-C 时，**整棵子进程树**会被杀掉
-（POSIX 进程组 → SIGTERM，必要时 SIGKILL；Windows `taskkill /T /F`），并停掉本次暴露
+（POSIX 进程组 → SIGTERM，必要时 SIGKILL；Windows `taskkill /T /F`），并停掉本次公开
 （`--keep` 除外）。命令的退出码即子进程退出码（SIGINT 时为 `130`）。
 
 输出：带 `--json` 时子进程 stdout/stderr 转到 stderr，最终摘要（port / url / 记录名）以单个
@@ -426,7 +426,7 @@ service-tunnels portmap stop <key>                 # 撤销一条映射
 后端链：UPnP → NAT-PMP → ssh-router，带半衰期续租；外网 IP 与网关持久化，以便重启后续租。
 见 [portmap-analysis.md](portmap-analysis.md) 与 [stun-punchthrough-design.md](stun-punchthrough-design.md)。
 
-## ipv6 —— 公网 IPv6 诊断与直连暴露（mode ipv6）
+## ipv6 —— 公网 IPv6 诊断与直连公开（mode ipv6）
 
 ```
 service-tunnels ipv6 diagnose | list | stop <key>
@@ -471,7 +471,7 @@ UI server listening on http://127.0.0.1:4181
 - Host 白名单（默认仅回环）与会话级 CSRF token 仍然叠加生效。
 
 全新安装首次登录用 portal 启动时打印的 **break-glass** 用户（也存到 `<configDir>/initial-user.txt`），
-一旦建了真实用户即失效（`service-tunnels auth user add <name> --password <pw>`）。用户库与被暴露
+一旦建了真实用户即失效（`service-tunnels auth user add <name> --password <pw>`）。用户库与被公开
 应用共用，但 cookie 按 host 隔离——面板和 vhost 各登录一次。
 
 | 选项 | 含义 |
