@@ -122,7 +122,28 @@ declared per expose (`--auth`) or per site; a tunnel config has **no** `auth` fi
 `token`, `args[]`, `protocol` (`http`/`https`/`tcp`), `host`/`user`/`port` (ssh/serveo),
 `remotePort`, `targetHost` (e.g. `::1` for IPv6-only apps), `vhostPort` (frps),
 `publicUrl` (report your own published address), `env`, `cmd` + `dangerous` (custom
-command tunnels), `sshGateway`.
+command tunnels), `sshGateway`, `expiration` (devtunnel lifetime, e.g. `4h` / `2d`).
+
+## `st.login` — generic CLI sign-in
+
+```ts
+targets(): CliLoginTargetInfo[]              // tunnel types declaring a TUNNEL_LOGIN spec
+status(target: string): Promise<CliLoginStatus>      // {installed, loggedIn, user?, detail?, error?}
+state(target: string): CliLoginState         // current in-memory login flow state for one target
+start(target: string, opts?: {variant?: string}): Promise<CliLoginState>
+cancel(target: string): Promise<CliLoginState>
+logout(target: string): Promise<{ok: boolean; output?: string; error?: string}>
+subscribe(cb: (ev: {type: "state" | "output" | "done"; target: string; state: CliLoginState}) => void): () => void
+```
+
+Tunnel types that need a one-time command-line sign-in declare a `CliLoginSpec` in
+`TUNNEL_LOGIN` (`tunnel type → {tool, loginArgs, variants?, statusArgs, logoutArgs}`). The
+generic `CliLoginManager` (exported) owns those child processes: `start()` launches the
+declared command (or a named variant), streams output and the parsed `verificationUrl` +
+`deviceCode`, then verifies with the status probe and ends in `success` / `error` /
+`cancelled`. `status()` never downloads the tool. `TUNNEL_LOGIN.devtunnel` is the built-in
+example (`variants: github | microsoft`, `statusArgs: user show -j`, `logoutArgs: user
+logout -j`); additional providers need only a spec entry.
 
 ## `st.auth` — authentication orchestration
 
@@ -311,6 +332,8 @@ import {discoverPorts, isPortAllowed, stripBasePath, extractTunnelUrl,
 - `discoverPorts(rootPid?)` — scan without an instance (no cache write).
 - `stripBasePath(pathname, basePath)` — `/dev/foo → /foo`.
 - `extractTunnelUrl(output)` — known tunnel domains first, else first non-localhost URL.
+- `parseCliLoginPrompt(output, spec?)` / `parseCliLoginStatus(stdout, stderr, code)` — generic
+  login prompt + status-probe parsers; `TUNNEL_LOGIN` exposes the declarative login specs.
 - Decoders are exposed for tests/debugging.
 
 ## Errors and semantics

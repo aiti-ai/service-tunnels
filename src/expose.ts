@@ -1502,6 +1502,12 @@ export function classifyTunnelFailure(tail: string): {
   if (/ERR_NGROK_105|does not look like a proper ngrok authtoken/i.test(t)) {
     return { kind: "bad-token", hint: "The ngrok authtoken is malformed — copy it from dashboard.ngrok.com → Your Authtoken." };
   }
+  if (/Unauthorized tunnel creation access/i.test(t)) {
+    return {
+      kind: "needs-token",
+      hint: "The tunnel provider requires a command-line sign-in first — use the Sign in button in the tunnel panel, or run `service-tunnels login <type>` on this machine.",
+    };
+  }
   if (/could not connect to|connection refused|timed out.*server|no route to host/i.test(t)) {
     return { kind: "unreachable", hint: "The tunnel server is unreachable from here — point the provider at a reachable server (self-hosted frps/bore server) or try another provider." };
   }

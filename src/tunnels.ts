@@ -7,6 +7,7 @@ import { join } from "path";
 import { roleEnv } from "./marker.ts";
 import { withSchemaI18nKeys } from "./i18n.ts";
 import { validateTunnelConfig } from "./validation.ts";
+import type { CliLoginSpec } from "./cli-login.ts";
 import { bracketHost, formatHostPort, parseHostPort, unbracketHost } from "./net-utils.ts";
 import {
   customTunnelTemplates,
@@ -38,6 +39,7 @@ export type TunnelType =
   | "localtunnel"
   | "bore"
   | "natapp"
+  | "devtunnel"
   | "command";
 
 /** Which tunnel types can carry raw TCP (non-HTTP) traffic.
@@ -150,6 +152,9 @@ export interface TunnelConfig {
   remotePort?: number;
   /** frps vhostHTTPPort — needed to build the public URL for an http proxy. */
   vhostPort?: number;
+  /** devtunnel only: optional tunnel lifetime (e.g. "4h" / "2d"; 1h–30d).
+   *  Empty = provider default; the tunnel also ends with the host process. */
+  expiration?: string;
   /** Extra env vars for the tunnel process, merged over process.env at spawn
    *  (e.g. `{ NGROK_AUTHTOKEN: "..." }` so ngrok authenticates). */
   env?: Record<string, string>;
@@ -198,7 +203,7 @@ export interface TunnelManagerOptions {
 
 /* Output patterns that invalidate an already-announced tunnel URL. */
 const FATAL_TUNNEL_RE =
-  /already_registered|已有相同隧道正在运行|status=error[^\n]*fatal=true|ERR_NGROK_4018|ERR_NGROK_105|Error unmarshaling QuickTunnel response|authtoken[^\n]{0,12}(?:错误|invalid|不正确)/i;
+  /already_registered|已有相同隧道正在运行|status=error[^\n]*fatal=true|ERR_NGROK_4018|ERR_NGROK_105|Error unmarshaling QuickTunnel response|authtoken[^\n]{0,12}(?:错误|invalid|不正确)|Unauthorized tunnel creation access/i;
 
 const OUTPUT_LIMIT = 8192;
 
@@ -309,11 +314,21 @@ export function extractTunnelUrl(output: string, type?: string): string | null {
       return raw;
     }
   }
+  // devtunnel prints the canonical public URL on one line (followed by an
+  // inspect URL on the same line) — prefer it over the generic domain match.
+  if (type === "devtunnel" || /devtunnels\.ms/i.test(output)) {
+    const m = /Hosting port \d+ at\s+(https:\/\/[a-z0-9][a-z0-9.-]*\.devtunnels\.ms[^\s"',<>)\]]*)/i.exec(output);
+    if (m?.[1]) return m[1];
+  }
   const known =
-    /(https?:\/\/[a-z0-9][a-z0-9.-]*\.(?:ngrok(?:\.app|\.io|\-free\.app|\-free\.dev)|trycloudflare\.com|loca\.lt|serveo\.net|serveousercontent\.com|wormhole\.app|localhost\.run|hop\.to|natappfree\.cc|natapp\.cc|natapp\.shop|natapp\.top)[^\s"'<>)\]]*)/i.exec(
+    /(https?:\/\/[a-z0-9][a-z0-9.-]*\.(?:ngrok(?:\.app|\.io|\-free\.app|\-free\.dev)|trycloudflare\.com|loca\.lt|serveo\.net|serveousercontent\.com|wormhole\.app|localhost\.run|hop\.to|natappfree\.cc|natapp\.cc|natapp\.shop|natapp\.top|devtunnels\.ms)[^\s"'<>)\]]*)/i.exec(
       output,
     );
-  if (known && known[1]) return known[1];
+  if (known && known[1]) {
+    // Never report the tunnel-inspection UI URL as the tunnel address.
+    if (/-inspect\./i.test(known[1])) return null;
+    return known[1];
+  }
   // bore prints no URL scheme — synthesize http:// from "listening at host:port".
   if (type === "bore") {
     const m = /listening at\s+(\S+:\d+)/i.exec(output);
@@ -812,6 +827,29 @@ export class TunnelManager {
         args.push(...(cfg.args ?? []));
         return { bin, args };
       }
+      case "devtunnel": {
+        // Microsoft Dev Tunnels. `host -p` creates a temporary tunnel deleted when
+        // the process exits; --allow-anonymous lets our own local gateway auth handle
+        // visitors (the tunnel is a pure transport). The CLI rewrites Host/Origin to
+        // localhost by default — keep them unchanged so the per-expose gateway (and
+        // portal callbacks / WebSocket checks) still see the public host.
+        const bin = await tool("devtunnel");
+        const args = [
+          "host",
+          "-p",
+          String(target),
+          "--protocol",
+          "http",
+          "--allow-anonymous",
+          "--host-header",
+          "unchanged",
+          "--origin-header",
+          "unchanged",
+        ];
+        if (cfg.expiration) args.push("--expiration", String(cfg.expiration));
+        args.push(...(cfg.args ?? []));
+        return { bin, args };
+      }
       case "natapp": {
         // natapp (natapp.cn): the client accepts ONLY -authtoken/-config/-log/-loglevel.
         // The local port and the domain are configured on natapp.cn for that tunnel —
@@ -1046,6 +1084,14 @@ export const TUNNEL_PARAM_SCHEMAS: Record<TunnelType, ParamSpec[]> = {
   localtunnel: [
     { key: "domain", label: "Subdomain", description: "Fixed subdomain; leave empty for a random one" },
   ],
+  devtunnel: [
+    {
+      key: "expiration",
+      label: "Tunnel lifetime",
+      description: "Optional; e.g. 4h or 2d (1h–30d). Empty = provider default; the tunnel also ends with the process. Requires a devtunnel account sign-in.",
+      placeholder: "2d",
+    },
+  ],
   bore: [
     {
       key: "server",
@@ -1063,7 +1109,7 @@ export const TUNNEL_PARAM_SCHEMAS: Record<TunnelType, ParamSpec[]> = {
 
 /** Tunnel types that support random/assigned domains (not fixed-only). */
 export function tunnelSupportsRandomDomain(type: TunnelType): boolean {
-  return ["natapp", "localtunnel", "serveo", "cloudflared"].includes(type);
+  return ["natapp", "localtunnel", "serveo", "cloudflared", "devtunnel"].includes(type);
 }
 
 /** Param schema for one tunnel type ([] when unknown). Custom command tunnel
@@ -1106,9 +1152,29 @@ export const TUNNEL_META: Record<TunnelType, TunnelMeta> = {
   bore: { favorite: true },
   // natapp needs a paid natapp.cn authtoken (not zero-account/instant) — never starred
   natapp: {},
+  // devtunnel requires a one-time Microsoft/GitHub account sign-in — never starred
+  devtunnel: {},
   // `command` runs a raw shell command as the tunnel — dangerous by design;
   // consumers that expose a one-click tunnel picker must hide it (meta flag).
   command: { dangerous: true },
+};
+
+/** Declarative CLI sign-in specs keyed by tunnel type. A tunnel type listed
+ *  here needs a one-time command-line login before it can host tunnels; the
+ *  generic CliLoginManager in cli-login.ts runs `loginArgs` (or a named
+ *  variant), checks `statusArgs`, and clears with `logoutArgs`. */
+export const TUNNEL_LOGIN: Partial<Record<TunnelType, CliLoginSpec>> = {
+  devtunnel: {
+    tool: "devtunnel",
+    loginArgs: ["user", "login", "-d", "-g"],
+    variants: {
+      github: ["user", "login", "-d", "-g"],
+      microsoft: ["user", "login", "-d", "-e"],
+    },
+    defaultVariant: "github",
+    statusArgs: ["user", "show", "-j"],
+    logoutArgs: ["user", "logout", "-j"],
+  },
 };
 
 export function tunnelMeta(type: string): TunnelMeta {

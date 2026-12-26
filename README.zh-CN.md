@@ -2,7 +2,7 @@
 
 [English](README.md) | **简体中文**
 
-服务端口发现 + 泛域名反向代理 + 隧道管理（ngrok/frpc/ssh/serveo/cloudflared/localtunnel/bore/natapp/command）+ 可插拔认证编排（nginx + Authelia + Redis + portal）。**npm 包 + CLI**，零运行时依赖。
+服务端口发现 + 泛域名反向代理 + 隧道管理（ngrok/frpc/ssh/serveo/cloudflared/localtunnel/bore/natapp/devtunnel/command）+ 可插拔认证编排（nginx + Authelia + Redis + portal）。**npm 包 + CLI**，零运行时依赖。
 
 > 架构原则：**认证统一在本地端口侧**（nginx 网关 / 内置 proxy），所有隧道都是纯透传通道——与隧道工具无关。**Site（认证域）**：每个站点一套独立的 provider 实例 + 用户库（`st.sites` / `site` 子命令），互不共享配置和用户。暴露方式自由组合：`--mode tunnel|proxy|both` × `--auth none|auto|<provider>`（详见 [sites-design.md](docs/sites-design.md)）。
 
@@ -112,6 +112,7 @@ proxy 默认**零转发**（D4）：虚拟主机必须显式 enrollment（`expos
 | `cloudflared` | ✓ | ✗ | 无 | 一条命令拿 `trycloudflare.com` 随机 URL，零账号 |
 | `localtunnel` | ✓ | ✗ | 无 | 免费随机子域（localtunnel.me） |
 | `bore` | 取决于自建 server | ✗ | 无 | 自建单二进制 `bore server`，本机/局域网零账号穿透 |
+| `devtunnel` | ✓ | ✗ | Microsoft/GitHub 账号登录 | Microsoft Dev Tunnels 中继：一次性命令行登录（`login devtunnel` / 面板登录按钮），之后开临时 HTTP(S) 隧道 |
 | `natapp` | ✓ | ✗ | natapp.cn 注册（authtoken） | **中国国内内网穿透**，CN 网络延迟低、免备案，VIP 可绑自定义域名 |
 | `ssh` | 取决于远端 | ✓（`-R`） | 远端 ssh 账号 | `ssh -R` 反向隧道到任意主机/自建跳板 |
 | `serveo` | ✓ | ✗ | 无 | serveo.net 免费 ssh 托管（HTTP 子域） |
@@ -132,6 +133,30 @@ proxy 默认**零转发**（D4）：虚拟主机必须显式 enrollment（`expos
 > 空格/`$`/反引号/`;`/`|`/`&` 等全部惰性化——值只是数据，绝不成为 shell 语法；控制字符 fail-closed 拒绝。
 
 > 二进制工具自动下载：官方源 → Gitee/ghproxy/npmmirror 镜像回退；`config set allow-tool-download false` 可关闭。
+
+### 命令行登录（`login <type>`）——按隧道类型一次性登录
+
+部分隧道服务商要求先通过各自 CLI 登录账号才能建隧道（例如 Microsoft Dev Tunnels
+不支持匿名创建）。这些登录规格声明在 `TUNNEL_LOGIN`（隧道类型 → 登录命令 / 状态探针 /
+退出命令 / 可选变体）中，由同一套通用流程驱动：
+
+```bash
+service-tunnels login devtunnel               # 执行声明的登录命令（设备码提示）
+service-tunnels login devtunnel --variant microsoft   # 选择命名命令变体
+service-tunnels login devtunnel --status [--json]     # 是否已安装 / 已登录 / 账号
+service-tunnels logout devtunnel
+service-tunnels expose 5173 --tunnel devtunnel --tunnel-set expiration=2d
+```
+
+`login <type>` 启动声明的 CLI 命令、实时输出、从提示中提取验证地址与验证码，并在结束后用
+状态探针校验。网页面板在选中的隧道类型出现在 `loginTargets` 中时展示同一通用流程（命令、
+实时输出、打开/复制链接与验证码、取消）。以后接入其他需要登录的服务商只需在规格表里加一项，
+登录管理器 / API / UI 里都没有按服务商分支的代码。
+
+`devtunnel` 的细节：首次登录自动下载 CLI 二进制（约 57 MB）；隧道以 `--allow-anonymous` 运行
+（devtunnel 边缘不再要求微软登录），并保留 Host/Origin 头，让本地网关继续执行认证。公网地址
+形如 `https://<id>-<port>.<region>.devtunnels.ms/`；仅支持 HTTP(S)/WS(S)（不支持裸 TCP），
+流量经微软中继，服务处于公共预览阶段、无 SLA。
 
 ## 使用场景
 
@@ -234,6 +259,7 @@ daemon start [--foreground] | stop | status | logs
 discover [--pid <pid>] [--json] [--refresh]
 internal list [--json]                  # 框架辅助端口（nginx/authelia/redis/proxy）
 tools list | resolve <n> | download <n> | path <n>
+login <type> [--variant <name>] | login <type> --status [--json] | logout <type> [--json]   # 通用命令行登录
 proxy start|stop|status [--port] [--suffix] [--base-path] [--password] [--foreground]  # 仅传输层管理
 tunnel list | add | start | stop | remove
 site list | show <name> | add <name> [--provider <p>] [--auth true|false] [--base-path <p>] [--policy <p>] [--domain <d>] | remove <name>

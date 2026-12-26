@@ -42,7 +42,8 @@ import { join } from "path";
 import { ensureTool, resolveToolPath, findOnPath, TOOLS, mergeToolPaths, type ToolRegistryOptions } from "./tools.ts";
 import { spawnGuardian } from "./guardian-spawn.ts";
 import { createProxyServer, parseServiceHost, validBasicAuth, proxyTarget, DEFAULT_SUFFIXES, type ProxyOptions } from "./proxy.ts";
-import { TunnelManager, extractTunnelUrl, tunnelSupportsTcp, tunnelParamSchema, tunnelParamSchemas, tunnelMeta, tunnelMetas, type TunnelConfig, type TunnelInfo, type TunnelType, type ParamSpec, type TunnelMeta , TUNNEL_SCHEMAS_VERSION } from "./tunnels.ts";
+import { TunnelManager, extractTunnelUrl, tunnelSupportsTcp, tunnelParamSchema, tunnelParamSchemas, tunnelMeta, tunnelMetas, TUNNEL_LOGIN, type TunnelConfig, type TunnelInfo, type TunnelType, type ParamSpec, type TunnelMeta , TUNNEL_SCHEMAS_VERSION } from "./tunnels.ts";
+import { CliLoginManager, type CliLoginState, type CliLoginEvent, type CliLoginStatus, type CliLoginTargetInfo } from "./cli-login.ts";
 import { customTunnelTemplates } from "./tunnels-custom.ts";
 import { readDdnsConfigs, updateBeacon } from "./ddns.ts";
 import { readRegistryConfig, writeRegistryConfig, registerTunnel, registerPortmap, type RegistrationEntry } from "./ddns-registry.ts";
@@ -68,7 +69,9 @@ export { listPresets, getPreset, savePreset, removePreset, loadPresetsKey, prese
 export type { DaemonStatus } from "./daemon.ts";
 export type { ToolDef, ToolRegistryOptions } from "./tools.ts";
 export type { TunnelConfig, TunnelInfo, TunnelType, ParamSpec, TunnelMeta } from "./tunnels.ts";
-export { extractTunnelUrl, tunnelSupportsTcp, tunnelParamSchema, tunnelParamSchemas, tunnelMeta, tunnelMetas, TUNNEL_META, coerceParam, applyParamSets, TUNNEL_SCHEMAS_VERSION } from "./tunnels.ts";
+export { extractTunnelUrl, tunnelSupportsTcp, tunnelParamSchema, tunnelParamSchemas, tunnelMeta, tunnelMetas, TUNNEL_META, TUNNEL_LOGIN, coerceParam, applyParamSets, TUNNEL_SCHEMAS_VERSION } from "./tunnels.ts";
+export { CliLoginManager, parseCliLoginPrompt, parseCliLoginStatus } from "./cli-login.ts";
+export type { CliLoginSpec, CliLoginState, CliLoginEvent, CliLoginStatus, CliLoginTargetInfo } from "./cli-login.ts";
 export { CUSTOM_TUNNEL_ENV_PREFIX, customTunnelTemplates, customTunnelTemplate, isCustomTunnelType } from "./tunnels-custom.ts";
 export { authProviderSchemas, authProviderMetas, AUTH_PARAM_SCHEMAS, AUTH_SCHEMAS_VERSION } from "./auth-registry.ts";
 // i18n: zero-dependency, i18next-style interface (t/changeLanguage/getFixedT/…)
@@ -367,6 +370,23 @@ export interface ServiceTunnels {
     /** Tunnel types that support raw TCP (for the UI: only these selectable
      *  when exposing a tcp port). */
     tcpSupport(): string[];
+  };
+  /** Generic command-line sign-in for tunnel types declaring a TUNNEL_LOGIN spec. */
+  login: {
+    /** Login targets (tunnel types that need a CLI sign-in) with their variants. */
+    targets(): CliLoginTargetInfo[];
+    /** Run the target's status probe (never downloads the tool). */
+    status(target: string): Promise<CliLoginStatus>;
+    /** Current in-memory login flow state for one target. */
+    state(target: string): CliLoginState;
+    /** Start the login flow; progress arrives via subscribe(). */
+    start(target: string, opts?: { variant?: string }): Promise<CliLoginState>;
+    /** Cancel an in-flight login (kills the CLI process group). */
+    cancel(target: string): Promise<CliLoginState>;
+    /** Clear the target's cached CLI login. */
+    logout(target: string): Promise<{ ok: boolean; output?: string; error?: string }>;
+    /** Subscribe to login state/output events across all targets. */
+    subscribe(cb: (ev: CliLoginEvent) => void): () => void;
   };
   /** User-defined service label (label > title on the main line): daemon port.label.set
    *  takes precedence, embedded mode writes state directly; an empty label clears it. */
@@ -709,6 +729,15 @@ export function createServiceTunnels(opts: ServiceTunnelsOptions = {}): ServiceT
   const beacons = ddnsEntries.filter(
     (e) => typeof (e as { followTunnel?: string }).followTunnel === "string" && !registryTunnelNames.has((e as { followTunnel?: string }).followTunnel as string),
   );
+  // Generic CLI-login manager: TUNNEL_LOGIN declares which tunnel types need a
+  // one-time sign-in and the tool/status/logout commands. Status probes resolve
+  // without downloading; starting a login ensures the tool (may download).
+  const cliLogin = new CliLoginManager({
+    specs: TUNNEL_LOGIN,
+    resolveTool: (tool) => resolveToolPath(tool, toolOpts),
+    ensureTool: (tool) => st_tools_ensure(tool, toolOpts),
+    registerPid,
+  });
   const tm = new TunnelManager({
     cacheDir: dirs.cacheDir,
     resolveTool: async (name: string) => st_tools_ensure(name, toolOpts),
@@ -1607,8 +1636,18 @@ exposes.set(r.tunnel || `proxy:${port}:${r.label ?? ""}`, {
       /** Schema contract versions — clients assert compatibility (adaptation-kit §5). */
       versions: () => ({ tunnel: TUNNEL_SCHEMAS_VERSION, auth: AUTH_SCHEMAS_VERSION }),
     },
+    login: {
+      targets: () => cliLogin.targets(),
+      status: (target) => cliLogin.status(target),
+      state: (target) => cliLogin.state(target),
+      start: (target, o) => cliLogin.start(target, o),
+      cancel: (target) => cliLogin.cancel(target),
+      logout: (target) => cliLogin.logout(target),
+      subscribe: (cb) => cliLogin.subscribe(cb),
+    },
     state: () => readState(cachePaths(dirs.cacheDir).stateFile),
     shutdown: async () => {
+      try { cliLogin.stop(); } catch { /* best effort */ }
       await tm.stopAll();
       try { await authRegistry.stopAll(); } catch {}
       try { await gateways.stopAll(); } catch {}

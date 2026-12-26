@@ -58,6 +58,7 @@ export const TUNNEL_TYPES: readonly TunnelType[] = [
   "localtunnel",
   "bore",
   "natapp",
+  "devtunnel",
   "command",
 ];
 
@@ -316,7 +317,7 @@ export function validateTunnelConfig(cfg: TunnelConfig | null | undefined, name?
   }
 
   // Sweep: no control characters anywhere (INI/argv injection primitive).
-  for (const field of ["domain", "server", "token", "host", "user"] as const) {
+  for (const field of ["domain", "server", "token", "host", "user", "expiration"] as const) {
     const v = (cfg as unknown as Record<string, unknown>)[field];
     if (typeof v === "string" && CONTROL_RE.test(v)) {
       throw new TunnelConfigError(`${label}: ${field} contains control characters`);
@@ -397,6 +398,19 @@ export function validateTunnelConfig(cfg: TunnelConfig | null | undefined, name?
     case "bore": {
       if (cfg.server) validateServer(cfg.server);
       if (cfg.token) validateToken(cfg.token, "bore secret");
+      break;
+    }
+    case "devtunnel": {
+      if (cfg.expiration !== undefined && cfg.expiration !== null && cfg.expiration !== "") {
+        if (typeof cfg.expiration !== "string" || !/^[1-9]\d*[hd]$/.test(cfg.expiration)) {
+          throw new TunnelConfigError(`${label}: invalid devtunnel expiration ${JSON.stringify(cfg.expiration)} (expected e.g. 4h or 2d, 1h-30d)`);
+        }
+        const n = Number(cfg.expiration.slice(0, -1));
+        const hours = cfg.expiration.endsWith("d") ? n * 24 : n;
+        if (!Number.isFinite(hours) || hours < 1 || hours > 24 * 30) {
+          throw new TunnelConfigError(`${label}: invalid devtunnel expiration ${JSON.stringify(cfg.expiration)} (1h-30d)`);
+        }
+      }
       break;
     }
     case "command": {

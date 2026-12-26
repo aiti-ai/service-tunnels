@@ -539,7 +539,7 @@ if (path === "/api/port-detect" && req.method === "GET") {
   // Service identification (title/favicon; zero cost on a cache hit, extra probing on a miss)
   let identity: unknown;
   try { identity = await identifyPort(port); } catch { /* best-effort */ }
-  const types = ["ngrok", "ssh", "frpc", "cloudflared", "localtunnel", "bore", "serveo", "command"];
+  const types = ["ngrok", "ssh", "frpc", "cloudflared", "localtunnel", "bore", "serveo", "devtunnel", "command"];
   json(res, 200, {
     port,
     protocol,

@@ -230,6 +230,32 @@ JSON 对象打到 stdout；否则公网（或本地）URL 单独占最后一行�
 > 就绪等待是**一次性、有界**的启动窗口（不用 `setInterval`、不做常驻状态轮询）——
 > 设计说明见内部方案文档。
 
+## login / logout —— 通用命令行登录
+
+```
+service-tunnels login <type> [--variant <name>]   # 执行声明的登录命令
+service-tunnels login <type> --status [--json]    # 是否已安装 / 已登录 / 账号
+service-tunnels logout <type> [--json]            # 清除 CLI 缓存的登录态
+```
+
+登录命令来自 `TUNNEL_LOGIN`（隧道类型 → `{tool, loginArgs, variants?, statusArgs, logoutArgs}`）——
+CLI 里没有按服务商分支的逻辑。`login <type>` 实时输出命令日志、高亮提取到的验证地址与验证码，
+并用状态探针校验结果。登录态由该 CLI 按系统用户缓存，之后同类型隧道全部复用。
+网页面板在隧道类型声明了登录规格时展示同一通用流程。
+
+示例（`devtunnel`，变体 `github`/`microsoft`）：
+
+```
+service-tunnels login devtunnel              # devtunnel user login -d -g
+service-tunnels login devtunnel --variant microsoft   # devtunnel user login -d -e
+service-tunnels login devtunnel --status
+service-tunnels logout devtunnel
+```
+
+`devtunnel` 细节：缺失时自动下载 CLI 二进制（约 57 MB）；`expose --tunnel devtunnel` 启动
+`devtunnel host -p <target> --protocol http --allow-anonymous --host-header unchanged
+--origin-header unchanged`（`--tunnel-set expiration=2d` 可设有效期）。
+
 ## tunnel —— 隧道清单管理
 
 ```
@@ -248,7 +274,7 @@ service-tunnels tunnel start|stop|remove <name>
 `target` 是隧道转发到的本地端口——开认证时通常是 nginx 网关端口（认证在网关侧，与隧道工具解耦；
 隧道配置里没有 `auth` 字段）。
 
-已知类型：`ngrok`、`frpc`、`cloudflared`、`ssh`、`serveo`、`localtunnel`、`bore`、`natapp`、`command`。
+已知类型：`ngrok`、`frpc`、`cloudflared`、`ssh`、`serveo`、`localtunnel`、`bore`、`natapp`、`devtunnel`（需先 `login devtunnel`）、`command`。
 
 ## internal —— 框架辅助端口
 
@@ -269,7 +295,7 @@ service-tunnels tools path authelia
 
 解析链：`toolPaths.<name>` 配置 / `SERVICE_TUNNELS_TOOLPATHS` > 系统 PATH > `cacheDir/bin/` > 自动下载。
 已知工具：`ngrok`、`frpc`、`nginx`、`cloudflared`、`authelia`、`localtunnel`、`bore`、`natapp`、
-`oauth2-proxy`。下载后做 `--version` 校验并原子落盘；`allowToolDownload false`（或
+`devtunnel`、`oauth2-proxy`。下载后做 `--version` 校验并原子落盘；`allowToolDownload false`（或
 `SERVICE_TUNNELS_ALLOW_DOWNLOAD=0`）彻底关闭第 4 步。镜像在 `service-tunnels.json` 的 `toolMirrors`
 配置——见 [mirrors.md](mirrors.md)。
 

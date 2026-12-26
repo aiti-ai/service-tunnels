@@ -118,7 +118,28 @@ tcpSupport(): string[]                             // 支持裸 TCP 的隧道类
 `domain`、`subdomain`、`server`（frpc 的 `host:port` / bore 目标）、`serverPort`、
 `token`、`args[]`、`protocol`（`http`/`https`/`tcp`）、`host`/`user`/`port`（ssh/serveo）、
 `remotePort`、`targetHost`（如仅监听 IPv6 的应用传 `::1`）、`vhostPort`（frps）、
-`publicUrl`（自报发布地址）、`env`、`cmd` + `dangerous`（自定义命令隧道）、`sshGateway`。
+`publicUrl`（自报发布地址）、`env`、`cmd` + `dangerous`（自定义命令隧道）、`sshGateway`、
+`expiration`（devtunnel 有效期，如 `4h` / `2d`）。
+
+## `st.login` —— 通用命令行登录
+
+```ts
+targets(): CliLoginTargetInfo[]              // 声明了 TUNNEL_LOGIN 规格的隧道类型
+status(target: string): Promise<CliLoginStatus>      // {installed, loggedIn, user?, detail?, error?}
+state(target: string): CliLoginState         // 某个 target 当前内存中的登录流程状态
+start(target: string, opts?: {variant?: string}): Promise<CliLoginState>
+cancel(target: string): Promise<CliLoginState>
+logout(target: string): Promise<{ok: boolean; output?: string; error?: string}>
+subscribe(cb: (ev: {type: "state" | "output" | "done"; target: string; state: CliLoginState}) => void): () => void
+```
+
+需要一次性命令行登录的隧道类型在 `TUNNEL_LOGIN` 中声明 `CliLoginSpec`
+（隧道类型 → `{tool, loginArgs, variants?, statusArgs, logoutArgs}`）。通用
+`CliLoginManager`（已导出）持有这些子进程：`start()` 启动声明的登录命令（或命名变体），
+实时输出并解析 `verificationUrl` 与 `deviceCode`，结束后用状态探针校验，最终进入
+`success` / `error` / `cancelled`。`status()` 不会触发工具下载。内置示例为
+`TUNNEL_LOGIN.devtunnel`（变体 `github | microsoft`，`statusArgs: user show -j`，
+`logoutArgs: user logout -j`）；后续接入其他服务商只需增加一项规格。
 
 ## `st.auth` —— 认证编排
 
@@ -300,6 +321,8 @@ import {discoverPorts, isPortAllowed, stripBasePath, extractTunnelUrl,
 - `discoverPorts(rootPid?)` — 无需实例直接扫描（不写缓存）。
 - `stripBasePath(pathname, basePath)` — `/dev/foo → /foo`。
 - `extractTunnelUrl(output)` — 已知隧道域名优先，否则首个非 localhost URL。
+- `parseCliLoginPrompt(output, spec?)` / `parseCliLoginStatus(stdout, stderr, code)` — 通用
+  登录提示/状态探针解析器；`TUNNEL_LOGIN` 导出声明式登录规格。
 - 解码函数供测试/调试使用（宿主应用中已有对应单测可移植）。
 
 ## 错误与语义

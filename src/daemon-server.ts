@@ -806,7 +806,7 @@ const methods = new Map<string, Handler>([
       } catch {
         protocol = "tcp";
       }
-      const types = ["ngrok", "ssh", "frpc", "cloudflared", "localtunnel", "bore", "serveo", "command"];
+      const types = ["ngrok", "ssh", "frpc", "cloudflared", "localtunnel", "bore", "serveo", "devtunnel", "command"];
       return {
         port,
         protocol,

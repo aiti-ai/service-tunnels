@@ -925,6 +925,25 @@ export const TOOLS: Record<string, ToolDef> = {
       binPath: "natapp",
     },
   },
+  devtunnel: {
+    // Microsoft Dev Tunnels CLI: rolling latest served from Azure blob storage.
+    // Linux/Windows assets are raw executables; macOS ships a zip (the magic-byte
+    // sniff in extractArchive detects it even though the fallback kind is binary).
+    name: "devtunnel",
+    platforms: ["linux", "darwin", "win32"],
+    download: {
+      official: "",
+      urls: {
+        linux_x64: "https://tunnelsassetsprod.blob.core.windows.net/cli/linux-x64-devtunnel",
+        linux_arm64: "https://tunnelsassetsprod.blob.core.windows.net/cli/linux-arm64-devtunnel",
+        darwin_x64: "https://tunnelsassetsprod.blob.core.windows.net/cli/osx-x64-devtunnel-zip",
+        darwin_arm64: "https://tunnelsassetsprod.blob.core.windows.net/cli/osx-arm64-devtunnel-zip",
+        win32_x64: "https://tunnelsassetsprod.blob.core.windows.net/cli/devtunnel.exe",
+      },
+      kind: "binary",
+    },
+    verifyArgs: ["--version"],
+  },
   "oauth2-proxy": {
     name: "oauth2-proxy",
     version: "7.6.0",

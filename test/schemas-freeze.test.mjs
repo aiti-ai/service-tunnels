@@ -29,7 +29,7 @@ const PARAM_SPEC_FIELDS = new Set([
 ]);
 
 const TYPES = new Set(["string", "number", "boolean", "password"]);
-const TUNNEL_TYPES = new Set(["ngrok", "cloudflared", "localtunnel", "bore", "natapp", "ssh", "serveo", "frpc", "command"]);
+const TUNNEL_TYPES = new Set(["ngrok", "cloudflared", "localtunnel", "bore", "natapp", "ssh", "serveo", "frpc", "devtunnel", "command"]);
 const AUTH_TYPES = new Set(["authelia", "basic", "oauth2-proxy", "portal", "token"]);
 
 function walkSpecs(schemas) {

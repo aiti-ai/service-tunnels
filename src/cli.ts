@@ -3,7 +3,7 @@
  * service-tunnels CLI — M1: config/discover/internal/daemon/status.
  */
 import { readTunnelConfigs } from "./tunnels-config.ts";
-import { createServiceTunnels } from "./index.ts";
+import { createServiceTunnels, type CliLoginState } from "./index.ts";
 import { InternalRegistry } from "./internal.ts";
 import { cachePaths, resolveDirs, readConfigFile, writeConfigFile, type ServiceTunnelsConfigFile } from "./config.ts";
 import { readState } from "./state.ts";
@@ -28,6 +28,8 @@ function usage(lang: Lang = "en"): void {
   tools list | resolve <name> | download <name> | path <name>
   proxy start [--port <p>] [--suffix <s>] [--base-path <bp>] [--password] [--foreground]
   proxy stop | status              # transport-layer management (enrollment always goes through expose --mode proxy)
+  login <type> [--variant <name>] | login <type> --status [--json]   # CLI sign-in (type = tunnel type)
+  logout <type> [--json]
   tunnel list | add <name> --type <t> [--target <p>] [--domain <d>] [--cmd <c>] |
                  [--host <h>] [--user <u>] [--port <p>] [--remote-port <rp>] |
                  [--server <s>] [--token <t>] [--arg <a>...] [--set k=v ...] [-i] |
@@ -159,6 +161,10 @@ interface CliArgs {
   auth?: boolean | string;
   displayName?: string;
   provider?: string;
+  /** login --variant <name>: named login command variant (e.g. github/microsoft). */
+  variant?: string;
+  /** login --status: print the current login status instead of running the login flow. */
+  loginStatus?: boolean;
   /** --force: skip port ownership check. */
   force?: boolean;
   /** st run: readiness deadline in ms (default 30000). */
@@ -281,6 +287,12 @@ function parseArgs(argv: string[]): { cmd: string[]; args: CliArgs; rest: string
       }
       case "--json":
         args.json = true;
+        break;
+      case "--variant":
+        args.variant = argv[++i];
+        break;
+      case "--status":
+        args.loginStatus = true;
         break;
       case "--refresh":
         args.refresh = true;
@@ -1245,6 +1257,101 @@ async function main(): Promise<void> {
       break;
     }
 
+    case "login": {
+      const target = cmd[1] ?? "";
+      if (!target) {
+        console.error("login <type> [--variant <name>] | login <type> --status [--json]");
+        process.exit(2);
+      }
+      if (args.loginStatus) {
+        const s = await st.login.status(target);
+        if (args.json) jsonOut(s);
+        else {
+          console.log(`installed: ${s.installed ? "yes" : "no"}`);
+          console.log(`logged in: ${s.loggedIn ? "yes" : "no"}`);
+          if (s.user) console.log(`user: ${s.user}`);
+          if (s.detail) console.log(`detail: ${s.detail}`);
+          if (s.error) console.error(`error: ${s.error}`);
+        }
+        break;
+      }
+      let printed = 0;
+      let lastStatus = "";
+      let promptShown = false;
+      let settled = false;
+      let resolveDone!: (s: CliLoginState) => void;
+      const finished = new Promise<CliLoginState>((resolve) => { resolveDone = resolve; });
+      const print = (s: CliLoginState) => {
+        if (settled) return;
+        const out = s.output || "";
+        if (out.length > printed) {
+          process.stdout.write(out.slice(printed));
+          printed = out.length;
+        }
+        if ((s.verificationUrl || s.deviceCode) && !promptShown && s.running) {
+          promptShown = true;
+          const details = [s.verificationUrl ?? "", s.deviceCode ? translate(lang, "cli.login.code", { code: s.deviceCode }) : ""]
+            .filter(Boolean)
+            .join(" — ");
+          if (details) console.log(`\n[login] ${translate(lang, "cli.login.open", { details })}\n`);
+        }
+        if (s.status !== lastStatus) {
+          lastStatus = s.status;
+          if (s.status === "preparing") console.log(`[login] ${translate(lang, "cli.login.preparing")}`);
+          else if (s.status === "waiting") console.log(`[login] ${translate(lang, "cli.login.waiting")}`);
+        }
+        if (!s.running && (s.status === "success" || s.status === "error" || s.status === "cancelled")) {
+          settled = true;
+          if (s.status === "success") console.log(`[login] ${translate(lang, "cli.login.success")}${s.user ? `: ${s.user}` : ""}`);
+          else if (s.status === "error") console.error(`[login] ${translate(lang, "cli.login.failed")}: ${s.error ?? "unknown error"}`);
+          else console.log(`[login] ${translate(lang, "cli.login.cancelled")}`);
+          unsub();
+          resolveDone(s);
+        }
+      };
+      const unsub = st.login.subscribe((ev) => {
+        if (ev.target === target) print(ev.state);
+      });
+      const onSig = () => { void st.login.cancel(target); };
+      process.once("SIGINT", onSig);
+      process.once("SIGTERM", onSig);
+      let final: CliLoginState;
+      try {
+        print(await st.login.start(target, { variant: args.variant || undefined }));
+        final = await finished;
+      } catch (err) {
+        unsub();
+        process.removeListener("SIGINT", onSig);
+        process.removeListener("SIGTERM", onSig);
+        console.error(String(err instanceof Error ? err.message : err));
+        process.exitCode = 1;
+        break;
+      }
+      process.removeListener("SIGINT", onSig);
+      process.removeListener("SIGTERM", onSig);
+      process.exitCode = final.status === "success" ? 0 : 1;
+      break;
+    }
+
+    case "logout": {
+      const target = cmd[1] ?? "";
+      if (!target) {
+        console.error("logout <type> [--json]");
+        process.exit(2);
+      }
+      try {
+        const r = await st.login.logout(target);
+        if (args.json) jsonOut(r);
+        else if (r.ok) console.log(`signed out${r.output ? `: ${r.output}` : ""}`);
+        else console.error(`logout failed: ${r.error ?? "unknown error"}`);
+        process.exitCode = r.ok ? 0 : 1;
+      } catch (err) {
+        console.error(String(err instanceof Error ? err.message : err));
+        process.exitCode = 1;
+      }
+      break;
+    }
+
     case "tools": {
       const op = cmd[1] ?? "list";
       if (op === "list") {
@@ -1344,7 +1451,7 @@ async function main(): Promise<void> {
         jsonOut(infos ?? []);
       } else if (op === "add") {
         if (!name || !args.type) {
-          console.error("tunnel add <name> --type <ngrok|frpc|ssh|serveo|cloudflared|localtunnel|bore|command> [--set k=v ...] [-i]");
+          console.error("tunnel add <name> --type <ngrok|frpc|ssh|serveo|cloudflared|localtunnel|bore|natapp|devtunnel|command> [--set k=v ...] [-i]");
           process.exit(2);
         }
         const specs = TUNNEL_PARAM_SCHEMAS[args.type as TunnelType];

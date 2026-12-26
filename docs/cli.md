@@ -259,6 +259,35 @@ public (or local) URL is printed alone on the last stdout line and can be piped.
 > The readiness wait is a one-shot, bounded startup window (no `setInterval`, no
 > long-lived state poller) — see the design note in the internal plan document.
 
+## login / logout — generic CLI sign-in
+
+```
+service-tunnels login <type> [--variant <name>]   # run the declared login command
+service-tunnels login <type> --status [--json]    # CLI installed? signed in? account
+service-tunnels logout <type> [--json]            # clear the cached CLI login
+```
+
+The login commands come from `TUNNEL_LOGIN` (tunnel type → `{tool, loginArgs, variants?,
+statusArgs, logoutArgs}`) — the CLI contains no provider-specific branches. `login <type>`
+streams the command output, highlights the extracted verification URL + code, and
+verifies completion via the status probe. One sign-in covers every later tunnel of
+that type (the provider CLI caches it per OS user). The web panel shows the same
+generic flow when a tunnel type declares a login spec.
+
+Example (`devtunnel`, variants `github`/`microsoft`):
+
+```
+service-tunnels login devtunnel              # devtunnel user login -d -g
+service-tunnels login devtunnel --variant microsoft   # devtunnel user login -d -e
+service-tunnels login devtunnel --status
+service-tunnels logout devtunnel
+```
+
+For `devtunnel`: the CLI binary is auto-downloaded (~57 MB) if missing, and
+`expose --tunnel devtunnel` runs `devtunnel host -p <target> --protocol http
+--allow-anonymous --host-header unchanged --origin-header unchanged` (`--tunnel-set
+expiration=2d` adds a lifetime limit).
+
 ## tunnel — tunnel list management
 
 ```
@@ -279,7 +308,7 @@ when auth is on (auth lives at the gateway, decoupled from the tunnel tool; ther
 `auth` field in a tunnel config).
 
 Known types: `ngrok`, `frpc`, `cloudflared`, `ssh`, `serveo`, `localtunnel`, `bore`,
-`natapp`, `command`.
+`natapp`, `devtunnel` (requires `login devtunnel` first), `command`.
 
 ## internal — framework helper ports
 
@@ -303,7 +332,7 @@ service-tunnels tools path authelia
 Resolution chain: `toolPaths.<name>` (config/env `SERVICE_TUNNELS_TOOLPATHS`) >
 system PATH > `cacheDir/bin/` > auto-download. Known tools:
 `ngrok`, `frpc`, `nginx`, `cloudflared`, `authelia`, `localtunnel`, `bore`, `natapp`,
-`oauth2-proxy`. Downloads are `--version`-verified and atomically stored; `allowToolDownload
+`devtunnel`, `oauth2-proxy`. Downloads are `--version`-verified and atomically stored; `allowToolDownload
 false` (or `SERVICE_TUNNELS_ALLOW_DOWNLOAD=0`) disables step 4 entirely. Mirrors and the
 public Gitee mirror set are configured in `service-tunnels.json` `toolMirrors` — see
 [mirrors.md](mirrors.md).

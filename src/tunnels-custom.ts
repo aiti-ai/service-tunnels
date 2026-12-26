@@ -38,6 +38,7 @@ const BUILTIN_TUNNEL_TYPES = new Set([
   "localtunnel",
   "bore",
   "natapp",
+  "devtunnel",
   "command",
 ]);
 

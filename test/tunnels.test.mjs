@@ -550,7 +550,7 @@ test("hydrate restores URLs from persisted state (restart scenario)", async () =
 test("schemas: tunnel + auth provider param specs (data-driven forms)", async () => {
   const { tunnelParamSchema, tunnelParamSchemas } = await loadSubject();
   const all = tunnelParamSchemas();
-  assert.deepEqual(Object.keys(all).sort(), ["bore", "cloudflared", "command", "frpc", "localtunnel", "natapp", "ngrok", "serveo", "ssh"]);
+  assert.deepEqual(Object.keys(all).sort(), ["bore", "cloudflared", "command", "devtunnel", "frpc", "localtunnel", "natapp", "ngrok", "serveo", "ssh"]);
   const ssh = tunnelParamSchema("ssh");
   assert.ok(ssh.find((p) => p.key === "host")?.required, "ssh requires host");
   assert.equal(ssh.find((p) => p.key === "remotePort")?.type, "number");
@@ -766,7 +766,7 @@ test("custom command tunnel: env-registered type appears in schemas/tcp/meta", w
   // appears in the dropdown schema without shadowing built-in types
   const all = tunnelParamSchemas();
   assert.ok(Object.keys(all).includes("sshbox"), "custom type in schemas");
-  assert.deepEqual(Object.keys(all).sort(), ["bore", "cloudflared", "command", "frpc", "localtunnel", "natapp", "ngrok", "serveo", "ssh", "sshbox"]);
+  assert.deepEqual(Object.keys(all).sort(), ["bore", "cloudflared", "command", "devtunnel", "frpc", "localtunnel", "natapp", "ngrok", "serveo", "ssh", "sshbox"]);
   // {{port}} → required; {{localport}} → auto-filled (does not appear in the form)
   const specs = tunnelParamSchema("sshbox");
   assert.deepEqual(specs.map((s) => s.key), ["port"]);

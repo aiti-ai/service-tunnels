@@ -2,7 +2,7 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-Service port discovery + wildcard reverse proxy + tunnel management (ngrok/frpc/ssh/serveo/cloudflared/localtunnel/bore/natapp/command) + pluggable auth orchestration (nginx + Authelia + Redis + portal). **npm package + CLI**, zero runtime dependencies.
+Service port discovery + wildcard reverse proxy + tunnel management (ngrok/frpc/ssh/serveo/cloudflared/localtunnel/bore/natapp/devtunnel/command) + pluggable auth orchestration (nginx + Authelia + Redis + portal). **npm package + CLI**, zero runtime dependencies.
 
 > Architecture principle: **authentication always lives on the local port side** (nginx gateway / built-in proxy); every tunnel is a pure pass-through transport, independent of the tunnel tool. **Site (auth domain)**: each site gets its own provider instances and user store (`st.sites` / `site` subcommand) with no shared config or users. Exposure modes combine freely: `--mode tunnel|proxy|both` × `--auth none|auto|<provider>` (see [sites-design.md](docs/sites-design.md)).
 
@@ -113,6 +113,7 @@ registers a binding); anything not enrolled gets 403 (not enrolled).
 | `cloudflared` | ✓ | ✗ | none | One command for a random `trycloudflare.com` URL, no account |
 | `localtunnel` | ✓ | ✗ | none | Free random subdomain (localtunnel.me) |
 | `bore` | depends on your server | ✗ | none | Self-hosted single-binary `bore server`, no-account tunneling on a LAN |
+| `devtunnel` | ✓ | ✗ | Microsoft/GitHub account sign-in | Microsoft Dev Tunnels relay: one-time CLI sign-in (`login devtunnel` / panel Sign in), then temporary HTTP(S) tunnels |
 | `natapp` | ✓ | ✗ | natapp.cn account (authtoken) | **China-friendly tunneling**: low latency on CN networks, no ICP filing needed, VIP can bind custom domains |
 | `ssh` | depends on the remote | ✓ (`-R`) | remote ssh account | `ssh -R` reverse tunnel to any host / your own jump box |
 | `serveo` | ✓ | ✗ | none | serveo.net free SSH hosting (HTTP subdomain) |
@@ -133,6 +134,35 @@ registers a binding); anything not enrolled gets 403 (not enrolled).
 > so spaces, `$`, backticks, `;`, `|`, `&` and friends are all inert — values are data and can never become shell syntax; control characters are rejected fail-closed.
 
 > Binary tools are downloaded automatically: official source → Gitee/ghproxy/npmmirror mirror fallback; disable with `config set allow-tool-download false`.
+
+### CLI sign-in (`login <type>`) — one-time login per tunnel type
+
+Some tunnel providers need a one-time account sign-in through their own CLI before
+they can create tunnels (e.g. Microsoft Dev Tunnels: anonymous tunnel creation is not
+supported). These login specs live in `TUNNEL_LOGIN` (tunnel type → login command,
+status probe, logout command, optional variants) and are driven by one generic flow:
+
+```bash
+service-tunnels login devtunnel               # run the declared login command (device-code prompt)
+service-tunnels login devtunnel --variant microsoft   # pick a named command variant
+service-tunnels login devtunnel --status [--json]     # installed? signed in? account
+service-tunnels logout devtunnel
+service-tunnels expose 5173 --tunnel devtunnel --tunnel-set expiration=2d
+```
+
+`login <type>` launches the declared CLI command, streams its output, extracts the
+verification URL + code from the prompt, and verifies completion with the status
+probe. The web panel shows the same generic flow (command, live output, open/copy
+link + code, cancel) whenever the selected tunnel type is listed in `loginTargets`.
+Adding another login-required provider only needs a spec entry — no provider-specific
+branches in the login manager, API or UI.
+
+For `devtunnel`: the CLI binary is auto-downloaded (~57 MB) on first sign-in; tunnels
+run with `--allow-anonymous` (so the devtunnel edge requires no Microsoft login) and
+preserve Host/Origin headers so the local gateway still enforces auth. Public URLs look
+like `https://<id>-<port>.<region>.devtunnels.ms/`; only HTTP(S)/WS(S) is supported (no
+raw TCP), traffic relays through Microsoft, and the service is in public preview
+without an SLA.
 
 ## Usage scenarios
 
@@ -239,6 +269,7 @@ daemon start [--foreground] | stop | status | logs
 discover [--pid <pid>] [--json] [--refresh]
 internal list [--json]                  # framework helper ports (nginx/authelia/redis/proxy)
 tools list | resolve <n> | download <n> | path <n>
+login <type> [--variant <name>] | login <type> --status [--json] | logout <type> [--json]   # generic CLI sign-in
 proxy start|stop|status [--port] [--suffix] [--base-path] [--password] [--foreground]  # transport layer only
 tunnel list | add | start | stop | remove
 site list | show <name> | add <name> [--provider <p>] [--auth true|false] [--base-path <p>] [--policy <p>] [--domain <d>] | remove <name>
