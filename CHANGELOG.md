@@ -1,3 +1,25 @@
+## 0.8.0 (2026-12-26)
+
+Microsoft Dev Tunnels support + generic CLI sign-in:
+
+- **`devtunnel` tunnel type (Microsoft Dev Tunnels).** The CLI is auto-downloaded
+  (~57 MB on Linux x64; zip on macOS) into the tool cache. Tunnels run
+  `devtunnel host -p <target> --protocol http --allow-anonymous --host-header unchanged
+  --origin-header unchanged` (temporary tunnels end with the process; optional
+  `expiration` param 1h-30d supports `4h`/`2d`). Public URLs
+  `https://<id>-<port>.<region>.devtunnels.ms/` are parsed from the hosting line;
+  Host/Origin stay unchanged so the local auth gateway keeps working. HTTP(S)/WS(S)
+  only (no raw TCP).
+- **Generic CLI sign-in (`TUNNEL_LOGIN` / `CliLoginManager` / `st.login`).** Tunnel
+  types that need a one-time sign-in declare a spec (`tool`, `loginArgs`, optional
+  `variants`, `statusArgs`, `logoutArgs`); one manager streams the login command
+  output, extracts the verification URL + device code, verifies completion with the
+  status probe and supports cancel/logout plus per-target state events. New CLI:
+  `service-tunnels login <type> [--variant <name>]`, `login <type> --status
+  [--json]`, `logout <type> [--json]`. `devtunnel` declares the `github` (default)
+  and `microsoft` login variants; adding another login-required provider only adds
+  a spec entry.
+
 ## 0.7.2 (2026-12-23)
 
 Gateway fixes for IP-literal tunnel hosts (ssh / portmap exposes):
