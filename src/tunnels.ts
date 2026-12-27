@@ -474,6 +474,13 @@ function sshSpec(opts: {
   return { bin: "ssh", args };
 }
 
+/** Effective Tailscale HTTPS port: unset/empty means the default 443 (Number("") would yield 0). */
+function tailscaleHttpsPort(cfg: TunnelConfig): number {
+  const raw = cfg.httpsPort as unknown;
+  if (raw === undefined || raw === null || raw === "") return 443;
+  return Number(raw);
+}
+
 export class TunnelManager {
   #states = new Map<string, TunnelState>();
   #opts: TunnelManagerOptions;
@@ -502,7 +509,16 @@ export class TunnelManager {
         || existing.cfg.httpsPort !== cfg.httpsPort
         || existing.cfg.token !== cfg.token;
       existing.cfg = cfg;
-      if (changed) { existing.output = ""; existing.url = null; existing.phoneAccess = undefined; }
+      if (changed) {
+        existing.output = "";
+        existing.url = null;
+        existing.phoneAccess = undefined;
+        existing.error = undefined;
+        // A changed config invalidates stale external-provider state; start() reconfigures.
+        existing.external = undefined;
+        existing.externalRunning = false;
+        existing.externalBin = undefined;
+      }
     } else {
       this.#states.set(cfg.name, { cfg, child: null, output: "", url: null });
     }
@@ -558,9 +574,14 @@ export class TunnelManager {
   hydrate(persisted: Record<string, TunnelPersistedState>): void {
     for (const [name, p] of Object.entries(persisted)) {
       const s = this.#states.get(name);
-      if (s) {
-        s.url = p.url;
-        if (p.external) {
+      if (!s) continue;
+      s.url = p.url;
+      if (p.external) {
+        // Restore external state only when it still matches the current config: a
+        // tunnel edited to another provider/mode/port must not come back as a stale running rule.
+        const port = tailscaleHttpsPort(s.cfg);
+        const mode = s.cfg.access === "funnel" ? "funnel" : "serve";
+        if (s.cfg.type === "tailscale" && p.external.provider === "tailscale" && p.external.httpsPort === port && p.external.mode === mode) {
           s.external = p.external;
           s.externalRunning = true;
         }
@@ -834,14 +855,20 @@ export class TunnelManager {
       if (!s.externalRunning) return;
       const ext = s.external;
       let bin = s.externalBin;
-      s.externalRunning = false;
       s.phoneAccess = undefined;
       if (!bin) {
         // Hydrated after a restart: resolve the CLI again so the rule can be removed.
         try {
           bin = await this.#opts.resolveTool("tailscale");
-        } catch { /* CLI missing: nothing we can run off with */ }
+        } catch (err) {
+          // Keep externalRunning: the rule lives in tailscaled until the CLI can remove it.
+          const msg = `tailscale CLI unavailable: ${err instanceof Error ? err.message : String(err)}`;
+          s.error = msg;
+          this.#opts.onEvent?.({ type: "error", name, error: msg });
+          return;
+        }
       }
+      s.externalRunning = false;
       if (bin) {
         try {
           await runTailscale(bin, buildTailscaleStopArgs(ext.mode, ext.httpsPort));
@@ -1057,7 +1084,7 @@ export class TunnelManager {
           throw new Error(`tunnel '${cfg.name}': tailscale supports HTTP/HTTPS only, not raw TCP`);
         }
         const mode: TailscaleMode = cfg.access === "funnel" ? "funnel" : "serve";
-        const httpsPort = Number(cfg.httpsPort ?? 443);
+        const httpsPort = tailscaleHttpsPort(cfg);
         const targetUrl = `http://${formatHostPort(cfg.targetHost ?? "127.0.0.1", target)}`;
         return {
           bin,

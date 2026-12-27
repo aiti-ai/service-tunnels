@@ -176,6 +176,50 @@ test("tailscale: serve start / idempotency / URL / persistence / stop off", asyn
   }
 });
 
+test("tailscale: hydrate ignores stale external state and uses httpsPort 443 for empty values", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "st-ts-h-"));
+  try {
+    const fake = fakeTailscale(dir, { status: statusOk });
+    const mk = () => new TunnelManager({
+      cacheDir: join(dir, "cache"),
+      configDir: join(dir, "cfg"),
+      resolveTool: async () => fake.script,
+    });
+
+    // Persisted tailscale state must not resurrect a tunnel whose config now names another provider.
+    const tm = mk();
+    tm.add({ name: "svc", type: "cloudflared", target: 3000, token: "tok" });
+    tm.hydrate({ svc: { pid: 0, url: "https://x.tailnet.ts.net", external: { provider: "tailscale", mode: "serve", httpsPort: 443, boundary: "tailnet" } } });
+    assert.equal(tm.get("svc").running, false);
+    assert.equal(tm.get("svc").external, undefined);
+
+    // Mode/port mismatches are stale too (config changed across a restart).
+    const tm2 = mk();
+    tm2.add({ name: "pub", type: "tailscale", target: 3000, access: "serve", httpsPort: 443 });
+    tm2.hydrate({ pub: { pid: 0, url: "https://x.tailnet.ts.net:8443", external: { provider: "tailscale", mode: "funnel", httpsPort: 8443, boundary: "internet" } } });
+    assert.equal(tm2.get("pub").running, false);
+    assert.equal(tm2.get("pub").external, undefined);
+
+    // Editing a hydrated running tunnel to another provider clears the stale external state.
+    const tm3 = mk();
+    tm3.add({ name: "edge", type: "tailscale", target: 3000, access: "serve", httpsPort: 443 });
+    tm3.hydrate({ edge: { pid: 0, url: "https://x.tailnet.ts.net", external: { provider: "tailscale", mode: "serve", httpsPort: 443, boundary: "tailnet" } } });
+    assert.equal(tm3.get("edge").running, true);
+    tm3.add({ name: "edge", type: "cloudflared", target: 3000, token: "tok" });
+    assert.equal(tm3.get("edge").running, false);
+    assert.equal(tm3.get("edge").external, undefined);
+
+    // Empty httpsPort is the default 443, not port 0.
+    const tm4 = mk();
+    tm4.add({ name: "empty", type: "tailscale", target: 3000, access: "serve", httpsPort: "" });
+    const info = await tm4.start("empty");
+    assert.equal(info.running, true);
+    assert.deepEqual(readLog(fake.log).at(-1), ["serve", "--bg", "--yes", "--https=443", "http://127.0.0.1:3000"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("tailscale: funnel on 8443 uses funnel command, non-default URL port, off on stop", async () => {
   const dir = mkdtempSync(join(tmpdir(), "st-ts-f-"));
   try {
