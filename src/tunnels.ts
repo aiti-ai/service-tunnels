@@ -553,13 +553,17 @@ export class TunnelManager {
     return out;
   }
 
-  /** Rehydrate URLs after a restart (processes are gone — show last URL). */
+  /** Rehydrate URLs after a restart (processes are gone — show last URL;
+   *  tailscale rules live in tailscaled, so they stay active across restarts). */
   hydrate(persisted: Record<string, TunnelPersistedState>): void {
     for (const [name, p] of Object.entries(persisted)) {
       const s = this.#states.get(name);
       if (s) {
         s.url = p.url;
-        if (p.external) s.external = p.external;
+        if (p.external) {
+          s.external = p.external;
+          s.externalRunning = true;
+        }
       }
     }
   }
@@ -829,9 +833,15 @@ export class TunnelManager {
     if (s.external) {
       if (!s.externalRunning) return;
       const ext = s.external;
-      const bin = s.externalBin;
+      let bin = s.externalBin;
       s.externalRunning = false;
       s.phoneAccess = undefined;
+      if (!bin) {
+        // Hydrated after a restart: resolve the CLI again so the rule can be removed.
+        try {
+          bin = await this.#opts.resolveTool("tailscale");
+        } catch { /* CLI missing: nothing we can run off with */ }
+      }
       if (bin) {
         try {
           await runTailscale(bin, buildTailscaleStopArgs(ext.mode, ext.httpsPort));

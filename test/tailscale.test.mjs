@@ -155,19 +155,22 @@ test("tailscale: serve start / idempotency / URL / persistence / stop off", asyn
     await tm.stop("phone");
     assert.equal(readLog(fake.log).length, before);
 
-    // hydrate restores last URL/external but not running
+    // hydrate restores the tailscale tunnel as running: its rule lives in tailscaled
     const tm2 = new TunnelManager({
       cacheDir: join(dir, "cache"),
       configDir: join(dir, "cfg"),
       resolveTool: async () => fake.script,
     });
     tm2.add({ name: "phone", type: "tailscale", target: 3000, access: "serve", httpsPort: 443 });
-    tm2.hydrate(tm.persisted());
-    // persisted() is empty after stop; hydrate with a manual record still shows ext metadata
     tm2.hydrate({ phone: { pid: 0, url: "https://machine.tailnet.ts.net", external: { provider: "tailscale", mode: "serve", httpsPort: 443, boundary: "tailnet" } } });
     assert.equal(tm2.get("phone").url, "https://machine.tailnet.ts.net");
-    assert.equal(tm2.get("phone").running, false);
+    assert.equal(tm2.get("phone").running, true);
     assert.equal(tm2.get("phone").external?.boundary, "tailnet");
+    assert.equal(tm2.persisted().phone.external?.httpsPort, 443);
+    // a hydrated tunnel can still be stopped: the CLI is resolved even without externalBin
+    await tm2.stop("phone");
+    assert.deepEqual(readLog(fake.log).at(-1), ["serve", "--https=443", "off"]);
+    assert.equal(tm2.get("phone").running, false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
