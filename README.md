@@ -2,7 +2,7 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-Service port discovery + wildcard reverse proxy + tunnel management (ngrok/frpc/ssh/serveo/cloudflared/localtunnel/bore/natapp/devtunnel/command) + pluggable auth orchestration (nginx + Authelia + Redis + portal). **npm package + CLI**.
+Service port discovery + wildcard reverse proxy + tunnel management (ngrok/frpc/ssh/serveo/cloudflared/localtunnel/bore/natapp/devtunnel/easytier/tailscale/command) + pluggable auth orchestration (nginx + Authelia + Redis + portal). **npm package + CLI**.
 
 > Architecture principle: **authentication always lives on the local port side** (nginx gateway / built-in proxy); every tunnel is a pure pass-through transport, independent of the tunnel tool. **Site (auth domain)**: each site gets its own provider instances and user store (`st.sites` / `site` subcommand) with no shared config or users. Exposure modes combine freely: `--mode tunnel|proxy|both` × `--auth none|auto|<provider>` (see [sites-design.md](docs/sites-design.md)).
 

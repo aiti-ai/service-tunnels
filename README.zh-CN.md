@@ -2,7 +2,7 @@
 
 [English](README.md) | **简体中文**
 
-服务端口发现 + 泛域名反向代理 + 隧道管理（ngrok/frpc/ssh/serveo/cloudflared/localtunnel/bore/natapp/devtunnel/command）+ 可插拔认证编排（nginx + Authelia + Redis + portal）。**npm 包 + CLI**。
+服务端口发现 + 泛域名反向代理 + 隧道管理（ngrok/frpc/ssh/serveo/cloudflared/localtunnel/bore/natapp/devtunnel/easytier/tailscale/command）+ 可插拔认证编排（nginx + Authelia + Redis + portal）。**npm 包 + CLI**。
 
 > 架构原则：**认证统一在本地端口侧**（nginx 网关 / 内置 proxy），所有隧道都是纯透传通道——与隧道工具无关。**Site（认证域）**：每个站点一套独立的 provider 实例 + 用户库（`st.sites` / `site` 子命令），互不共享配置和用户。公开方式自由组合：`--mode tunnel|proxy|both` × `--auth none|auto|<provider>`（详见 [sites-design.md](docs/sites-design.md)）。
 
