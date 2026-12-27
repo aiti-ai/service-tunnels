@@ -61,6 +61,7 @@ export const TUNNEL_TYPES: readonly TunnelType[] = [
   "natapp",
   "devtunnel",
   "easytier",
+  "tailscale",
   "command",
 ];
 
@@ -422,6 +423,19 @@ export function validateTunnelConfig(cfg: TunnelConfig | null | undefined, name?
         }
       }
       if (cfg.user) validateUser(cfg.user);
+      break;
+    }
+    case "tailscale": {
+      const access = cfg.access as unknown;
+      if (access !== undefined && access !== "serve" && access !== "funnel") {
+        throw new TunnelConfigError(`${label}: invalid tailscale access ${JSON.stringify(access)} (expected "serve" or "funnel")`);
+      }
+      if (cfg.httpsPort !== undefined && cfg.httpsPort !== null && (cfg.httpsPort as unknown) !== "") {
+        const p = Number(cfg.httpsPort);
+        if (!Number.isInteger(p) || ![443, 8443, 10000].includes(p)) {
+          throw new TunnelConfigError(`${label}: invalid tailscale httpsPort ${JSON.stringify(cfg.httpsPort)} (expected 443, 8443 or 10000)`);
+        }
+      }
       break;
     }
     case "command": {

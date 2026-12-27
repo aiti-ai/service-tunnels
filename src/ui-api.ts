@@ -5,7 +5,7 @@
 import type { IncomingMessage, ServerResponse } from "http";
 import { readFileSync } from "fs";
 import { join, dirname } from "path";
-import { resolveLang, type Lang } from "./i18n.ts";
+import { localizeTunnelGroups, resolveLang, type Lang } from "./i18n.ts";
 import { parseTokenExpiry } from "./providers/token.ts";
 import { json, readJson, daemonOrLocal, maskParams, findExpose, sshDomainFor, type UiContext } from "./ui-helpers.ts";
 import { listPortmaps, stopPortmap } from "./portmap/index.ts";
@@ -76,6 +76,7 @@ if (path === "/api/status" && req.method === "GET") {
     providerOrder: st.auth.providerOrder(),
     defaultProvider: st.auth.defaultProvider(),
     tunnelSchemas: st.schemas.tunnels(lang),
+    tunnelGroups: typeof st.schemas.tunnelGroups === "function" ? st.schemas.tunnelGroups(lang) : localizeTunnelGroups(lang),
     tunnelMetas: st.schemas.metas(),
     authProviderSchemas: await st.schemas.authProviders(lang),
     authMetas: st.schemas.authMetas(),
@@ -539,7 +540,7 @@ if (path === "/api/port-detect" && req.method === "GET") {
   // Service identification (title/favicon; zero cost on a cache hit, extra probing on a miss)
   let identity: unknown;
   try { identity = await identifyPort(port); } catch { /* best-effort */ }
-  const types = ["ngrok", "ssh", "frpc", "cloudflared", "localtunnel", "bore", "serveo", "devtunnel", "easytier", "command"];
+  const types = ["ngrok", "ssh", "frpc", "cloudflared", "localtunnel", "bore", "serveo", "devtunnel", "easytier", "tailscale", "command"];
   json(res, 200, {
     port,
     protocol,

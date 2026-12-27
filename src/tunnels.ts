@@ -6,6 +6,16 @@ import { randomBytes } from "node:crypto";
 import { dirname, join } from "path";
 import { fileURLToPath } from "url";
 import { parseNodes } from "./phone-access/network.ts";
+import {
+  assertTailscalePortFree,
+  buildTailscaleStartArgs,
+  buildTailscaleStopArgs,
+  readTailscaleStatus,
+  runTailscale,
+  tailscaleUrl,
+  type TailscaleExternalInfo,
+  type TailscaleMode,
+} from "./tailscale.ts";
 import { roleEnv } from "./marker.ts";
 import { withSchemaI18nKeys } from "./i18n.ts";
 import { validateTunnelConfig } from "./validation.ts";
@@ -43,6 +53,7 @@ export type TunnelType =
   | "natapp"
   | "devtunnel"
   | "easytier"
+  | "tailscale"
   | "command";
 
 export interface PhoneAccessInfo {
@@ -171,6 +182,10 @@ export interface TunnelConfig {
   /** devtunnel only: optional tunnel lifetime (e.g. "4h" / "2d"; 1h–30d).
    *  Empty = provider default; the tunnel also ends with the host process. */
   expiration?: string;
+  /** tailscale only: access scope — "serve" (tailnet, default) or "funnel" (internet). */
+  access?: "serve" | "funnel";
+  /** tailscale only: HTTPS port (443 default, 8443 or 10000 for funnel). */
+  httpsPort?: number;
   /** Extra env vars for the tunnel process, merged over process.env at spawn
    *  (e.g. `{ NGROK_AUTHTOKEN: "..." }` so ngrok authenticates). */
   env?: Record<string, string>;
@@ -195,11 +210,14 @@ export interface TunnelInfo {
   /** easytier only: phone-access setup metadata (no network secret; served by
    *  the local setup page behind a random path token). */
   phoneAccess?: PhoneAccessInfo;
+  /** tailscale only: external (tailscaled-managed) configuration details. */
+  external?: TailscaleExternalInfo;
 }
 
 export interface TunnelPersistedState {
   pid: number;
   url: string | null;
+  external?: TailscaleExternalInfo;
 }
 
 export interface TunnelManagerOptions {
@@ -379,6 +397,10 @@ interface TunnelState {
   frpcAdminQueried?: boolean;
   /** easytier only: setup metadata emitted by the helper. */
   phoneAccess?: PhoneAccessInfo;
+  /** tailscale only: configuration lives in tailscaled (no child process). */
+  external?: TailscaleExternalInfo;
+  externalRunning?: boolean;
+  externalBin?: string;
 }
 
 interface SpawnSpec {
@@ -392,6 +414,14 @@ interface SpawnSpec {
   /** frpc only: its local admin API, used to ask frps which address it actually
    *  assigned (`remote_addr`) instead of guessing domain/vhost port. */
   frpcAdmin?: { port: number; user: string; pass: string };
+  /** tailscale: external provider configured through tailscaled. */
+  external?: {
+    provider: "tailscale";
+    bin: string;
+    mode: TailscaleMode;
+    httpsPort: number;
+    targetUrl: string;
+  };
 }
 
 /** Build an `ssh` forward spec. SSH tunnels need more than host+target:
@@ -468,6 +498,8 @@ export class TunnelManager {
         || existing.cfg.server !== cfg.server
         || existing.cfg.host !== cfg.host
         || existing.cfg.domain !== cfg.domain
+        || existing.cfg.access !== cfg.access
+        || existing.cfg.httpsPort !== cfg.httpsPort
         || existing.cfg.token !== cfg.token;
       existing.cfg = cfg;
       if (changed) { existing.output = ""; existing.url = null; existing.phoneAccess = undefined; }
@@ -495,12 +527,13 @@ export class TunnelManager {
     return {
       name: s.cfg.name,
       type: s.cfg.type,
-      running: Boolean(child && child.exitCode === null && !child.killed),
+      running: Boolean(child && child.exitCode === null && !child.killed) || s.externalRunning === true,
       pid: child?.pid ?? null,
       url: s.url,
       lastOutput: s.output,
       ...(s.declaredLocalPort ? { declaredLocalPort: s.declaredLocalPort } : {}),
       ...(s.phoneAccess ? { phoneAccess: s.phoneAccess } : {}),
+      ...(s.external ? { external: s.external } : {}),
       error: s.error,
     };
   }
@@ -509,7 +542,13 @@ export class TunnelManager {
   persisted(): Record<string, TunnelPersistedState> {
     const out: Record<string, TunnelPersistedState> = {};
     for (const [name, s] of this.#states) {
-      if (s.child) out[name] = { pid: s.child.pid ?? 0, url: s.url };
+      if (s.child || s.externalRunning) {
+        out[name] = {
+          pid: s.child?.pid ?? 0,
+          url: s.url,
+          ...(s.external ? { external: s.external } : {}),
+        };
+      }
     }
     return out;
   }
@@ -518,7 +557,10 @@ export class TunnelManager {
   hydrate(persisted: Record<string, TunnelPersistedState>): void {
     for (const [name, p] of Object.entries(persisted)) {
       const s = this.#states.get(name);
-      if (s) s.url = p.url;
+      if (s) {
+        s.url = p.url;
+        if (p.external) s.external = p.external;
+      }
     }
   }
 
@@ -528,7 +570,7 @@ export class TunnelManager {
   async start(name: string, runtime?: { env?: Record<string, string> }): Promise<TunnelInfo> {
     const s = this.#states.get(name);
     if (!s) throw new Error(`unknown tunnel: ${name}`);
-    if (s.child && s.child.exitCode === null && !s.child.killed) {
+    if ((s.child && s.child.exitCode === null && !s.child.killed) || s.externalRunning === true) {
       return this.#info(s);
     }
 
@@ -543,8 +585,47 @@ export class TunnelManager {
     s.error = undefined;
     s.url = null;
     s.phoneAccess = undefined;
+    s.external = undefined;
+    s.externalRunning = false;
+    s.externalBin = undefined;
     s.frpcAdmin = spec.frpcAdmin;
     s.frpcAdminQueried = false;
+
+    // External providers (tailscale) configure tailscaled and return immediately
+    // instead of spawning a foreground child process.
+    if (spec.external) {
+      const ext = spec.external;
+      s.external = {
+        provider: "tailscale",
+        mode: ext.mode,
+        httpsPort: ext.httpsPort,
+        boundary: ext.mode === "funnel" ? "internet" : "tailnet",
+      };
+      s.externalBin = ext.bin;
+      try {
+        for (const [otherName, other] of this.#states) {
+          if (otherName === name) continue;
+          if (other.externalRunning && other.external?.provider === "tailscale" && other.external.httpsPort === ext.httpsPort) {
+            throw new Error(`tunnel '${name}': Tailscale HTTPS port ${ext.httpsPort} is already used by tunnel '${otherName}'`);
+          }
+        }
+        const status = await readTailscaleStatus(ext.bin);
+        await assertTailscalePortFree(ext.bin, ext.httpsPort);
+        const res = await runTailscale(ext.bin, buildTailscaleStartArgs(ext.mode, ext.httpsPort, ext.targetUrl));
+        s.output = `${res.stdout}\n${res.stderr}`.trim().slice(-OUTPUT_LIMIT);
+        s.url = tailscaleUrl(status.dnsName, ext.httpsPort);
+        s.externalRunning = true;
+        this.#opts.onEvent?.({ type: "start", name });
+        this.#opts.onEvent?.({ type: "url", name, url: s.url });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        s.error = msg;
+        s.url = null;
+        s.externalRunning = false;
+        this.#opts.onEvent?.({ type: "error", name, error: msg });
+      }
+      return this.#info(s);
+    }
 
     // Windows: a .cmd/.bat shim (or a bare name that only exists with a
     // PATHEXT suffix) must go through cmd.exe — a plain spawn can't exec it
@@ -743,6 +824,26 @@ export class TunnelManager {
   async stop(name: string): Promise<void> {
     const s = this.#states.get(name);
     if (!s) return;
+    // Tailscale: remove only this tunnel's HTTPS port rule; never reset the
+    // whole tailscaled config (other user rules must survive).
+    if (s.external) {
+      if (!s.externalRunning) return;
+      const ext = s.external;
+      const bin = s.externalBin;
+      s.externalRunning = false;
+      s.phoneAccess = undefined;
+      if (bin) {
+        try {
+          await runTailscale(bin, buildTailscaleStopArgs(ext.mode, ext.httpsPort));
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          s.error = msg;
+          this.#opts.onEvent?.({ type: "error", name, error: msg });
+        }
+      }
+      this.#opts.onEvent?.({ type: "stop", name, url: s.url });
+      return;
+    }
     const child = s.child;
     if (!child) return;
     const pid = child.pid;
@@ -935,6 +1036,24 @@ export class TunnelManager {
         if (secret) args.push("-s", secret);
         args.push(...(cfg.args ?? []));
         return { bin, args };
+      }
+      case "tailscale": {
+        // Tailscale Serve/Funnel: tailscaled owns the forwarding rule. We only
+        // configure the selected HTTPS port (--bg) and report the node's
+        // MagicDNS HTTPS URL.
+        const bin = await tool("tailscale");
+        if (!target) throw new Error(`tunnel '${cfg.name}': tailscale requires a target port`);
+        if (cfg.protocol === "tcp") {
+          throw new Error(`tunnel '${cfg.name}': tailscale supports HTTP/HTTPS only, not raw TCP`);
+        }
+        const mode: TailscaleMode = cfg.access === "funnel" ? "funnel" : "serve";
+        const httpsPort = Number(cfg.httpsPort ?? 443);
+        const targetUrl = `http://${formatHostPort(cfg.targetHost ?? "127.0.0.1", target)}`;
+        return {
+          bin,
+          args: [],
+          external: { provider: "tailscale", bin, mode, httpsPort, targetUrl },
+        };
       }
       case "easytier": {
         // Phone access over EasyTier: a node helper runs easytier-core, the
@@ -1179,6 +1298,30 @@ export const TUNNEL_PARAM_SCHEMAS: Record<TunnelType, ParamSpec[]> = {
       placeholder: "alice",
     },
   ],
+  tailscale: [
+    {
+      key: "access",
+      label: "Access scope",
+      default: "serve",
+      options: [
+        { value: "serve", label: "Tailnet only (Serve)" },
+        { value: "funnel", label: "Internet (Funnel)" },
+      ],
+      description: "Serve keeps access inside your tailnet; Funnel publishes a public HTTPS URL (requires Funnel enabled on the tailnet)",
+    },
+    {
+      key: "httpsPort",
+      type: "number",
+      label: "HTTPS port",
+      default: 443,
+      options: [
+        { value: "443", label: "443 (standard HTTPS)" },
+        { value: "8443", label: "8443" },
+        { value: "10000", label: "10000" },
+      ],
+      description: "Tailscale HTTPS port; Funnel only allows 443, 8443 or 10000",
+    },
+  ],
   command: [
     { key: "cmd", label: "Command", required: true, description: "Any shell command; the public URL is parsed from output", placeholder: "ssh -R 80:127.0.0.1:<port> serveo.net" },
   ],
@@ -1217,6 +1360,11 @@ export interface TunnelMeta {
   /** Type executes arbitrary shell / external tooling — clients must not
    *  offer it as a one-click option without explicit opt-in. */
   dangerous?: boolean;
+  /** Display group; missing means "tunnel". VPN providers (easytier,
+   *  tailscale) live in "vpn" and are listed first in pickers. */
+  group?: "vpn" | "tunnel";
+  /** Sort order within the group (lower first); default 100. */
+  order?: number;
 }
 
 export const TUNNEL_META: Record<TunnelType, TunnelMeta> = {
@@ -1231,8 +1379,11 @@ export const TUNNEL_META: Record<TunnelType, TunnelMeta> = {
   natapp: {},
   // devtunnel is the recommended Microsoft-relay option (one-time CLI sign-in)
   devtunnel: { favorite: true },
+  // VPN group: private-network access providers, EasyTier first then Tailscale.
   // easytier: phone access over a private EasyTier network (no public URL)
-  easytier: {},
+  easytier: { group: "vpn", order: 10 },
+  // tailscale: Serve (tailnet) / Funnel (public HTTPS) via tailscaled
+  tailscale: { group: "vpn", order: 20 },
   // `command` runs a raw shell command as the tunnel — dangerous by design;
   // consumers that expose a one-click tunnel picker must hide it (meta flag).
   command: { dangerous: true },

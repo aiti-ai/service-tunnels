@@ -113,7 +113,8 @@ proxy 默认**零转发**（D4）：虚拟主机必须显式 enrollment（`expos
 | `localtunnel` | ✓ | ✗ | 无 | 免费随机子域（localtunnel.me） |
 | `bore` | 取决于自建 server | ✗ | 无 | 自建单二进制 `bore server`，本机/局域网零账号穿透 |
 | `devtunnel` | ✓ | ✗ | Microsoft/GitHub 账号登录 | Microsoft Dev Tunnels 中继：一次性命令行登录（`login devtunnel` / 面板登录按钮），之后开临时 HTTP(S) 隧道 |
-| `easytier` | ✓（EasyTier 私网，无公网 URL） | ✗ | 无（运行时下载 `easytier-core`） | **手机接入**：启动 EasyTier + 本地 TLS gate（证书 pin）+ 一次性登录码 + 设置页；认证仍在本地 portal 网关；扫码免密登录需单因素且未开 2FA 的 portal 用户 |
+| `easytier` | ✓（EasyTier 私网，无公网 URL） | ✗ | 无（运行时下载 `easytier-core`） | **VPN 组 · 手机接入**：启动 EasyTier + 本地 TLS gate（证书 pin）+ 一次性登录码 + 设置页；认证仍在本地 portal 网关；扫码免密登录需单因素且未开 2FA 的 portal 用户 |
+| `tailscale` | ✓（Serve：仅 tailnet；Funnel：公网 HTTPS） | ✗ | 已安装 Tailscale 并已登录（`tailscale up`） | **VPN 组**：`access=serve`（默认，tailnet HTTPS）或 `access=funnel`（公网 HTTPS，端口仅 443/8443/10000）；仅用系统 CLI（绝不自动下载）；状态存在 tailscaled，停止只移除本隧道 HTTPS 端口规则 |
 | `natapp` | ✓ | ✗ | natapp.cn 注册（authtoken） | **中国国内内网穿透**，CN 网络延迟低、免备案，VIP 可绑自定义域名 |
 | `ssh` | 取决于远端 | ✓（`-R`） | 远端 ssh 账号 | `ssh -R` 反向隧道到任意主机/自建跳板 |
 | `serveo` | ✓ | ✗ | 无 | serveo.net 免费 ssh 托管（HTTP 子域） |
@@ -121,6 +122,10 @@ proxy 默认**零转发**（D4）：虚拟主机必须显式 enrollment（`expos
 | `command` | 取决于命令 | 取决于命令 | — | 任意命令兜底，解析输出中的 URL |
 
 > **手机接入（`easytier`）**：`st expose <port> --mode tunnel --tunnel easytier --auth portal` 会启动仅回环的设置页（结果里的 `phoneAccess` 元数据，没有公网 URL）。手机用 EasyTier 应用导入配置并打开 `http://127.0.0.1:<port>`，通过本地 portal 网关登录。gate/pin/一次性登录码/portal 配对后端保留兼容，但设置页不再展示上游手机 App（aiti-ai 不自带手机 App）。helper 以 `node` 启动（测试时跑源码 TS，`npm run build` 后跑编译 JS）。
+
+> **VPN 分组（`easytier`、`tailscale`）**：选择器把 **VPN 组置顶**（组内 EasyTier 在前、Tailscale 在后）；推荐优先级保持 vhost → tunnel → easytier → tailscale。Tailscale 仅使用系统已装 CLI——先安装并执行 `tailscale up`（需启用 MagicDNS/HTTPS）。`serve` 仅 tailnet 内访问；`funnel` 发布公网 HTTPS（端口仅 443、8443、10000）。Tailscale 转发配置保存在 tailscaled（无前台子进程）：启动/停止只管理该隧道的 `--https=<端口>` 规则，绝不 reset 全局 Tailscale 配置；状态与日志带 `external` 元数据。
+
+> **分组元数据（客户端）**：`TunnelMeta` 新增可选 `group`（`"vpn"` | `"tunnel"`）与 `order`；`schemas.tunnelGroups(lang)` 返回本地化分组 `{id,label,order}`（`/api/status` 与 daemon `schemas` 同步下发）。`groupTunnelTypes()` / `orderTunnelTypes()` 提供统一的 VPN 优先排序。
 
 > **自定义命令隧道（env 注册）**：设置 `SERVICE_TUNNELS_TUNNEL_COMMAND_<NAME>` 即可注册你自己的隧道方法，
 > NAME 自动出现在所有 schema 驱动的客户端（表单/下拉框）。值是一段 shell 命令模板，`{{token}}`

@@ -117,6 +117,11 @@ export interface ToolDef {
   /** PATH lookup aliases (npm bin names differ from the tool name, e.g.
    *  localtunnel's binary is `lt`). First hit wins; defaults to [name]. */
   commands?: string[];
+  /** System-only tool: never downloaded; install it through the OS/vendor.
+   *  Missing tools fail with an explicit install hint. */
+  noDownload?: boolean;
+  /** Well-known install locations checked after PATH (per platform). */
+  systemPaths?: Partial<Record<NodeJS.Platform, string[]>>;
 }
 
 /** Parse SERVICE_TUNNELS_TOOLPATHS (JSON {tool: path}) — env-level defaults. */
@@ -248,6 +253,14 @@ export function findOnPathAll(def: ToolDef): string | null {
   for (const cmd of def.commands ?? [def.name]) {
     const hit = findOnPath(cmd);
     if (hit) return hit;
+  }
+  return null;
+}
+
+/** Well-known OS install locations (e.g. Tailscale's macOS app CLI). */
+function findSystemPath(def: ToolDef): string | null {
+  for (const p of def.systemPaths?.[process.platform] ?? []) {
+    if (existsSync(p)) return p;
   }
   return null;
 }
@@ -584,13 +597,20 @@ export async function ensureTool(
     if (!existsSync(explicit)) throw new ToolError(`toolPaths.${def.name}=${explicit} does not exist`);
     return explicit;
   }
-  // 2. system PATH (name + command aliases)
-  const onPath = findOnPathAll(def);
+  // 2. system PATH (name + command aliases), then well-known install paths
+  const onPath = findOnPathAll(def) ?? findSystemPath(def);
   if (onPath) return onPath;
   // 3. cached download
   const cached = downloadedPath(opts.cacheDir, def.name);
   if (existsSync(cached)) return cached;
-  // 4. auto-download (skipped when downloads are disabled)
+  // 4. system-only tools never download
+  if (def.noDownload) {
+    throw new ToolError(
+      `${def.name} is not installed — install it on this machine and make sure its CLI is on PATH ` +
+        `(or set toolPaths.${def.name})`,
+    );
+  }
+  // 5. auto-download (skipped when downloads are disabled)
   if (opts.allowToolDownload === false) {
     throw new ToolError(
       `${def.name} is not installed and online tool downloads are disabled — install it manually or re-enable downloads`,
@@ -619,7 +639,7 @@ export function probeTool(
     if (existsSync(explicit)) return { path: explicit, source: "toolPaths" };
     return null;
   }
-  const onPath = findOnPathAll(def);
+  const onPath = findOnPathAll(def) ?? findSystemPath(def);
   if (onPath) return { path: onPath, source: "path" };
   const cached = downloadedPath(opts.cacheDir, def.name);
   if (existsSync(cached)) return { path: cached, source: "cache" };
@@ -972,6 +992,20 @@ export const TOOLS: Record<string, ToolDef> = {
       },
     },
   },
+  tailscale: {
+    // Tailscale CLI is installed by the OS package / official app; it manages
+    // its own daemon (--bg config lives in tailscaled), so never download it.
+    name: "tailscale",
+    commands: ["tailscale", "Tailscale"],
+    platforms: ["linux", "darwin", "win32"],
+    noDownload: true,
+    download: { official: "", kind: "binary" },
+    systemPaths: {
+      darwin: ["/Applications/Tailscale.app/Contents/MacOS/Tailscale"],
+      win32: ["C:\\Program Files\\Tailscale\\tailscale.exe"],
+    },
+    verifyArgs: ["version"],
+  },
   devtunnel: {
     // Microsoft Dev Tunnels CLI: rolling latest served from Azure blob storage.
     // Linux/Windows assets are raw executables; macOS ships a zip (the magic-byte
@@ -1018,7 +1052,7 @@ export function resolveToolPath(
   const explicit = mergeToolPaths(opts.toolPaths)[name];
   if (explicit && existsSync(explicit)) return explicit;
   const def = TOOLS[name];
-  const onPath = def ? findOnPathAll(def) : findOnPath(name);
+  const onPath = def ? (findOnPathAll(def) ?? findSystemPath(def)) : findOnPath(name);
   if (onPath) return onPath;
   const cached = downloadedPath(opts.cacheDir, name);
   if (existsSync(cached)) return cached;

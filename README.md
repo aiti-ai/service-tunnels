@@ -114,7 +114,8 @@ registers a binding); anything not enrolled gets 403 (not enrolled).
 | `localtunnel` | ✓ | ✗ | none | Free random subdomain (localtunnel.me) |
 | `bore` | depends on your server | ✗ | none | Self-hosted single-binary `bore server`, no-account tunneling on a LAN |
 | `devtunnel` | ✓ | ✗ | Microsoft/GitHub account sign-in | Microsoft Dev Tunnels relay: one-time CLI sign-in (`login devtunnel` / panel Sign in), then temporary HTTP(S) tunnels |
-| `easytier` | ✓ (private EasyTier network, no public URL) | ✗ | none (auto-downloads `easytier-core`) | **Phone access**: starts EasyTier + local TLS gate (pin) + one-time login code + setup page; auth stays at the local portal gateway; portal pairing requires a `one_factor` user without 2FA |
+| `easytier` | ✓ (private EasyTier network, no public URL) | ✗ | none (auto-downloads `easytier-core`) | **VPN group · phone access**: starts EasyTier + local TLS gate (pin) + one-time login code + setup page; auth stays at the local portal gateway; portal pairing requires a `one_factor` user without 2FA |
+| `tailscale` | ✓ (Serve: tailnet only; Funnel: public HTTPS) | ✗ | Tailscale installed & signed in (`tailscale up`) | **VPN group**: `access=serve` (default, tailnet HTTPS) or `access=funnel` (public HTTPS, ports 443/8443/10000); system CLI only (never auto-downloaded); state lives in tailscaled, stop removes only its own HTTPS port rule |
 | `natapp` | ✓ | ✗ | natapp.cn account (authtoken) | **China-friendly tunneling**: low latency on CN networks, no ICP filing needed, VIP can bind custom domains |
 | `ssh` | depends on the remote | ✓ (`-R`) | remote ssh account | `ssh -R` reverse tunnel to any host / your own jump box |
 | `serveo` | ✓ | ✗ | none | serveo.net free SSH hosting (HTTP subdomain) |
@@ -122,6 +123,10 @@ registers a binding); anything not enrolled gets 403 (not enrolled).
 | `command` | depends on the command | depends on the command | — | Any command as a fallback; the URL is parsed from its output |
 
 > **Phone access (`easytier`)**: `st expose <port> --mode tunnel --tunnel easytier --auth portal` starts a loopback-only setup page (returned as `phoneAccess` metadata; no public URL). Phones run the EasyTier app with the shown configuration and open `http://127.0.0.1:<port>`, signing in through the local portal gateway. The gate/pin/one-time-code/portal-pairing backend is retained for compatibility but the setup page does not advertise an upstream phone app (aiti-ai ships none). The setup helper is spawned as `node` (source TS during tests, compiled JS after `npm run build`).
+
+> **VPN group (`easytier`, `tailscale`)**: pickers group providers with **VPN first** (EasyTier, then Tailscale); recommendation priority stays vhost → tunnel → easytier → tailscale. Tailscale is a system-only CLI — install Tailscale and run `tailscale up` first (MagicDNS/HTTPS enabled). `serve` keeps access inside the tailnet; `funnel` publishes a public HTTPS URL limited to ports 443, 8443 and 10000. Tailscale forwarding lives in tailscaled (no child process): start/stop only manage that tunnel's `--https=<port>` rule and never reset global Tailscale config; logs and state report `external` metadata.
+
+> **Grouping metadata (clients)**: `TunnelMeta` carries optional `group` (`"vpn"` | `"tunnel"`) and `order`; `schemas.tunnelGroups(lang)` returns localized `{id,label,order}` groups (also included in `/api/status` and daemon `schemas`). `groupTunnelTypes()` / `orderTunnelTypes()` produce the canonical VPN-first ordering.
 
 > **Custom command tunnels (env registration)**: set `SERVICE_TUNNELS_TUNNEL_COMMAND_<NAME>` to register your own tunneling method.
 > NAME shows up automatically in every schema-driven client (forms/dropdowns). The value is a shell command template where `{{token}}`

@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync, chmodSync } from "f
 import { dirname } from "path";
 import type { UpstreamRequestOverride } from "./upstream.ts";
 import type { PhoneAccessInfo } from "./tunnels.ts";
+import type { TailscaleExternalInfo } from "./tailscale.ts";
 
 /**
  * Runtime state persisted in cacheDir/state.json (atomic tmp+rename).
@@ -30,6 +31,7 @@ export interface InternalPortState {
 export interface TunnelRuntimeState {
   pid: number;
   url: string | null;
+  external?: TailscaleExternalInfo;
 }
 
 /** A persisted proxy enrollment (D4): port → site/label → auth backend. */

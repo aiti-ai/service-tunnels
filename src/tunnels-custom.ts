@@ -40,6 +40,7 @@ const BUILTIN_TUNNEL_TYPES = new Set([
   "natapp",
   "devtunnel",
   "easytier",
+  "tailscale",
   "command",
 ]);
 

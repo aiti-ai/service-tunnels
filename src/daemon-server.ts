@@ -36,7 +36,7 @@ import { expose as exposeFlow, listIpv6Transports, stopIpv6Transport, closeLocal
 import type { ExposeOptions } from "./expose.ts";
 import { normalizeUpstreamOverride } from "./upstream.ts";
 import { AuthRegistry, authProviderSchemas, authProviderMetas, AUTH_SCHEMAS_VERSION } from "./auth-registry.ts";
-import { localizeSchemas, resolveLang } from "./i18n.ts";
+import { localizeSchemas, localizeTunnelGroups, resolveLang } from "./i18n.ts";
 import { listPresets, getPreset, savePreset, removePreset, loadPresetsKey, type PresetKind } from "./presets.ts";
 import { DEFAULT_SUFFIXES } from "./proxy.ts";
 import { ProxyManager } from "./proxy-manager.ts";
@@ -424,6 +424,7 @@ const methods = new Map<string, Handler>([
     const lang = resolveLang((params as { lang?: string } | undefined)?.lang);
     return {
       tunnels: localizeSchemas(tunnelParamSchemas(), lang),
+      tunnelGroups: localizeTunnelGroups(lang),
       metas: tunnelMetas(),
       authProviders: localizeSchemas(await authProviderSchemas(configDir), lang),
       authMetas: authProviderMetas(configDir),
@@ -808,7 +809,7 @@ const methods = new Map<string, Handler>([
       } catch {
         protocol = "tcp";
       }
-      const types = ["ngrok", "ssh", "frpc", "cloudflared", "localtunnel", "bore", "serveo", "devtunnel", "easytier", "command"];
+      const types = ["ngrok", "ssh", "frpc", "cloudflared", "localtunnel", "bore", "serveo", "devtunnel", "easytier", "tailscale", "command"];
       return {
         port,
         protocol,

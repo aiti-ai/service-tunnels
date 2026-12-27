@@ -39,7 +39,7 @@ import { readState } from "./state.ts";
 import type { UpstreamRequestOverride } from "./upstream.ts";
 import { platform } from "os";
 import { join } from "path";
-import { ensureTool, resolveToolPath, findOnPath, TOOLS, mergeToolPaths, type ToolRegistryOptions } from "./tools.ts";
+import { ensureTool, probeTool, resolveToolPath, findOnPath, TOOLS, mergeToolPaths, type ToolRegistryOptions } from "./tools.ts";
 import { spawnGuardian } from "./guardian-spawn.ts";
 import { createProxyServer, parseServiceHost, validBasicAuth, proxyTarget, DEFAULT_SUFFIXES, type ProxyOptions } from "./proxy.ts";
 import { TunnelManager, extractTunnelUrl, tunnelSupportsTcp, tunnelParamSchema, tunnelParamSchemas, tunnelMeta, tunnelMetas, TUNNEL_LOGIN, type TunnelConfig, type TunnelInfo, type TunnelType, type ParamSpec, type TunnelMeta, type PhoneAccessInfo, TUNNEL_SCHEMAS_VERSION } from "./tunnels.ts";
@@ -54,7 +54,7 @@ import { TunnelGatewayRegistry, type GatewayInject } from "./gateway.ts";
 import { RedisController } from "./redis.ts";
 import { AutheliaProvider } from "./authelia.ts";
 import { AuthRegistry, loadProviderPlugins, authProviderSchemas, authProviderMetas, AUTH_SCHEMAS_VERSION } from "./auth-registry.ts";
-import { localizeSchemas, localizeSpecs, resolveLang } from "./i18n.ts";
+import { localizeSchemas, localizeSpecs, localizeTunnelGroups, resolveLang } from "./i18n.ts";
 import { ProxyManager, type ProxyBinding } from "./proxy-manager.ts";
 import { InternalTokenRing, type InternalTokenRingOptions } from "./internal-token.ts";
 import { createProcessProbe } from "./internal-process-probe.ts";
@@ -70,6 +70,9 @@ export type { DaemonStatus } from "./daemon.ts";
 export type { ToolDef, ToolRegistryOptions } from "./tools.ts";
 export type { TunnelConfig, TunnelInfo, TunnelType, ParamSpec, TunnelMeta, PhoneAccessInfo } from "./tunnels.ts";
 export { extractTunnelUrl, tunnelSupportsTcp, tunnelParamSchema, tunnelParamSchemas, tunnelMeta, tunnelMetas, TUNNEL_META, TUNNEL_LOGIN, coerceParam, applyParamSets, TUNNEL_SCHEMAS_VERSION } from "./tunnels.ts";
+export { TUNNEL_GROUPS, DEFAULT_TUNNEL_GROUP, DEFAULT_TUNNEL_ORDER, tunnelGroupOf, tunnelOrderOf, groupTunnelTypes, orderTunnelTypes } from "./tunnel-groups.ts";
+export type { TunnelGroupId, TunnelGroupDef, GroupedTunnelTypes } from "./tunnel-groups.ts";
+export type { TailscaleMode, TailscaleExternalInfo } from "./tailscale.ts";
 export { CliLoginManager, parseCliLoginPrompt, parseCliLoginStatus } from "./cli-login.ts";
 export type { CliLoginSpec, CliLoginState, CliLoginEvent, CliLoginStatus, CliLoginTargetInfo } from "./cli-login.ts";
 export { CUSTOM_TUNNEL_ENV_PREFIX, customTunnelTemplates, customTunnelTemplate, isCustomTunnelType } from "./tunnels-custom.ts";
@@ -90,6 +93,7 @@ export {
   I18n,
   localizeSpecs,
   localizeSchemas,
+  localizeTunnelGroups,
   withSchemaI18nKeys,
   CATALOG,
 } from "./i18n.ts";
@@ -417,6 +421,8 @@ export interface ServiceTunnels {
     tunnels(lang?: string): Record<string, ParamSpec[]>;
     /** Single-type schema; lang as above. */
     tunnel(type: string, lang?: string): ParamSpec[];
+    /** Display groups for tunnel pickers (VPN first), localized labels. */
+    tunnelGroups(lang?: string): Array<{ id: string; label: string; order: number }>;
     authProviders(lang?: string): Promise<Record<string, ParamSpec[]>>;
     /** Provider page metadata (label/configured/missing params) — picker + "✓ configured" badge. */
     authMetas(): Record<string, import("./providers/oauth2-variants.ts").AuthProviderMeta>;
@@ -1118,16 +1124,8 @@ exposes.set(r.tunnel || `proxy:${port}:${r.label ?? ""}`, {
       resolve: (name: string) => resolveToolPath(name, toolOpts),
       list: () =>
         Object.entries(TOOLS).map(([name, def]) => {
-          const explicit = toolOpts.toolPaths?.[name];
-          const onPath = resolveToolPath(name, toolOpts);
-          const source = explicit
-            ? "toolPaths"
-            : findOnPath(name)
-              ? "path"
-              : onPath
-                ? "cache"
-                : null;
-          return { name, path: onPath, source };
+          const probed = probeTool(def, toolOpts);
+          return { name, path: probed?.path ?? null, source: probed?.source ?? null };
         }),
       allowDownload: () => allowToolDownload,
       setAllowDownload: (allowed: boolean) => {
@@ -1633,6 +1631,7 @@ exposes.set(r.tunnel || `proxy:${port}:${r.label ?? ""}`, {
     schemas: {
       tunnels: (lang?: string) => localizeSchemas(tunnelParamSchemas(), resolveLang(lang)),
       tunnel: (type: string, lang?: string) => localizeSpecs(tunnelParamSchema(type), resolveLang(lang)),
+      tunnelGroups: (lang?: string) => localizeTunnelGroups(lang),
       metas: () => tunnelMetas(),
       authProviders: async (lang?: string) => localizeSchemas(await authProviderSchemas(dirs.configDir), resolveLang(lang)),
       authMetas: () => authProviderMetas(dirs.configDir),

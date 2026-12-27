@@ -80,6 +80,17 @@ export const CATALOG: Record<Lang, Record<string, string>> = {
     "tunnel.easytier.user.label": "Portal account",
     "tunnel.easytier.user.description": "Optional portal username for one-scan sign-in; leave empty to pick the first one_factor user without 2FA",
     "tunnel.easytier.user.placeholder": "alice",
+    "tunnel.tailscale.access.label": "Access scope",
+    "tunnel.tailscale.access.description": "Serve keeps access inside your tailnet; Funnel publishes a public HTTPS URL (requires Funnel enabled on the tailnet)",
+    "tunnel.tailscale.access.option.serve": "Tailnet only (Serve)",
+    "tunnel.tailscale.access.option.funnel": "Internet (Funnel)",
+    "tunnel.tailscale.httpsPort.label": "HTTPS port",
+    "tunnel.tailscale.httpsPort.description": "Tailscale HTTPS port; Funnel only allows 443, 8443 or 10000",
+    "tunnel.tailscale.httpsPort.option.443": "443 (standard HTTPS)",
+    "tunnel.tailscale.httpsPort.option.8443": "8443",
+    "tunnel.tailscale.httpsPort.option.10000": "10000",
+    "tunnelGroup.vpn": "VPN",
+    "tunnelGroup.tunnel": "Tunnel",
     "tunnel.bore.server.label": "bore server",
     "tunnel.bore.server.description": "bore server address (host or host:port); default bore.pub:7835 (public, no account); self-hosted: use your server IP:port",
     "tunnel.bore.remotePort.label": "Remote port",
@@ -671,6 +682,17 @@ export const CATALOG: Record<Lang, Record<string, string>> = {
     "tunnel.easytier.user.label": "Portal 账号",
     "tunnel.easytier.user.description": "可选：用于扫码一键登录的 portal 用户名；留空选择首个未开启 2FA 的单因素用户",
     "tunnel.easytier.user.placeholder": "alice",
+    "tunnel.tailscale.access.label": "访问范围",
+    "tunnel.tailscale.access.description": "Serve 仅 tailnet 内设备可访问；Funnel 发布公网 HTTPS 地址（需在 tailnet 启用 Funnel）",
+    "tunnel.tailscale.access.option.serve": "仅 tailnet（Serve）",
+    "tunnel.tailscale.access.option.funnel": "公网（Funnel）",
+    "tunnel.tailscale.httpsPort.label": "HTTPS 端口",
+    "tunnel.tailscale.httpsPort.description": "Tailscale HTTPS 端口；Funnel 仅支持 443、8443 或 10000",
+    "tunnel.tailscale.httpsPort.option.443": "443（标准 HTTPS）",
+    "tunnel.tailscale.httpsPort.option.8443": "8443",
+    "tunnel.tailscale.httpsPort.option.10000": "10000",
+    "tunnelGroup.vpn": "VPN",
+    "tunnelGroup.tunnel": "隧道",
     "tunnel.bore.server.label": "bore server",
     "tunnel.bore.server.description": "bore server 地址(host 或 host:port);默认 bore.pub:7835(公共服务器,免注册);自建填你的服务器 IP:端口(如 1.2.3.4:7835)",
     "tunnel.bore.remotePort.label": "远程端口",
@@ -1395,6 +1417,7 @@ export function t(key: string, params?: Record<string, string>): string {
 }
 
 import type { ParamSpec } from "./tunnels.ts";
+import { TUNNEL_GROUPS } from "./tunnel-groups.ts";
 
 /** Inject stable translation ids (decoupled from copy): callers translate by id with their own i18n,
  *  data defaults to English, falling back to the built-in value when a key misses. Shapes:
@@ -1459,4 +1482,10 @@ export function localizeSchemas(
   return Object.fromEntries(
     Object.entries(schemas).map(([type, specs]) => [type, localizeSpecs(specs, lang)]),
   );
+}
+
+/** Tunnel provider groups (VPN first) with localized labels. */
+export function localizeTunnelGroups(lang?: string): Array<{ id: string; label: string; order: number }> {
+  const l = resolveLang(lang);
+  return TUNNEL_GROUPS.map((g) => ({ id: g.id, label: translate(l, g.labelKey), order: g.order }));
 }

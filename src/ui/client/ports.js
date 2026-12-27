@@ -98,6 +98,36 @@ function expandPort(s,exs,urls){
   h+='</div>';
   return h;
 }
+function buildTunnelSelect(st, tunnelTypes, metas){
+  const groupOf=(t)=>metas[t]&&metas[t].group==='vpn'?'vpn':'tunnel';
+  const orderOf=(t)=>typeof metas[t]?.order==='number'?metas[t].order:100;
+  const idx=new Map(tunnelTypes.map((t,i)=>[t,i]));
+  const sortWithin=(a,b)=>{
+    const oa=orderOf(a),ob=orderOf(b);if(oa!==ob)return oa-ob;
+    const fa=metas[a]&&metas[a].favorite?1:0,fb=metas[b]&&metas[b].favorite?1:0;if(fa!==fb)return fb-fa;
+    return (idx.get(a)??0)-(idx.get(b)??0);
+  };
+  const opt=(t)=>'<option value="'+esc(t)+'">'+esc(t+(metas[t]&&metas[t].favorite?' ★':''))+'</option>';
+  const groups=Array.isArray(st.tunnelGroups)?st.tunnelGroups.slice().sort((a,b)=>(a.order??0)-(b.order??0)):[];
+  let h='<select id="exp-tunnel"><option value="">'+esc(tr('ui.ports.selectHint'))+'</option>';
+  if(!groups.length){
+    h+=tunnelTypes.slice().sort(sortWithin).map(opt).join('')+'</select>';
+    return h;
+  }
+  const buckets=new Map();
+  for(const t of tunnelTypes){const g=groupOf(t);if(!buckets.has(g))buckets.set(g,[]);buckets.get(g).push(t);}
+  const seen=new Set();
+  for(const g of groups){
+    seen.add(g.id);const list=buckets.get(g.id);
+    if(!list||!list.length)continue;
+    h+='<optgroup label="'+esc(g.label||g.id)+'">'+list.sort(sortWithin).map(opt).join('')+'</optgroup>';
+  }
+  for(const [gid,list] of buckets){
+    if(seen.has(gid)||!list.length)continue;
+    h+='<optgroup label="'+esc(gid)+'">'+list.sort(sortWithin).map(opt).join('')+'</optgroup>';
+  }
+  return h+'</select>';
+}
 function exposeForm(port){
   const st=state.status;if(!st)return '<div class="muted">'+esc(tr('ui.ports.loading'))+'</div>';
   const noneAllowed=!!st.allowAuthNone;
@@ -117,7 +147,7 @@ function exposeForm(port){
   return '<div class="form-grid" style="margin-bottom:8px">'
     +fld('protocol','<div id="exp-protocol-wrap">'+sel('exp-protocol',[{value:'auto',label:tr('ui.ports.protoAuto')}].concat(['http','https','tcp'].map(ov)),protoDef)+'</div>')
     +fld('mode',sel('exp-mode',['tunnel','proxy','both','portmap','ipv6'].map(ov),'tunnel'))
-    +fld('tunnel',sel('exp-tunnel',tunnelTypes.slice().sort((a,b)=>(metas[b]&&metas[b].favorite?1:0)-(metas[a]&&metas[a].favorite?1:0)).map((t)=>({value:t,label:t+(metas[t]&&metas[t].favorite?' ★':'')}))))
+    +fld('tunnel',buildTunnelSelect(st,tunnelTypes,metas))
     +'<div id="exp-ipv6-wrap" style="display:none">'
     +'<label>'+esc(tr('ui.ports.ipv6Address'))+' <span class="dim" style="font-weight:normal">('+esc(tr('ui.ports.ipv6Optional'))+')</span></label>'
     +'<select id="exp-ipv6-address" onchange="syncIpv6Manual()"><option value="auto">'+esc(tr('ui.ipv6.auto'))+'</option><option value="__manual">'+esc(tr('ui.ipv6.manual'))+'</option></select>'

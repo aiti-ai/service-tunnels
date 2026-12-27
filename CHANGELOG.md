@@ -1,3 +1,13 @@
+## 0.10.0 (2026-12-27)
+
+VPN provider grouping + Tailscale (Serve/Funnel):
+
+- **Provider groups.** `TunnelMeta` gains optional `group` (`"vpn"` | `"tunnel"`) and `order`; `TUNNEL_GROUPS`, `groupTunnelTypes()` and `orderTunnelTypes()` put the VPN group first (EasyTier order 10, Tailscale order 20). `schemas.tunnelGroups(lang)` returns localized group labels; `/api/status` and daemon `schemas` include `tunnelGroups`; the standalone UI renders grouped `<optgroup>` tunnel pickers.
+- **New built-in tunnel type `tailscale`.** External provider driving `tailscale serve|funnel --bg --yes --https=<port> http://127.0.0.1:<target>`; `access` selects Serve (default, tailnet HTTPS) or Funnel (public HTTPS, ports 443/8443/10000). `TailscaleExternalInfo` exposes mode/httpsPort/boundary; state is persisted as external metadata (pid 0, no child process). Start fails closed when not logged in, missing MagicDNS, own port conflict or existing tailscaled rule on that port; stop runs `<serve|funnel> --https=<port> off` only (never resets other rules).
+- **Tool registry:** `TOOLS.tailscale` is system-only (`noDownload: true`, PATH/commands, common macOS/Windows install paths, or `toolPaths.tailscale`); never auto-downloaded.
+- **Schema/validation/i18n:** `access` (`serve`/`funnel`) and `httpsPort` (`443`/`8443`/`10000`) specs with en/zh labels and options; `TunnelConfig.access` / `TunnelConfig.httpsPort`; `tunnelSupportsTcp("tailscale") = false`.
+- **Tests:** fake Tailscale CLI lifecycle (Serve/Funnel commands, URL synthesis, idempotent start, stop-off, persistence, NeedsLogin/MagicDNS errors, port conflicts, stop failure), grouping/order, schema + localization.
+
 ## 0.9.0 (2026-12-27)
 
 Phone Access provider (EasyTier) + portal pairing:
