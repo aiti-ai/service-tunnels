@@ -120,7 +120,7 @@ proxy 默认**零转发**（D4）：虚拟主机必须显式 enrollment（`expos
 | `frpc` | ✓ | ✓（tcp） | 自建 frps server | 自建 frp 服务端，完全自控 |
 | `command` | 取决于命令 | 取决于命令 | — | 任意命令兜底，解析输出中的 URL |
 
-> **手机接入（`easytier`）**：`st expose <port> --mode tunnel --tunnel easytier --auth portal` 会启动仅回环的设置页（结果里的 `phoneAccess` 元数据，没有公网 URL）。手机用 EasyTier 应用导入配置并打开 `http://127.0.0.1:<port>`；有未开启 2FA 的单因素 portal 用户时，Pi Web 安卓应用可扫码一次性登录码。helper 以 `node` 启动（测试时跑源码 TS，`npm run build` 后跑编译 JS）。
+> **手机接入（`easytier`）**：`st expose <port> --mode tunnel --tunnel easytier --auth portal` 会启动仅回环的设置页（结果里的 `phoneAccess` 元数据，没有公网 URL）。手机用 EasyTier 应用导入配置并打开 `http://127.0.0.1:<port>`，通过本地 portal 网关登录。gate/pin/一次性登录码/portal 配对后端保留兼容，但设置页不再展示上游手机 App（aiti-ai 不自带手机 App）。helper 以 `node` 启动（测试时跑源码 TS，`npm run build` 后跑编译 JS）。
 
 > **自定义命令隧道（env 注册）**：设置 `SERVICE_TUNNELS_TUNNEL_COMMAND_<NAME>` 即可注册你自己的隧道方法，
 > NAME 自动出现在所有 schema 驱动的客户端（表单/下拉框）。值是一段 shell 命令模板，`{{token}}`

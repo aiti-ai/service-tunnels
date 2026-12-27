@@ -220,6 +220,7 @@ function tlsRequest({ port, alpn, request }) {
 test("helper serves the setup page, gate pin matches, one-time code mints a portal session and ALPN pi-web forwards", { timeout: 40_000 }, async () => {
   const { PortalAuthProvider } = await import("../src/providers/portal.ts");
   const { gatePin } = await import("../src/phone-access/gate.ts");
+  const { phoneCode } = await import("../src/phone-access/network.ts");
   const base = tempBase();
   const backend = createServer((req, res) => {
     res.writeHead(200, { "content-type": "text/plain" });
@@ -265,7 +266,9 @@ test("helper serves the setup page, gate pin matches, one-time code mints a port
     assert.equal(pageRes.status, 200);
     const html = await pageRes.text();
     assert.match(html, /Connect a Phone/);
-    assert.match(html, /Option 1: Pi Web app for Android/);
+    assert.match(html, /EasyTier app on Android/);
+    assert.doesNotMatch(html, /Option [0-9]|Pi Web app for Android|pi-web-android/);
+    assert.doesNotMatch(html, /const code = /);
 
     const status = await (await fetch(`${info.setupUrl}status`)).json();
     assert.equal(status.user, "alice");
@@ -285,11 +288,10 @@ test("helper serves the setup page, gate pin matches, one-time code mints a port
     const peerKey = probe.getPeerX509Certificate().publicKey.export({ type: "spki", format: "der" });
     const pin = (await import("node:crypto")).createHash("sha256").update(peerKey).digest().subarray(0, 16).toString("base64url");
     assert.equal(pin, gatePin(JSON.parse(readFileSync(networkFile, "utf8")).gateKey));
-    const networkCodeMatch = /const code = ("(?:[^"\\]|\\.)*");/.exec(html);
-    assert.ok(networkCodeMatch, "page carries the app pairing code");
-    const appCode = JSON.parse(JSON.parse(networkCodeMatch[1]));
+    // Backend pairing data stays available even though the setup page hides Option 1.
+    const net = JSON.parse(readFileSync(networkFile, "utf8"));
+    const appCode = JSON.parse(phoneCode(net, { port: backendPort, computer: "pc", login: status.login }));
     assert.equal(appCode.pin, pin);
-    assert.equal(appCode.user, undefined);
     probe.destroy();
 
     // Redeem the one-time code through the gate (non-pi-web ALPN) → portal session cookie.

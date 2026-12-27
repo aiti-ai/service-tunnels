@@ -17,6 +17,7 @@ Phone Access provider (EasyTier) + portal pairing:
   revocation semantics.
 - **Tool registry:** `easytier` (EasyTier v2.7.2, GitHub release zip + GH
   mirrors, binary `easytier-core`, runtime download; never bundled).
+- **Setup page:** the upstream Pi Web Android app QR option is hidden (aiti-ai ships no phone app); the page leads with the EasyTier configuration + browser portal sign-in. The TLS gate / pin / one-time code / portal pairing backend remains available.
 - **Schema:** `easytier` params `server` (optional nodes) and `user` (optional
   portal account) with en/zh i18n entries; validation rejects malformed node
   lists; TCP support is off (HTTP/HTTPS gateway path only).

@@ -23,7 +23,6 @@ import {
   newKey,
   nodesOf,
   parseNodes,
-  phoneCode,
   phoneConfig,
   saveNetwork,
   type PhoneNetwork,
@@ -295,21 +294,17 @@ async function answer(request: IncomingMessage, response: ServerResponse): Promi
   if (request.method === "GET") {
     if (action === "") {
       const nonce = randomBytes(16).toString("base64");
-      const pairing = pairingEnabled && Boolean(selectedUser);
-      const code = pairing
-        ? phoneCode(network, { port: targetPort, computer, login: loginCode.current })
-        : null;
+      // Option 1 (upstream Pi Web Android app QR) is hidden: aiti-ai has no phone
+      // app; the setup page recommends EasyTier + browser portal sign-in. The
+      // gate / one-time code / portal pairing backend stays available.
       const page = renderPage({
         strings,
         lang,
         nonce,
         port: targetPort,
-        code,
         config: phoneConfig(network, targetPort),
         nodes: nodesOf(network),
         defaultNodes: DEFAULT_NODES,
-        user: selectedUser,
-        pairing,
       });
       return send(200, "text/html", page, { "Content-Security-Policy": contentSecurityPolicy(nonce) });
     }

@@ -121,7 +121,7 @@ registers a binding); anything not enrolled gets 403 (not enrolled).
 | `frpc` | ✓ | ✓ (tcp) | self-hosted frps server | Self-hosted frp server, fully under your control |
 | `command` | depends on the command | depends on the command | — | Any command as a fallback; the URL is parsed from its output |
 
-> **Phone access (`easytier`)**: `st expose <port> --mode tunnel --tunnel easytier --auth portal` starts a loopback-only setup page (returned as `phoneAccess` metadata; no public URL). Phones run the EasyTier app with the shown configuration and open `http://127.0.0.1:<port>`; the Pi Web Android app can scan the one-time code when a portal user without 2FA is available. The setup helper is spawned as `node` (source TS during tests, compiled JS after `npm run build`).
+> **Phone access (`easytier`)**: `st expose <port> --mode tunnel --tunnel easytier --auth portal` starts a loopback-only setup page (returned as `phoneAccess` metadata; no public URL). Phones run the EasyTier app with the shown configuration and open `http://127.0.0.1:<port>`, signing in through the local portal gateway. The gate/pin/one-time-code/portal-pairing backend is retained for compatibility but the setup page does not advertise an upstream phone app (aiti-ai ships none). The setup helper is spawned as `node` (source TS during tests, compiled JS after `npm run build`).
 
 > **Custom command tunnels (env registration)**: set `SERVICE_TUNNELS_TUNNEL_COMMAND_<NAME>` to register your own tunneling method.
 > NAME shows up automatically in every schema-driven client (forms/dropdowns). The value is a shell command template where `{{token}}`

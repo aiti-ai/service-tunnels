@@ -36,14 +36,10 @@ export interface PhonePageInput {
   lang: string;
   nonce: string;
   port: number;
-  /** Pi Web Android app pairing code; null when portal pairing is unavailable. */
-  code: string | null;
   /** EasyTier configuration for the phone. */
   config: string;
   nodes: string[];
   defaultNodes: string[];
-  user: string | null;
-  pairing: boolean;
 }
 
 export function renderPage({
@@ -51,12 +47,9 @@ export function renderPage({
   lang,
   nonce,
   port,
-  code,
   config,
   nodes,
   defaultNodes,
-  user,
-  pairing,
 }: PhonePageInput): string {
   const L = (key: string, ...args: string[]): string => {
     let next = 0;
@@ -68,7 +61,7 @@ export function renderPage({
     starting: L("phone.status.starting"),
     offline: L("phone.status.offline"),
     waiting: L("phone.status.waiting"),
-    connected: L("phone.status.connected"),
+    connected: strings["phone.status.connected"] ?? "phone.status.connected",
     failed: L("phone.status.failed"),
     copied: L("phone.page.copied"),
     badNode: L("phone.page.badNode"),
@@ -77,19 +70,6 @@ export function renderPage({
     confirmNode: L("phone.page.nodeConfirm"),
     stopped: L("phone.status.stopped"),
   };
-  const appSection = pairing && code && user
-    ? `<details class="way" name="way" open>
-<summary>${T("phone.page.app")}</summary>
-<div>
-<p class="soft note">${T("phone.page.user", user)}</p>
-<ol>
-<li>${T("phone.page.appInstall", "%@").replace("%@", '<a href="https://github.com/agegr/pi-web-android/releases/latest" target="_blank" rel="noreferrer">Pi Web</a>')}</li>
-<li>${T("phone.page.scan")}</li>
-</ol>
-${qrSvg(code)}
-</div>
-</details>`
-    : `<p class="soft note">${T("phone.page.noPairing")}</p>`;
   return `<!DOCTYPE html>
 <html lang="${escape(lang)}">
 <head>
@@ -132,8 +112,7 @@ li { padding: 0 0 6px 4px; }
 <h1>${T("phone.page.title")}</h1>
 <p id="status" role="status">${T("phone.status.starting")}</p>
 <p class="choose">${T("phone.page.choose")}</p>
-${appSection}
-<details class="way" name="way"${pairing && code ? "" : " open"}>
+<details class="way" name="way" open>
 <summary>${T("phone.page.easytier")}</summary>
 <div>
 <ol>
@@ -170,13 +149,11 @@ ${qrSvg(config)}
 </main>
 <script nonce="${nonce}">
 const texts = ${JSON.stringify(texts).replace(/</g, "\\u003c")};
-const code = ${JSON.stringify(code ?? "").replace(/</g, "\\u003c")};
 const config = ${JSON.stringify(config).replace(/</g, "\\u003c")};
 const $ = (id) => document.getElementById(id);
 async function poll() {
   try {
-    const { state, phones, login: current } = await (await fetch("status")).json();
-    if (code && !code.includes(current)) location.reload();
+    const { state, phones } = await (await fetch("status")).json();
     $("status").textContent = texts[state].replace("%@", phones);
     $("status").dataset.state = state;
   } catch {
