@@ -39,6 +39,7 @@ const BUILTIN_TUNNEL_TYPES = new Set([
   "bore",
   "natapp",
   "devtunnel",
+  "easytier",
   "command",
 ]);
 

@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync, chmodSync } from "fs";
 import { dirname } from "path";
 import type { UpstreamRequestOverride } from "./upstream.ts";
+import type { PhoneAccessInfo } from "./tunnels.ts";
 
 /**
  * Runtime state persisted in cacheDir/state.json (atomic tmp+rename).
@@ -82,6 +83,8 @@ export interface ExposeRuntimeState {
   };
   /** Upstream request override applied to this expose (display / restore). */
   upstream?: UpstreamRequestOverride;
+  /** easytier phone-access setup metadata (no network secret). */
+  phoneAccess?: PhoneAccessInfo;
   /** Per-expose isolated nginx log paths (display; live registry wins). */
   accessLog?: string;
   errorLog?: string;

@@ -18,6 +18,7 @@ import type { AuthProvider, ProviderContext } from "./auth-provider.ts";
 import { AuthRegistry } from "./auth-registry.ts";
 import { tunnelSupportsTcp } from "./tunnels.ts";
 import type { TunnelManager } from "./tunnels.ts";
+import type { PhoneAccessInfo } from "./tunnels.ts";
 import { InternalRegistry } from "./internal.ts";
 import { resolveTargetHost } from "./net-utils.ts";
 import { detectPublicIpv6, ipv6Diagnose } from "./ipv6.ts";
@@ -378,6 +379,8 @@ export interface ExposeResult {
   retryAfterSec?: number;
   /** Mode used ("tunnel" | "proxy" | "both" | "portmap" | "ipv6"). */
   mode?: "tunnel" | "proxy" | "both" | "portmap" | "ipv6";
+  /** easytier provider: phone-access setup metadata (no public URL exists). */
+  phoneAccess?: PhoneAccessInfo;
   /** mode "ipv6" details: actual entry address + transport port + all candidate addresses. */
   ipv6?: {
     /** Actual entry address (publicly reachable; bare literal without brackets). */
@@ -1207,7 +1210,29 @@ async function exposeTunnel(
         env: tunnelEnv,
       });
       await ctx.tunnels.start(name);
-      const url = await waitForUrl(ctx.tunnels, name, 30_000);
+      const phoneAccess = tunnelType === "easytier" ? await waitForPhoneAccess(ctx.tunnels, name, 30_000) : undefined;
+      const url = tunnelType === "easytier" ? null : await waitForUrl(ctx.tunnels, name, 30_000);
+      if (tunnelType === "easytier") {
+        if (!phoneAccess) {
+          await ctx.tunnels.stop(name).catch(() => {});
+          await ctx.onTunnelStop?.(name);
+          await gateways.stop(name);
+          return {
+            url: null,
+            tunnel: name,
+            protocol,
+            gateway: { nginx: gatewayPort, authelia: 0, redis: 0 },
+            ...tunnelFailure(ctx.tunnels, name),
+          };
+        }
+        return {
+          url: null,
+          tunnel: name,
+          protocol,
+          phoneAccess,
+          gateway: { nginx: gatewayPort, authelia: 0, redis: 0 },
+        };
+      }
       let finalUrl = url;
       if (url) {
         try {
@@ -1391,6 +1416,18 @@ async function exposeTunnel(
   const gw = await gateways.start(name, spec, { port: opts.nginxPort ?? 0 });
   const gatewayPort = gw.port;
   try {
+    let phoneEnv: Record<string, string> | undefined;
+    if (tunnelType === "easytier") {
+      const pairing = (provider as unknown as { pairingInfo?: () => { url: string; token: string } | null }).pairingInfo?.();
+      if (pairing) {
+        try { await provider.registerHost("127.0.0.1", { policy: opts.policy }); } catch { /* best effort */ }
+        phoneEnv = {
+          ST_PHONE_PAIRING_URL: pairing.url,
+          ST_PHONE_PAIRING_TOKEN: pairing.token,
+          ST_PHONE_PAIRING_HOST: "127.0.0.1",
+        };
+      }
+    }
     ctx.tunnels.add({
       ...(opts.tunnelParams ?? {}),
       name,
@@ -1398,7 +1435,36 @@ async function exposeTunnel(
       target: gatewayPort,
       env: tunnelEnv,
     });
-    await ctx.tunnels.start(name);
+    await ctx.tunnels.start(name, phoneEnv ? { env: phoneEnv } : undefined);
+    if (tunnelType === "easytier") {
+      const phoneAccess = await waitForPhoneAccess(ctx.tunnels, name, 30_000);
+      if (!phoneAccess) {
+        await ctx.tunnels.stop(name).catch(() => {});
+        await ctx.onTunnelStop?.(name);
+        await gateways.stop(name);
+        try { await provider.stop(); } catch { /* best effort */ }
+        return {
+          url: null,
+          tunnel: name,
+          provider: providerType,
+          protocol,
+          gateway: { nginx: gatewayPort, authelia: authPort, redis: redis?.port ?? 0 },
+          ...tunnelFailure(ctx.tunnels, name),
+        };
+      }
+      log(`expose ${port}: phone access ready (setup page ${phoneAccess.setupUrl})`);
+      return {
+        url: null,
+        tunnel: name,
+        provider: providerType,
+        protocol,
+        phoneAccess,
+        gateway: { nginx: gatewayPort, authelia: authPort, redis: redis?.port ?? 0 },
+        mode: opts.mode,
+        site: opts.site,
+        label: opts.label,
+      };
+    }
     const url = await waitForUrl(ctx.tunnels, name, 30_000);
     if (url) {
       try {
@@ -1603,6 +1669,17 @@ async function waitForUrl(tunnels: TunnelManager, name: string, timeoutMs: numbe
     await new Promise((r) => setTimeout(r, 250));
   }
   return tunnels.get(name)?.url ?? null;
+}
+
+async function waitForPhoneAccess(tunnels: TunnelManager, name: string, timeoutMs: number): Promise<PhoneAccessInfo | null> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const info = tunnels.get(name);
+    if (info?.phoneAccess) return info.phoneAccess;
+    if (!info?.running) return null;
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  return tunnels.get(name)?.phoneAccess ?? null;
 }
 
 /** Build the ProviderContext for the given ExposeContext. */

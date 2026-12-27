@@ -15,6 +15,8 @@ import {
   cpSync,
 } from "fs";
 import { createRequire } from "module";
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
 import { execFileSync, spawnSync } from "child_process";
 import { platform, arch, tmpdir } from "os";
 import { dirname, join } from "path";
@@ -90,6 +92,9 @@ export interface DownloadSpec {
   exts?: { posix: string; win: string };
   /** Path of the executable inside an archive (default: archive basename). */
   binPath?: string;
+  /** Optional archive SHA-256 digests keyed by "<platform>_<arch>" (pinned
+   *  releases). Present entries are verified before extraction. */
+  sha256?: Record<string, string>;
   /** Strip leading dirs when extracting (tarballs). */
   strip?: number;
 }
@@ -667,6 +672,19 @@ async function ensureDownloadedTool(def: ToolDef, opts: ToolRegistryOptions): Pr
       continue;
     }
     try {
+      const expectedSha = def.download.sha256?.[`${platform()}_${arch()}`];
+      if (expectedSha) {
+        const actualSha = await new Promise<string>((resolve, reject) => {
+          const hash = createHash("sha256");
+          const stream = createReadStream(archive);
+          stream.on("data", (chunk) => hash.update(chunk));
+          stream.on("error", reject);
+          stream.on("end", () => resolve(hash.digest("hex")));
+        });
+        if (actualSha.toLowerCase() !== expectedSha.toLowerCase()) {
+          throw new ToolError(`${def.name}: SHA-256 mismatch (expected ${expectedSha}, got ${actualSha})`);
+        }
+      }
       const final = await extractArchive(archive, def, join(opts.cacheDir, "bin"));
       rmSync(archive, { force: true });
       if (def.verifyArgs) {
@@ -923,6 +941,35 @@ export const TOOLS: Record<string, ToolDef> = {
       },
       kind: "binary",
       binPath: "natapp",
+    },
+  },
+  easytier: {
+    // EasyTier core for the phone-access provider (private network + port
+    // forwarding; runtime download, never bundled in the npm package).
+    name: "easytier",
+    version: "2.7.2",
+    platforms: ["linux", "darwin", "win32"],
+    download: {
+      official: "",
+      urls: {
+        linux_x64: "https://github.com/EasyTier/EasyTier/releases/download/v2.7.2/easytier-linux-x86_64-v2.7.2.zip",
+        linux_arm64: "https://github.com/EasyTier/EasyTier/releases/download/v2.7.2/easytier-linux-aarch64-v2.7.2.zip",
+        darwin_x64: "https://github.com/EasyTier/EasyTier/releases/download/v2.7.2/easytier-macos-x86_64-v2.7.2.zip",
+        darwin_arm64: "https://github.com/EasyTier/EasyTier/releases/download/v2.7.2/easytier-macos-aarch64-v2.7.2.zip",
+        win32_x64: "https://github.com/EasyTier/EasyTier/releases/download/v2.7.2/easytier-windows-x86_64-v2.7.2.zip",
+        win32_arm64: "https://github.com/EasyTier/EasyTier/releases/download/v2.7.2/easytier-windows-arm64-v2.7.2.zip",
+      },
+      mirrors: [...GH_MIRRORS],
+      kind: "zip",
+      binPath: "easytier-core",
+      // Desktop app release digests (upstream packaging/easytier/release;
+      // Linux assets are verified by transport only until a digest is pinned).
+      sha256: {
+        darwin_x64: "e9b7faff2c159d5a50d4a14c276f9115931d368df1950e717bca9895276f4797",
+        darwin_arm64: "03f862277038030a58b875c2d091a3933727669bc1ad1ec77dda90bd15ccf9ab",
+        win32_x64: "db80fa6721df18cd2a11df9a9ee5061fc39d6ce2ffca005f213eb2b5d9c8bc95",
+        win32_arm64: "f6e7ccc25da79bcf8ee187625016cd0683795f06ee29c47231cc40a4e1ef6370",
+      },
     },
   },
   devtunnel: {

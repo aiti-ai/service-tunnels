@@ -42,7 +42,7 @@ import { join } from "path";
 import { ensureTool, resolveToolPath, findOnPath, TOOLS, mergeToolPaths, type ToolRegistryOptions } from "./tools.ts";
 import { spawnGuardian } from "./guardian-spawn.ts";
 import { createProxyServer, parseServiceHost, validBasicAuth, proxyTarget, DEFAULT_SUFFIXES, type ProxyOptions } from "./proxy.ts";
-import { TunnelManager, extractTunnelUrl, tunnelSupportsTcp, tunnelParamSchema, tunnelParamSchemas, tunnelMeta, tunnelMetas, TUNNEL_LOGIN, type TunnelConfig, type TunnelInfo, type TunnelType, type ParamSpec, type TunnelMeta , TUNNEL_SCHEMAS_VERSION } from "./tunnels.ts";
+import { TunnelManager, extractTunnelUrl, tunnelSupportsTcp, tunnelParamSchema, tunnelParamSchemas, tunnelMeta, tunnelMetas, TUNNEL_LOGIN, type TunnelConfig, type TunnelInfo, type TunnelType, type ParamSpec, type TunnelMeta, type PhoneAccessInfo, TUNNEL_SCHEMAS_VERSION } from "./tunnels.ts";
 import { CliLoginManager, type CliLoginState, type CliLoginEvent, type CliLoginStatus, type CliLoginTargetInfo } from "./cli-login.ts";
 import { customTunnelTemplates } from "./tunnels-custom.ts";
 import { readDdnsConfigs, updateBeacon } from "./ddns.ts";
@@ -68,7 +68,7 @@ export type { ServiceTunnelsDirs, DirOptions } from "./config.ts";
 export { listPresets, getPreset, savePreset, removePreset, loadPresetsKey, presetSummary, isSensitiveKey, maskSecret, type Preset, type PresetKind, type PresetFileRow } from "./presets.ts";
 export type { DaemonStatus } from "./daemon.ts";
 export type { ToolDef, ToolRegistryOptions } from "./tools.ts";
-export type { TunnelConfig, TunnelInfo, TunnelType, ParamSpec, TunnelMeta } from "./tunnels.ts";
+export type { TunnelConfig, TunnelInfo, TunnelType, ParamSpec, TunnelMeta, PhoneAccessInfo } from "./tunnels.ts";
 export { extractTunnelUrl, tunnelSupportsTcp, tunnelParamSchema, tunnelParamSchemas, tunnelMeta, tunnelMetas, TUNNEL_META, TUNNEL_LOGIN, coerceParam, applyParamSets, TUNNEL_SCHEMAS_VERSION } from "./tunnels.ts";
 export { CliLoginManager, parseCliLoginPrompt, parseCliLoginStatus } from "./cli-login.ts";
 export type { CliLoginSpec, CliLoginState, CliLoginEvent, CliLoginStatus, CliLoginTargetInfo } from "./cli-login.ts";
@@ -646,7 +646,7 @@ export interface ServiceTunnels {
   /** Exposes made in this process lifecycle with their metadata (port, tunnel
    *  type, auth provider, url, running, pid, startedAt). For display; not
    *  persisted (the daemon persists its own registry for the UI). */
-  exposes(): Array<{ name: string; port: number; tunnelType?: string; provider?: string; loginUrl?: string; protocol?: string; url: string | null; running: boolean; pid: number | null; accessLog: string | null; errorLog: string | null; site?: string; label?: string; localUrl?: string; baseUrl?: string; domainUrl?: string; upstream?: UpstreamRequestOverride; startedAt?: number | null }>;
+  exposes(): Array<{ name: string; port: number; tunnelType?: string; provider?: string; loginUrl?: string; protocol?: string; url: string | null; running: boolean; pid: number | null; accessLog: string | null; errorLog: string | null; site?: string; label?: string; localUrl?: string; baseUrl?: string; domainUrl?: string; phoneAccess?: PhoneAccessInfo; upstream?: UpstreamRequestOverride; startedAt?: number | null }>;
 }
 
 /**
@@ -740,6 +740,8 @@ export function createServiceTunnels(opts: ServiceTunnelsOptions = {}): ServiceT
   });
   const tm = new TunnelManager({
     cacheDir: dirs.cacheDir,
+    configDir: dirs.configDir,
+    nodePath: opts.nodePath,
     resolveTool: async (name: string) => st_tools_ensure(name, toolOpts),
     registerPid,
     log: () => {},
@@ -998,6 +1000,7 @@ exposes.set(r.tunnel || `proxy:${port}:${r.label ?? ""}`, {
   domainUrl: r.domainUrl,
   portmap: r.portmap,
   ipv6: r.ipv6,
+  phoneAccess: r.phoneAccess,
   upstream: o.upstream,
   startedAt: Date.now(),
   });
@@ -1040,7 +1043,7 @@ exposes.set(r.tunnel || `proxy:${port}:${r.label ?? ""}`, {
 
   // Exposes made in this process lifecycle (port + tunnel type + auth
   // provider + url), for display. Not persisted across restarts.
-  const exposes = new Map<string, { port: number; mode?: string; tunnelName?: string; tunnelType?: string; provider?: string; loginUrl?: string; protocol?: string; host?: string; site?: string; label?: string; localUrl?: string; baseUrl?: string; domainUrl?: string; portmap?: { backend: string; gateway: string; externalIp: string; externalPort: number; internalPort: number; leaseSeconds: number }; ipv6?: { address: string; transportPort: number; addresses: string[] }; upstream?: UpstreamRequestOverride; ddns?: { profile?: string; actions: Array<{ type: string; name: string; value: string; ok: boolean; error?: string }> }; startedAt?: number }>();
+  const exposes = new Map<string, { port: number; mode?: string; tunnelName?: string; tunnelType?: string; provider?: string; loginUrl?: string; protocol?: string; host?: string; site?: string; label?: string; localUrl?: string; baseUrl?: string; domainUrl?: string; portmap?: { backend: string; gateway: string; externalIp: string; externalPort: number; internalPort: number; leaseSeconds: number }; ipv6?: { address: string; transportPort: number; addresses: string[] }; phoneAccess?: PhoneAccessInfo; upstream?: UpstreamRequestOverride; ddns?: { profile?: string; actions: Array<{ type: string; name: string; value: string; ok: boolean; error?: string }> }; startedAt?: number }>();
 
   /** Stop the per-expose isolated nginx gateway attached to an expose/tunnel. */
   const unregisterExposeHost = async (name: string): Promise<void> => {
@@ -1692,6 +1695,7 @@ exposes.set(r.tunnel || `proxy:${port}:${r.label ?? ""}`, {
           mode: m.mode ?? null,
           ddns: m.ddns,
           portmap: m.portmap ?? null,
+          phoneAccess: tun?.phoneAccess ?? m.phoneAccess,
           upstream: m.upstream,
           startedAt: m.startedAt ?? null,
         };

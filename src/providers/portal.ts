@@ -296,6 +296,7 @@ export class PortalAuthProvider implements AuthProvider, UserManager, BiometricM
   /** Cookie Secure override (null = PORTAL_SECURE env decides); expose() sets it for https tunnels. */
   #secureOverride: boolean | null = null;
   #secret = "";
+  #pairingToken = randomBytes(32).toString("hex");
   #proc: ReturnType<typeof spawn> | null = null;
   /** Initial (break-glass) user credentials (valid only while the site has 0 real users; never stored in the db). */
   #initialUser: { name: string; password: string } | null = null;
@@ -396,6 +397,15 @@ export class PortalAuthProvider implements AuthProvider, UserManager, BiometricM
 
   status(): AuthProviderStatus {
     return { running: this.#proc !== null && this.#proc.exitCode === null, port: this.#port };
+  }
+
+  /** Loopback admin endpoint for the phone-access helper's one-time login code
+   *  exchange (mint a portal session for a one_factor user without 2FA). The
+   *  random token keeps other local processes out; path is outside basePath so
+   *  no public gateway route proxies it. */
+  pairingInfo(): { url: string; token: string } | null {
+    if (!this.#port || !this.status().running) return null;
+    return { url: `http://127.0.0.1:${this.#port}/__st_portal_pairing`, token: this.#pairingToken };
   }
 
   async validate(): Promise<string[]> {
@@ -554,6 +564,7 @@ export class PortalAuthProvider implements AuthProvider, UserManager, BiometricM
           PORT: String(this.#port),
           HOST: this.#host,
           SECRET: this.#secret,
+          PAIRING_TOKEN: this.#pairingToken,
           USERS_FILE: this.#usersFile,
           BASE_PATH: this.#basePath,
           DEPLOY_BASE_PATH: this.#deployBasePath,
@@ -2161,6 +2172,62 @@ function setSession(res, name, next, cookieName = COOKIE, ttl = TTL_MS, twoFacto
 createServer((req, res) => {
   const url = new URL(req.url, "http://localhost");
   const ip = clientIp(req);
+
+  // Loopback admin endpoint for phone-access one-time sign-in codes. It lives
+  // outside BASE (so the gateway never proxies it) and requires PAIRING_TOKEN.
+  if (url.pathname === "/__st_portal_pairing" && req.method === "POST") {
+    const remote = req.socket.remoteAddress || "";
+    const loopback = remote === "127.0.0.1" || remote === "::1" || remote === "::ffff:127.0.0.1";
+    const given = String(req.headers["x-st-pairing-token"] || "");
+    const expected = process.env.PAIRING_TOKEN || "";
+    const a = Buffer.from(given);
+    const b = Buffer.from(expected);
+    const tokenOk = Boolean(expected) && a.length === b.length && timingSafeEqual(a, b);
+    if (!loopback || !tokenOk) {
+      res.writeHead(403, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      res.end("{}");
+      return;
+    }
+    let raw = "";
+    let tooBig = false;
+    req.on("data", function (chunk) { raw += chunk; if (raw.length > 4096) tooBig = true; });
+    req.on("end", function () {
+      const out = function (code, obj) {
+        res.writeHead(code, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+        res.end(JSON.stringify(obj));
+      };
+      if (tooBig) return out(413, { ok: false, error: "too_large" });
+      let body = {};
+      try { body = raw ? JSON.parse(raw) : {}; } catch { return out(400, { ok: false, error: "bad_json" }); }
+      const host = String(body.host || "127.0.0.1").split(":")[0].toLowerCase();
+      const policy = hostPolicy(host);
+      const users = loadUsers();
+      const templates = loadTemplates();
+      const has2fa = function (name) {
+        const rec = users[name];
+        if (!rec) return true;
+        if (rec.totpSecret) return true;
+        const t = templates[name];
+        return Boolean(t && ((t.face && t.face.status === "active") || (t.voice && t.voice.status === "active")));
+      };
+      if (body.action === "eligible") {
+        if (policy !== "one_factor") return out(200, { ok: true, pairing: false, users: [], reason: "policy" });
+        const names = Object.keys(users).filter(function (n) { return !has2fa(n); }).sort();
+        return out(200, { ok: true, pairing: names.length > 0, users: names });
+      }
+      if (body.action === "mint") {
+        if (policy !== "one_factor") return out(403, { ok: false, error: "policy" });
+        const name = String(body.user || "");
+        if (!users[name]) return out(404, { ok: false, error: "user_not_found" });
+        if (has2fa(name)) return out(403, { ok: false, error: "user_has_2fa" });
+        const token = issueSession(name, COOKIE, TTL_MS, 0, false);
+        const cookie = COOKIE + "=" + token + "; Path=/; HttpOnly; SameSite=Strict" + (SECURE ? "; Secure" : "");
+        return out(200, { ok: true, user: name, cookies: [cookie] });
+      }
+      return out(400, { ok: false, error: "bad_action" });
+    });
+    return;
+  }
 
   if (url.pathname === BASE + "/api/authz/auth-request" && req.method === "GET") {
     const cookie = (req.headers.cookie || "").split(";").map((c) => c.trim())

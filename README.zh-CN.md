@@ -2,7 +2,7 @@
 
 [English](README.md) | **简体中文**
 
-服务端口发现 + 泛域名反向代理 + 隧道管理（ngrok/frpc/ssh/serveo/cloudflared/localtunnel/bore/natapp/devtunnel/command）+ 可插拔认证编排（nginx + Authelia + Redis + portal）。**npm 包 + CLI**，零运行时依赖。
+服务端口发现 + 泛域名反向代理 + 隧道管理（ngrok/frpc/ssh/serveo/cloudflared/localtunnel/bore/natapp/devtunnel/command）+ 可插拔认证编排（nginx + Authelia + Redis + portal）。**npm 包 + CLI**。
 
 > 架构原则：**认证统一在本地端口侧**（nginx 网关 / 内置 proxy），所有隧道都是纯透传通道——与隧道工具无关。**Site（认证域）**：每个站点一套独立的 provider 实例 + 用户库（`st.sites` / `site` 子命令），互不共享配置和用户。公开方式自由组合：`--mode tunnel|proxy|both` × `--auth none|auto|<provider>`（详见 [sites-design.md](docs/sites-design.md)）。
 
@@ -113,11 +113,14 @@ proxy 默认**零转发**（D4）：虚拟主机必须显式 enrollment（`expos
 | `localtunnel` | ✓ | ✗ | 无 | 免费随机子域（localtunnel.me） |
 | `bore` | 取决于自建 server | ✗ | 无 | 自建单二进制 `bore server`，本机/局域网零账号穿透 |
 | `devtunnel` | ✓ | ✗ | Microsoft/GitHub 账号登录 | Microsoft Dev Tunnels 中继：一次性命令行登录（`login devtunnel` / 面板登录按钮），之后开临时 HTTP(S) 隧道 |
+| `easytier` | ✓（EasyTier 私网，无公网 URL） | ✗ | 无（运行时下载 `easytier-core`） | **手机接入**：启动 EasyTier + 本地 TLS gate（证书 pin）+ 一次性登录码 + 设置页；认证仍在本地 portal 网关；扫码免密登录需单因素且未开 2FA 的 portal 用户 |
 | `natapp` | ✓ | ✗ | natapp.cn 注册（authtoken） | **中国国内内网穿透**，CN 网络延迟低、免备案，VIP 可绑自定义域名 |
 | `ssh` | 取决于远端 | ✓（`-R`） | 远端 ssh 账号 | `ssh -R` 反向隧道到任意主机/自建跳板 |
 | `serveo` | ✓ | ✗ | 无 | serveo.net 免费 ssh 托管（HTTP 子域） |
 | `frpc` | ✓ | ✓（tcp） | 自建 frps server | 自建 frp 服务端，完全自控 |
 | `command` | 取决于命令 | 取决于命令 | — | 任意命令兜底，解析输出中的 URL |
+
+> **手机接入（`easytier`）**：`st expose <port> --mode tunnel --tunnel easytier --auth portal` 会启动仅回环的设置页（结果里的 `phoneAccess` 元数据，没有公网 URL）。手机用 EasyTier 应用导入配置并打开 `http://127.0.0.1:<port>`；有未开启 2FA 的单因素 portal 用户时，Pi Web 安卓应用可扫码一次性登录码。helper 以 `node` 启动（测试时跑源码 TS，`npm run build` 后跑编译 JS）。
 
 > **自定义命令隧道（env 注册）**：设置 `SERVICE_TUNNELS_TUNNEL_COMMAND_<NAME>` 即可注册你自己的隧道方法，
 > NAME 自动出现在所有 schema 驱动的客户端（表单/下拉框）。值是一段 shell 命令模板，`{{token}}`

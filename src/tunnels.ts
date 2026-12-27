@@ -3,7 +3,9 @@ import { waitForChildExit } from "./process-wait.ts";
 import { promises as dns } from "node:dns";
 import { mkdirSync, writeFileSync, appendFileSync, chmodSync, existsSync } from "fs";
 import { randomBytes } from "node:crypto";
-import { join } from "path";
+import { dirname, join } from "path";
+import { fileURLToPath } from "url";
+import { parseNodes } from "./phone-access/network.ts";
 import { roleEnv } from "./marker.ts";
 import { withSchemaI18nKeys } from "./i18n.ts";
 import { validateTunnelConfig } from "./validation.ts";
@@ -40,7 +42,21 @@ export type TunnelType =
   | "bore"
   | "natapp"
   | "devtunnel"
+  | "easytier"
   | "command";
+
+export interface PhoneAccessInfo {
+  /** Loopback setup page URL (short-lived random token; never a public URL). */
+  setupUrl: string;
+  /** Address the phone opens in its browser after EasyTier forwards it. */
+  phoneUrl: string;
+  phonePort: number;
+  gatePort: number;
+  user: string | null;
+  pairing: boolean;
+  nodes: string[];
+  networkId?: string;
+}
 
 /** Which tunnel types can carry raw TCP (non-HTTP) traffic.
  *  - ngrok: `ngrok tcp <port>` ✓
@@ -176,6 +192,9 @@ export interface TunnelInfo {
   /** Local port the PROVIDER itself asks for — natapp keeps it in the tunnel
    *  settings on natapp.cn and forwards there, ignoring any local target. */
   declaredLocalPort?: number;
+  /** easytier only: phone-access setup metadata (no network secret; served by
+   *  the local setup page behind a random path token). */
+  phoneAccess?: PhoneAccessInfo;
 }
 
 export interface TunnelPersistedState {
@@ -185,6 +204,10 @@ export interface TunnelPersistedState {
 
 export interface TunnelManagerOptions {
   cacheDir: string;
+  /** Persistent config directory (phone-access network key state). Defaults to cacheDir. */
+  configDir?: string;
+  /** Node executable used for node-based tunnel helpers (default process.execPath). */
+  nodePath?: string;
   /** Resolve a tool binary (PATH > cache > download). */
   /** vars carries per-tunnel download values (natapp's authtoken is part of its URL). */
   resolveTool: (name: string, vars?: Record<string, string>) => Promise<string>;
@@ -354,6 +377,8 @@ interface TunnelState {
   frpcAdmin?: { port: number; user: string; pass: string };
   /** Guard so the admin query runs once per start. */
   frpcAdminQueried?: boolean;
+  /** easytier only: setup metadata emitted by the helper. */
+  phoneAccess?: PhoneAccessInfo;
 }
 
 interface SpawnSpec {
@@ -445,7 +470,7 @@ export class TunnelManager {
         || existing.cfg.domain !== cfg.domain
         || existing.cfg.token !== cfg.token;
       existing.cfg = cfg;
-      if (changed) { existing.output = ""; existing.url = null; }
+      if (changed) { existing.output = ""; existing.url = null; existing.phoneAccess = undefined; }
     } else {
       this.#states.set(cfg.name, { cfg, child: null, output: "", url: null });
     }
@@ -475,6 +500,7 @@ export class TunnelManager {
       url: s.url,
       lastOutput: s.output,
       ...(s.declaredLocalPort ? { declaredLocalPort: s.declaredLocalPort } : {}),
+      ...(s.phoneAccess ? { phoneAccess: s.phoneAccess } : {}),
       error: s.error,
     };
   }
@@ -496,8 +522,10 @@ export class TunnelManager {
     }
   }
 
-  /** Start a tunnel. Idempotent; resolves to the running info. */
-  async start(name: string): Promise<TunnelInfo> {
+  /** Start a tunnel. Idempotent; resolves to the running info. `runtimeEnv`
+   *  is merged into the child env only (e.g. phone-access portal pairing
+   *  token) and never persisted in the tunnel config. */
+  async start(name: string, runtime?: { env?: Record<string, string> }): Promise<TunnelInfo> {
     const s = this.#states.get(name);
     if (!s) throw new Error(`unknown tunnel: ${name}`);
     if (s.child && s.child.exitCode === null && !s.child.killed) {
@@ -514,6 +542,7 @@ export class TunnelManager {
     s.output = "";
     s.error = undefined;
     s.url = null;
+    s.phoneAccess = undefined;
     s.frpcAdmin = spec.frpcAdmin;
     s.frpcAdminQueried = false;
 
@@ -556,7 +585,7 @@ export class TunnelManager {
       }
     }
 
-    const baseEnv = { ...process.env, ...roleEnv("tunnel"), ...this.#opts.env, ...spec.env, ...cfg.env };
+    const baseEnv = { ...process.env, ...roleEnv("tunnel"), ...this.#opts.env, ...spec.env, ...cfg.env, ...(runtime?.env ?? {}) };
     let child: ChildProcess;
     if (spec.shell) {
       // user-supplied command string (custom command tunnels)
@@ -630,6 +659,19 @@ export class TunnelManager {
 
     const append = (chunk: Buffer) => {
       s.output = (s.output + chunk.toString()).slice(-OUTPUT_LIMIT);
+      if (cfg.type === "easytier") {
+        const marker = /ST_PHONE_ACCESS (\{[^\n]*\})/.exec(s.output);
+        if (marker) {
+          try {
+            const info = JSON.parse(marker[1]!) as PhoneAccessInfo;
+            if (info && typeof info.setupUrl === "string" && typeof info.phoneUrl === "string") {
+              s.phoneAccess = info;
+            }
+          } catch { /* malformed marker */ }
+          // The setup URL path token is a local credential: keep it out of lastOutput.
+          s.output = s.output.replace(/ST_PHONE_ACCESS \{[^\n]*\}/g, "[phone-access ready]");
+        }
+      }
       let url = extractTunnelUrl(s.output, cfg.type);
       if (!url && cfg.type === "frpc" && /start proxy success/i.test(s.output)) {
         // Ask frpc/frps for the real address first; only fall back to deriving it
@@ -730,6 +772,7 @@ export class TunnelManager {
     };
     groupKill("SIGTERM");
     s.child = null;
+    s.phoneAccess = undefined;
     this.#opts.onEvent?.({ type: "stop", name, url: s.url });
 
     // Wait for the process group to die (grace window) via the child's exit event —
@@ -892,6 +935,26 @@ export class TunnelManager {
         if (secret) args.push("-s", secret);
         args.push(...(cfg.args ?? []));
         return { bin, args };
+      }
+      case "easytier": {
+        // Phone access over EasyTier: a node helper runs easytier-core, the
+        // TLS gate, the one-time login code and the local setup page.
+        const bin = await tool("easytier");
+        const here = fileURLToPath(import.meta.url);
+        const ext = here.endsWith(".js") ? ".js" : ".ts";
+        const helper = join(dirname(here), "phone-access", `helper${ext}`);
+        if (!existsSync(helper)) throw new Error(`tunnel '${cfg.name}': phone-access helper missing (${helper})`);
+        const safeName = cfg.name.replace(/[^a-zA-Z0-9._-]/g, "-").slice(0, 64) || "phone";
+        const stateDir = this.#opts.configDir ?? this.#opts.cacheDir;
+        const env: Record<string, string> = {
+          ST_PHONE_TARGET: String(target),
+          ST_PHONE_CORE: bin,
+          ST_PHONE_NETWORK_FILE: join(stateDir, "phone-access", `${safeName}.json`),
+          ST_PHONE_LOG: join(this.#opts.cacheDir, "phone-access", `${safeName}.log`),
+        };
+        if (cfg.server) env.ST_PHONE_NODES = cfg.server;
+        if (cfg.user) env.ST_PHONE_USER = cfg.user;
+        return { bin: this.#opts.nodePath ?? process.execPath, args: [helper], env };
       }
       case "command": {
         const cmd = cfg.cmd ?? "";
@@ -1102,6 +1165,20 @@ export const TUNNEL_PARAM_SCHEMAS: Record<TunnelType, ParamSpec[]> = {
     { key: "remotePort", type: "number", label: "Remote port", description: "-p requests a fixed port; empty = server-assigned" },
     { key: "token", type: "password", label: "Secret", description: "-s shared secret; leave empty if the server has none" },
   ],
+  easytier: [
+    {
+      key: "server",
+      label: "EasyTier nodes",
+      description: "Optional comma/space-separated node URIs (e.g. tcp://node.example.com:11010); leave empty for the default nodes",
+      placeholder: "tcp://node.example.com:11010",
+    },
+    {
+      key: "user",
+      label: "Portal account",
+      description: "Optional portal username for one-scan sign-in; leave empty to pick the first one_factor user without 2FA",
+      placeholder: "alice",
+    },
+  ],
   command: [
     { key: "cmd", label: "Command", required: true, description: "Any shell command; the public URL is parsed from output", placeholder: "ssh -R 80:127.0.0.1:<port> serveo.net" },
   ],
@@ -1154,6 +1231,8 @@ export const TUNNEL_META: Record<TunnelType, TunnelMeta> = {
   natapp: {},
   // devtunnel is the recommended Microsoft-relay option (one-time CLI sign-in)
   devtunnel: { favorite: true },
+  // easytier: phone access over a private EasyTier network (no public URL)
+  easytier: {},
   // `command` runs a raw shell command as the tunnel — dangerous by design;
   // consumers that expose a one-click tunnel picker must hide it (meta flag).
   command: { dangerous: true },

@@ -199,9 +199,9 @@ export function createSelfGate(initialAllowLocal: boolean, initialAllowHosts: st
 /** Expose the host's own port under an independent auth realm (site "self" by default). `exposePort` is
  *  injected by createServiceTunnels (a st.auth.expose reference, avoiding a construction-time cycle). */
 export async function exposeSelf(
-  exposePort: (port: number, opts: Record<string, unknown>) => Promise<{ url: string | null; localUrl?: string; baseUrl?: string; domainUrl?: string; error?: string; tunnel: string }>,
+  exposePort: (port: number, opts: Record<string, unknown>) => Promise<{ url: string | null; localUrl?: string; baseUrl?: string; domainUrl?: string; error?: string; tunnel: string; phoneAccess?: import("./tunnels.ts").PhoneAccessInfo }>,
   opts: SelfExposeOptions = {},
-): Promise<{ url: string | null; localUrl?: string; baseUrl?: string; domainUrl?: string; error?: string; name?: string }> {
+): Promise<{ url: string | null; localUrl?: string; baseUrl?: string; domainUrl?: string; error?: string; name?: string; phoneAccess?: import("./tunnels.ts").PhoneAccessInfo }> {
   const port = Number(opts.port);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error(`self-expose: port required (got ${opts.port})`);
@@ -228,7 +228,7 @@ export async function exposeSelf(
     providerParams: opts.providerParams,
     user: opts.user as { name: string; password: string } | undefined,
   });
-  return { url: res.url, localUrl: res.localUrl, baseUrl: res.baseUrl, domainUrl: res.domainUrl, error: res.error, name: res.tunnel };
+  return { url: res.url, localUrl: res.localUrl, baseUrl: res.baseUrl, domainUrl: res.domainUrl, error: res.error, name: res.tunnel, phoneAccess: res.phoneAccess };
 }
 
 /** Startup hook: parse SERVICE_TUNNELS_EXPOSE → apply allowlocal/allowHost → when mode

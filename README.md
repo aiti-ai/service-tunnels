@@ -2,7 +2,7 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-Service port discovery + wildcard reverse proxy + tunnel management (ngrok/frpc/ssh/serveo/cloudflared/localtunnel/bore/natapp/devtunnel/command) + pluggable auth orchestration (nginx + Authelia + Redis + portal). **npm package + CLI**, zero runtime dependencies.
+Service port discovery + wildcard reverse proxy + tunnel management (ngrok/frpc/ssh/serveo/cloudflared/localtunnel/bore/natapp/devtunnel/command) + pluggable auth orchestration (nginx + Authelia + Redis + portal). **npm package + CLI**.
 
 > Architecture principle: **authentication always lives on the local port side** (nginx gateway / built-in proxy); every tunnel is a pure pass-through transport, independent of the tunnel tool. **Site (auth domain)**: each site gets its own provider instances and user store (`st.sites` / `site` subcommand) with no shared config or users. Exposure modes combine freely: `--mode tunnel|proxy|both` × `--auth none|auto|<provider>` (see [sites-design.md](docs/sites-design.md)).
 
@@ -114,11 +114,14 @@ registers a binding); anything not enrolled gets 403 (not enrolled).
 | `localtunnel` | ✓ | ✗ | none | Free random subdomain (localtunnel.me) |
 | `bore` | depends on your server | ✗ | none | Self-hosted single-binary `bore server`, no-account tunneling on a LAN |
 | `devtunnel` | ✓ | ✗ | Microsoft/GitHub account sign-in | Microsoft Dev Tunnels relay: one-time CLI sign-in (`login devtunnel` / panel Sign in), then temporary HTTP(S) tunnels |
+| `easytier` | ✓ (private EasyTier network, no public URL) | ✗ | none (auto-downloads `easytier-core`) | **Phone access**: starts EasyTier + local TLS gate (pin) + one-time login code + setup page; auth stays at the local portal gateway; portal pairing requires a `one_factor` user without 2FA |
 | `natapp` | ✓ | ✗ | natapp.cn account (authtoken) | **China-friendly tunneling**: low latency on CN networks, no ICP filing needed, VIP can bind custom domains |
 | `ssh` | depends on the remote | ✓ (`-R`) | remote ssh account | `ssh -R` reverse tunnel to any host / your own jump box |
 | `serveo` | ✓ | ✗ | none | serveo.net free SSH hosting (HTTP subdomain) |
 | `frpc` | ✓ | ✓ (tcp) | self-hosted frps server | Self-hosted frp server, fully under your control |
 | `command` | depends on the command | depends on the command | — | Any command as a fallback; the URL is parsed from its output |
+
+> **Phone access (`easytier`)**: `st expose <port> --mode tunnel --tunnel easytier --auth portal` starts a loopback-only setup page (returned as `phoneAccess` metadata; no public URL). Phones run the EasyTier app with the shown configuration and open `http://127.0.0.1:<port>`; the Pi Web Android app can scan the one-time code when a portal user without 2FA is available. The setup helper is spawned as `node` (source TS during tests, compiled JS after `npm run build`).
 
 > **Custom command tunnels (env registration)**: set `SERVICE_TUNNELS_TUNNEL_COMMAND_<NAME>` to register your own tunneling method.
 > NAME shows up automatically in every schema-driven client (forms/dropdowns). The value is a shell command template where `{{token}}`

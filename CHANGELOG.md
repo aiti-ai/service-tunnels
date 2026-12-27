@@ -1,3 +1,30 @@
+## 0.9.0 (2026-12-27)
+
+Phone Access provider (EasyTier) + portal pairing:
+
+- **New built-in tunnel type `easytier` (Phone Access).** Ports the phone
+  access flow into service-tunnels: a Node helper starts `easytier-core` with
+  `no_tun`/`private_mode`, a loopback setup page (token path, QR/config/Toml
+  download, node/key settings), the TLS gate (`pin` cert fingerprint, ALPN
+  `pi-web` -> local gateway) and one-time login codes. No public URL exists;
+  `ExposeResult` / `TunnelInfo` / runtime expose records expose `phoneAccess`
+  metadata instead and never leak the setup token into `lastOutput`.
+- **Portal pairing endpoint.** `PortalAuthProvider` serves a loopback-only
+  `POST /__st_portal_pairing` (random `PAIRING_TOKEN`, outside the public
+  base path) with `eligible` / `mint` actions: it mints a normal signed portal
+  session cookie for an existing portal user only under `one_factor` policy and
+  when the user has no TOTP/biometric 2FA. Sessions keep `sessionVersion`
+  revocation semantics.
+- **Tool registry:** `easytier` (EasyTier v2.7.2, GitHub release zip + GH
+  mirrors, binary `easytier-core`, runtime download; never bundled).
+- **Schema:** `easytier` params `server` (optional nodes) and `user` (optional
+  portal account) with en/zh i18n entries; validation rejects malformed node
+  lists; TCP support is off (HTTP/HTTPS gateway path only).
+- **Dependency:** `qrcode-generator@2.0.4` for setup-page QR codes.
+- **Tests:** network/config generation + key persistence, LoginCode, portal
+  pairing endpoint (token/policy/2FA/revocation), helper + gate TLS flow, and
+  TunnelManager easytier lifecycle.
+
 ## 0.8.1 (2026-12-26)
 
 - Tunnel picker favourites updated: `devtunnel` is now starred; `serveo` and

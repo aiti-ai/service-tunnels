@@ -1,5 +1,6 @@
 import type { TunnelConfig, TunnelType } from "./tunnels.ts";
 import { isCustomTunnelType } from "./tunnels-custom.ts";
+import { parseNodes } from "./phone-access/network.ts";
 import { isBareIpv6 } from "./net-utils.ts";
 
 /**
@@ -59,6 +60,7 @@ export const TUNNEL_TYPES: readonly TunnelType[] = [
   "bore",
   "natapp",
   "devtunnel",
+  "easytier",
   "command",
 ];
 
@@ -411,6 +413,15 @@ export function validateTunnelConfig(cfg: TunnelConfig | null | undefined, name?
           throw new TunnelConfigError(`${label}: invalid devtunnel expiration ${JSON.stringify(cfg.expiration)} (1h-30d)`);
         }
       }
+      break;
+    }
+    case "easytier": {
+      if (cfg.server !== undefined && cfg.server !== null && cfg.server !== "") {
+        if (typeof cfg.server !== "string" || !parseNodes(cfg.server)) {
+          throw new TunnelConfigError(`${label}: invalid easytier nodes ${JSON.stringify(cfg.server)} (expected up to 5 scheme://host:port nodes)`);
+        }
+      }
+      if (cfg.user) validateUser(cfg.user);
       break;
     }
     case "command": {

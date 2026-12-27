@@ -76,6 +76,7 @@ const persistTunnels = () => {
 };
 const tunnels = new TunnelManager({
   cacheDir,
+  configDir,
   resolveTool: async (name: string, vars?: Record<string, string>) => {
     const def = TOOLS[name];
     if (!def) throw new Error(`unknown tool: ${name}`);
@@ -760,6 +761,7 @@ const methods = new Map<string, Handler>([
             host: r.url ? new URL(r.url).host : undefined,
             portmap: r.portmap,
             ipv6: r.ipv6 ? { address: r.ipv6.address, addresses: r.ipv6.addresses } : undefined,
+            phoneAccess: r.phoneAccess,
             upstream: o.upstream,
             ...(gwLogs ? { accessLog: gwLogs.access, errorLog: gwLogs.error } : {}),
             startedAt: Date.now(),
@@ -806,7 +808,7 @@ const methods = new Map<string, Handler>([
       } catch {
         protocol = "tcp";
       }
-      const types = ["ngrok", "ssh", "frpc", "cloudflared", "localtunnel", "bore", "serveo", "devtunnel", "command"];
+      const types = ["ngrok", "ssh", "frpc", "cloudflared", "localtunnel", "bore", "serveo", "devtunnel", "easytier", "command"];
       return {
         port,
         protocol,
