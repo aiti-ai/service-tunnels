@@ -1,3 +1,10 @@
+## 0.10.1 (2026-12-28)
+
+- **Tailscale hydrate across restarts.** Tailscale Serve/Funnel rules live in tailscaled, so a persisted external tunnel hydrates back as running and can still be stopped after a restart. Stop resolves the Tailscale CLI again when the binary was not persisted (e.g. hydrated after restart) and keeps the tunnel running with an error when the CLI cannot be resolved.
+- **Stale external state rejected.** `hydrate()` restores external state only when it still matches the current config (type/provider/mode/httpsPort); updating a config via `add()` clears stale external state (e.g. after switching providers).
+- **Empty `httpsPort`.** `httpsPort: ""` maps to the default 443 instead of port 0.
+- **Docs/schema:** README tunnel summary lists EasyTier and Tailscale; `schemas-freeze` baseline includes `easytier`.
+
 ## 0.10.0 (2026-12-27)
 
 VPN provider grouping + Tailscale (Serve/Funnel):
