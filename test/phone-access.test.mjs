@@ -344,6 +344,19 @@ test("helper serves the setup page, gate pin matches, one-time code mints a port
   }
 });
 
+test("easytier requires a target port before spawning the helper", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "st-et-nt-"));
+  try {
+    const { TunnelManager } = await import("../src/tunnels.ts");
+    const tm = new TunnelManager({ cacheDir: dir, configDir: join(dir, "cfg"), resolveTool: async () => "/nonexistent/easytier-core" });
+    tm.add({ name: "phone", type: "easytier" });
+    await assert.rejects(() => tm.start("phone"), /easytier requires a target port/);
+    assert.equal(tm.get("phone").running, false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("easytier tunnel provider starts the helper, exposes phoneAccess and scrubs the setup URL from lastOutput", { timeout: 40_000 }, async () => {
   const { TunnelManager } = await import("../src/tunnels.ts");
   const { validateTunnelConfig } = await import("../src/validation.ts");

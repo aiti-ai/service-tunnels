@@ -220,6 +220,30 @@ test("tailscale: hydrate ignores stale external state and uses httpsPort 443 for
   }
 });
 
+test("tailscale: stop of a hydrated tunnel reports an error and stays running when the CLI is missing", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "st-ts-nocli-"));
+  try {
+    const events = [];
+    const tm = new TunnelManager({
+      cacheDir: join(dir, "cache"),
+      configDir: join(dir, "cfg"),
+      resolveTool: async () => { throw new Error("tailscale not installed"); },
+      onEvent: (ev) => events.push(ev),
+    });
+    tm.add({ name: "phone", type: "tailscale", target: 3000, access: "serve", httpsPort: 443 });
+    tm.hydrate({ phone: { pid: 0, url: "https://machine.tailnet.ts.net", external: { provider: "tailscale", mode: "serve", httpsPort: 443, boundary: "tailnet" } } });
+    assert.equal(tm.get("phone").running, true);
+    await tm.stop("phone");
+    const info = tm.get("phone");
+    // The rule still lives in tailscaled: keep reporting it running and surface the reason.
+    assert.equal(info.running, true);
+    assert.match(String(info.error), /tailscale CLI unavailable/);
+    assert.equal(events.at(-1).type, "error");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("tailscale: funnel on 8443 uses funnel command, non-default URL port, off on stop", async () => {
   const dir = mkdtempSync(join(tmpdir(), "st-ts-f-"));
   try {

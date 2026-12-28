@@ -308,7 +308,12 @@ when auth is on (auth lives at the gateway, decoupled from the tunnel tool; ther
 `auth` field in a tunnel config).
 
 Known types: `ngrok`, `frpc`, `cloudflared`, `ssh`, `serveo`, `localtunnel`, `bore`,
-`natapp`, `devtunnel` (requires `login devtunnel` first), `command`.
+`natapp`, `devtunnel` (requires `login devtunnel` first), `easytier`, `tailscale`, `command`.
+
+`tailscale` drives the system Tailscale CLI (never downloaded): install Tailscale and run
+`tailscale up` first; on Linux/macOS grant the operator once (`sudo tailscale set --operator=$USER`)
+so `serve`/`funnel` work without root. `easytier` is the phone-access provider (local setup page
+plus portal pairing; it has no public URL).
 
 ## internal — framework helper ports
 

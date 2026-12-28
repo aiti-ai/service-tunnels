@@ -123,7 +123,7 @@ proxy 默认**零转发**（D4）：虚拟主机必须显式 enrollment（`expos
 
 > **手机接入（`easytier`）**：`st expose <port> --mode tunnel --tunnel easytier --auth portal` 会启动仅回环的设置页（结果里的 `phoneAccess` 元数据，没有公网 URL）。手机用 EasyTier 应用导入配置并打开 `http://127.0.0.1:<port>`，通过本地 portal 网关登录。gate/pin/一次性登录码/portal 配对后端保留兼容，但设置页不再展示上游手机 App（aiti-ai 不自带手机 App）。helper 以 `node` 启动（测试时跑源码 TS，`npm run build` 后跑编译 JS）。
 
-> **VPN 分组（`easytier`、`tailscale`）**：选择器把 **VPN 组置顶**（组内 EasyTier 在前、Tailscale 在后）；推荐优先级保持 vhost → tunnel → easytier → tailscale。Tailscale 仅使用系统已装 CLI——先安装并执行 `tailscale up`（需启用 MagicDNS/HTTPS）。`serve` 仅 tailnet 内访问；`funnel` 发布公网 HTTPS（端口仅 443、8443、10000）。Tailscale 转发配置保存在 tailscaled（无前台子进程）：启动/停止只管理该隧道的 `--https=<端口>` 规则，绝不 reset 全局 Tailscale 配置；状态与日志带 `external` 元数据。
+> **VPN 分组（`easytier`、`tailscale`）**：选择器把 **VPN 组置顶**（组内 EasyTier 在前、Tailscale 在后）；推荐优先级保持 vhost → tunnel → easytier → tailscale。Tailscale 仅使用系统已装 CLI——先安装并执行 `tailscale up`（需启用 MagicDNS/HTTPS）；Linux/macOS 上先一次性执行 `sudo tailscale set --operator=$USER`，`serve`/`funnel` 就不需要 root。`serve` 仅 tailnet 内访问；`funnel` 发布公网 HTTPS（端口仅 443、8443、10000）。Tailscale 转发配置保存在 tailscaled（无前台子进程）：启动/停止只管理该隧道的 `--https=<端口>` 规则，绝不 reset 全局 Tailscale 配置；状态与日志带 `external` 元数据。
 
 > **分组元数据（客户端）**：`TunnelMeta` 新增可选 `group`（`"vpn"` | `"tunnel"`）与 `order`；`schemas.tunnelGroups(lang)` 返回本地化分组 `{id,label,order}`（`/api/status` 与 daemon `schemas` 同步下发）。`groupTunnelTypes()` / `orderTunnelTypes()` 提供统一的 VPN 优先排序。
 

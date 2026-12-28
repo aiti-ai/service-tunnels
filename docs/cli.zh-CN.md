@@ -274,7 +274,9 @@ service-tunnels tunnel start|stop|remove <name>
 `target` 是隧道转发到的本地端口——开认证时通常是 nginx 网关端口（认证在网关侧，与隧道工具解耦；
 隧道配置里没有 `auth` 字段）。
 
-已知类型：`ngrok`、`frpc`、`cloudflared`、`ssh`、`serveo`、`localtunnel`、`bore`、`natapp`、`devtunnel`（需先 `login devtunnel`）、`command`。
+已知类型：`ngrok`、`frpc`、`cloudflared`、`ssh`、`serveo`、`localtunnel`、`bore`、`natapp`、`devtunnel`（需先 `login devtunnel`）、`easytier`、`tailscale`、`command`。
+
+`tailscale` 驱动系统 Tailscale CLI（不会下载）：先安装 Tailscale 并 `tailscale up`；Linux/macOS 上先一次性授 operator（`sudo tailscale set --operator=$USER`），`serve`/`funnel` 就不需要 root。`easytier` 是手机接入 provider（本地设置页 + 门户配对，没有公网 URL）。
 
 ## internal —— 框架辅助端口
 

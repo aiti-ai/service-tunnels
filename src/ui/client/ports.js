@@ -255,6 +255,10 @@ window.showExposeDetail=async(name)=>{
         +kv(tr('ui.detail.ipv6Candidates'),esc((ip6.addresses||[]).map(fmtAddr).join(', ')||'—')):'')
       +(e.params&&Object.keys(e.params).length?kv(tr('ui.detail.k.params'),'<div class="mono">'+Object.entries(e.params).map(([k,v])=>esc(k)+': '+esc(v)).join('<br>')+'</div>'):'')
       +(links.length?kv(tr('ui.detail.k.urls'),links.map((u)=>'<div class="url-row"><a href="'+esc(u)+'" target="_blank" rel="noopener">'+esc(u)+'</a></div>').join('')):'')
+      +((e.phoneAccess&&e.phoneAccess.setupUrl)
+        ?kv(tr('ui.ports.phoneAccessPhoneUrl'),'<div class="url-row"><a href="'+esc(e.phoneAccess.phoneUrl)+'" target="_blank" rel="noopener">'+esc(e.phoneAccess.phoneUrl)+'</a></div>')
+          +kv(tr('ui.ports.phoneAccessSetupUrl'),'<div class="url-row"><a href="'+esc(e.phoneAccess.setupUrl)+'" target="_blank" rel="noopener">'+esc(e.phoneAccess.setupUrl)+'</a></div>')
+        :'')
       +logs
       +'<div class="actions" style="margin-top:12px"><div class="spacer"></div>'
       +'<button class="btn btn-danger" data-st-stop="'+esc(e.name)+'">'+esc(tr('ui.ports.stop'))+'</button>'
@@ -432,9 +436,13 @@ window.doExpose=async(port)=>{
   try{
     const r=await api('/api/expose',{method:'POST',body});
     const urls=[r.url,r.localUrl,r.baseUrl,r.domainUrl].filter(Boolean);
-    if(urls.length){
-      openModal('<h3>'+esc(tr('ui.ports.exposeDone'))+'</h3>'
+    const pa=r.phoneAccess&&r.phoneAccess.setupUrl?r.phoneAccess:null;
+    if(urls.length||pa){
+      openModal('<h3>'+esc(tr(urls.length?'ui.ports.exposeDone':'ui.ports.phoneAccessDone'))+'</h3>'
         +urls.map((u)=>'<div class="url-row" style="margin:6px 0"><a href="'+esc(u)+'" target="_blank" rel="noopener">'+esc(u)+'</a></div>').join('')
+        +(pa?('<div class="muted" style="margin:6px 0">'+esc(tr('ui.ports.phoneAccessHint'))+'</div>'
+          +kv(tr('ui.ports.phoneAccessPhoneUrl'),'<div class="url-row"><a href="'+esc(pa.phoneUrl)+'" target="_blank" rel="noopener">'+esc(pa.phoneUrl)+'</a></div>')
+          +kv(tr('ui.ports.phoneAccessSetupUrl'),'<div class="url-row"><a href="'+esc(pa.setupUrl)+'" target="_blank" rel="noopener">'+esc(pa.setupUrl)+'</a></div>')):'')
         +'<div class="actions" style="margin-top:12px"><div class="spacer"></div>'
         +'<button class="btn" onclick="closeModal()">'+esc(tr('ui.close'))+'</button></div>');
     } else if(r.error){toast(r.error,true);}

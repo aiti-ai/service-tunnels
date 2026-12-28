@@ -1095,6 +1095,7 @@ export class TunnelManager {
       case "easytier": {
         // Phone access over EasyTier: a node helper runs easytier-core, the
         // TLS gate, the one-time login code and the local setup page.
+        if (!target) throw new Error(`tunnel '${cfg.name}': easytier requires a target port`);
         const bin = await tool("easytier");
         const here = fileURLToPath(import.meta.url);
         const ext = here.endsWith(".js") ? ".js" : ".ts";

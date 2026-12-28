@@ -105,12 +105,12 @@ configs(): TunnelConfig[]                       // declarative list from configD
 saveConfigs(cfgs: TunnelConfig[]): void          // persist to tunnels.json
 add(cfg: TunnelConfig): void
 remove(name: string): void
-list(): TunnelInfo[]                             // {name,type,running,pid,url,lastOutput,error}
+list(): TunnelInfo[]                             // {name,type,running,pid,url,lastOutput,error,declaredLocalPort?,phoneAccess?,external?}
 get(name: string): TunnelInfo | undefined
 start(name: string): Promise<TunnelInfo>         // resolve tool → spawn → capture output → parse URL
 stop(name: string): Promise<void>
 stopAll(): Promise<void>
-hydrate(): void                                  // restore URLs from state.json after restart
+hydrate(): void                                  // restore URLs from state.json after restart (Tailscale external rules stay running)
 tcpSupport(): string[]                           // tunnel types that support raw TCP
 ```
 

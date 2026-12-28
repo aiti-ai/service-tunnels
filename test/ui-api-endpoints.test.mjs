@@ -70,6 +70,12 @@ test("GET /api/status netcheck lights up with the st.netcheck.run capability", a
   assert.equal(data.netcheck, true);
 });
 
+test("GET /api/status includes localized tunnelGroups (VPN first)", async () => {
+  const { data } = await call({ st: mockSt(), port: 0, csrfToken: "x" }, "GET", "/api/status");
+  assert.deepEqual(data.tunnelGroups.map((g) => g.id), ["vpn", "tunnel"]);
+  assert.equal(data.tunnelGroups[0].label, "VPN");
+});
+
 test("GET /api/portmap-probe — injected probe implementation passes the report through; the gateway parameter is forwarded", async () => {
   const seen = [];
   const ctx = {

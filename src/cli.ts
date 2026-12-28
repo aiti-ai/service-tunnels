@@ -1451,7 +1451,7 @@ async function main(): Promise<void> {
         jsonOut(infos ?? []);
       } else if (op === "add") {
         if (!name || !args.type) {
-          console.error("tunnel add <name> --type <ngrok|frpc|ssh|serveo|cloudflared|localtunnel|bore|natapp|devtunnel|command> [--set k=v ...] [-i]");
+          console.error("tunnel add <name> --type <ngrok|frpc|ssh|serveo|cloudflared|localtunnel|bore|natapp|devtunnel|easytier|tailscale|command> [--set k=v ...] [-i]");
           process.exit(2);
         }
         const specs = TUNNEL_PARAM_SCHEMAS[args.type as TunnelType];
