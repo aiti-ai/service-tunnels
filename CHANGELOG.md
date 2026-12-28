@@ -1,3 +1,10 @@
+## 0.10.2 (2026-12-28)
+
+- **Phone access in the standalone UI.** `POST /api/expose` results with `phoneAccess` (EasyTier) now open a result modal with the phone URL and setup-page link, and the expose detail view lists both; en/zh strings added.
+- **easytier target validation.** `start()` rejects an easytier tunnel without a target port before spawning the helper.
+- **Docs:** CLI usage and `docs/cli(.zh-CN).md` list `easytier`/`tailscale`; API docs document the new `TunnelInfo` fields and hydrate semantics; READMEs note the one-time `tailscale set --operator=$USER` requirement.
+- **Tests:** `/api/status` `tunnelGroups`, easytier missing-target, hydrated Tailscale stop when the CLI is missing.
+
 ## 0.10.1 (2026-12-28)
 
 - **Tailscale hydrate across restarts.** Tailscale Serve/Funnel rules live in tailscaled, so a persisted external tunnel hydrates back as running and can still be stopped after a restart. Stop resolves the Tailscale CLI again when the binary was not persisted (e.g. hydrated after restart) and keeps the tunnel running with an error when the CLI cannot be resolved.
