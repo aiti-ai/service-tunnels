@@ -1,3 +1,9 @@
+## 0.10.3 (2026-12-29)
+
+- **HTTPS upstreams on the vhost proxy.** `expose --mode proxy`/`both`/`portmap`/`ipv6` now resolves the app upstream scheme (explicit `protocol`, else auto-detected) and records `protocol: "https"` on the proxy binding when the app speaks TLS. The proxy transport forwards `pipe`/`forward` decisions over TLS for those bindings (self-signed local certificates accepted, matching the nginx gateway), including WebSocket upgrades.
+- **Protocol detection no longer mislabels HTTPS ports as `http`.** `detectProtocol` and `identifyPort` now recognize the plaintext-on-TLS `400 Bad Request` page nginx/Apache/Go answer on HTTPS ports (a valid HTTP response that used to short-circuit the TLS probe) and require a well-formed HTTP status line for `http` (raw TCP banners report `tcp`).
+- **Tests:** HTTPS-port detection (nginx-style 400 page, self-signed TLS), port-identity over TLS, proxy forwarding to https upstreams (open/labeled vhosts, ProxyManager persistence, expose proxy detection).
+
 ## 0.10.2 (2026-12-28)
 
 - **Phone access in the standalone UI.** `POST /api/expose` results with `phoneAccess` (EasyTier) now open a result modal with the phone URL and setup-page link, and the expose detail view lists both; en/zh strings added.
