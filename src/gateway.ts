@@ -131,6 +131,15 @@ export function injectVarName(host: string, suffix: string): string {
 
 export type GatewayAuthMode = "forward-auth" | "oauth2-proxy" | "basic" | "token" | "none";
 
+/** True when a plaintext HTTP answer is really an HTTPS listener complaining
+ *  about the scheme (nginx / Apache / Go style 400 page). Such a response is a
+ *  valid HTTP status line, so a naive plaintext probe misclassifies the port
+ *  as "http" instead of retrying over TLS. */
+export function looksLikePlainHttpOnTls(raw: string): boolean {
+  if (!/^HTTP\/\d(?:\.\d)?\s+400\b/.test(raw)) return false;
+  return /plain HTTP request was sent to HTTPS port|speaking plain HTTP to an SSL-enabled server port|Client sent an HTTP request to an HTTPS server/i.test(raw);
+}
+
 /** Probe a LOCAL app port to classify its protocol: "http", "https", or
  *  "tcp" (raw — accepts a TCP connection but isn't HTTP/TLS). Used to decide
  *  the forwarding mode (nginx gateway for http/https; direct raw tunnel for
@@ -140,43 +149,65 @@ export async function detectProtocol(port: number, timeoutMs = 1500, host = "127
   const hosts = host === "auto" ? ["127.0.0.1", "::1"] : [host];
   // Raw net/tls probes (no http agent → no keep-alive socket lingering).
   // Every socket is explicitly destroyed so the event loop drains.
-  const probeTcp = (h: string) =>
-    new Promise<boolean>((resolve) => {
-      void import("net").then(({ connect }) => {
-        const s = connect(port, h);
-        s.once("connect", () => { s.destroy(); resolve(true); });
-        s.once("error", () => { s.destroy(); resolve(false); });
-        s.setTimeout(timeoutMs, () => { s.destroy(); resolve(false); });
-      });
-    });
-  const probeHttp = (h: string) =>
-    new Promise<boolean>((resolve) => {
-      void import("net").then(({ connect }) => {
-        const s = connect(port, h);
-        let got = false;
-        s.once("connect", () => {
-          s.write("GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
-        });
-        s.on("data", () => { got = true; s.destroy(); resolve(true); });
-        s.once("error", () => { s.destroy(); resolve(false); });
-        s.setTimeout(timeoutMs, () => { s.destroy(); resolve(got); });
-      });
-    });
-  const probeHttps = (h: string) =>
+  const probeTls = (h: string) =>
     new Promise<boolean>((resolve) => {
       void import("tls").then(({ connect }) => {
         const s = connect({ host: h, port, rejectUnauthorized: false });
-        s.once("secureConnect", () => { s.destroy(); resolve(true); });
-        s.once("error", () => { s.destroy(); resolve(false); });
-        s.setTimeout(timeoutMs, () => { s.destroy(); resolve(false); });
-      });
+        let settled = false;
+        const done = (v: boolean) => { if (settled) return; settled = true; s.destroy(); resolve(v); };
+        s.once("secureConnect", () => done(true));
+        s.once("error", () => done(false));
+        s.setTimeout(timeoutMs, () => done(false));
+      }).catch(() => resolve(false));
+    });
+  // Plaintext probe: only a well-formed HTTP status line counts as http. An
+  // HTTPS listener answering a plaintext request with its 400 page (nginx/
+  // Apache/Go) — or a raw TCP banner — is NOT http; those fall through to the
+  // TLS probe so the port is reported as https (or tcp) instead.
+  const probeHttp = (h: string) =>
+    new Promise<"http" | "http400" | "open" | "closed">((resolve) => {
+      void import("net").then(({ connect }) => {
+        const s = connect(port, h);
+        let buf = "";
+        let settled = false;
+        const done = (v: "http" | "http400" | "open" | "closed") => { if (settled) return; settled = true; s.destroy(); resolve(v); };
+        const statusRe = /^HTTP\/\d(?:\.\d)?\s+(\d{3})\b/;
+        const classify = (final: boolean): "http" | "http400" | "open" | "closed" | null => {
+          if (!buf) return final ? "closed" : null;
+          const m = statusRe.exec(buf);
+          if (m) {
+            if (looksLikePlainHttpOnTls(buf)) return "open";
+            if (Number(m[1]) !== 400) return "http";
+            // 400 might still be the TLS-port complaint with the body in the next chunk.
+            return final ? "http400" : null;
+          }
+          // No status line yet: if the bytes cannot become one, it is raw TCP.
+          if (!/^(?:H|HT|HTT|HTTP|HTTP\/\d(?:\.\d)?|HTTP\/\d(?:\.\d)? \d{0,3})$/.test(buf)) return "open";
+          return final ? "open" : null;
+        };
+        s.once("connect", () => {
+          s.write("GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+        });
+        s.on("data", (chunk: Buffer) => {
+          buf += chunk.toString("latin1");
+          if (buf.length > 8192) buf = buf.slice(0, 8192);
+          const c = classify(false);
+          if (c) done(c);
+        });
+        s.once("error", () => { const c = classify(true); done(c ?? "closed"); });
+        s.once("close", () => { const c = classify(true); done(c ?? "closed"); });
+        s.setTimeout(timeoutMs, () => { const c = classify(true); done(c ?? "open"); });
+      }).catch(() => resolve("closed"));
     });
   for (const h of hosts) {
-    if (await probeHttp(h)) return "http";
-    if (await probeHttps(h)) return "https";
-  }
-  for (const h of hosts) {
-    if (await probeTcp(h)) return "tcp";
+    const plain = await probeHttp(h);
+    // A definitive plaintext HTTP answer (not the ambiguous 400 case) is http.
+    if (plain === "http") return "http";
+    // Everything else: a completed TLS handshake means https (covers the
+    // HTTPS-listener 400 page, silent resets, and empty 400 responses).
+    if (await probeTls(h)) return "https";
+    if (plain === "http400") return "http";
+    if (plain === "open") return "tcp";
   }
   return "tcp";
 }

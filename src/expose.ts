@@ -694,7 +694,7 @@ async function portmapExpose(
       localUrl: proxyResult.localUrl,
       baseUrl: proxyResult.baseUrl,
       domainUrl: proxyResult.domainUrl,
-      protocol: "http",
+      protocol: proxyResult.protocol ?? "http",
       portmap: {
         backend: m.backend,
         gateway: m.gateway,
@@ -851,7 +851,7 @@ async function ipv6Expose(
     localUrl: proxyResult.localUrl,
     baseUrl: proxyResult.baseUrl,
     domainUrl: proxyResult.domainUrl,
-    protocol: "http",
+    protocol: proxyResult.protocol ?? "http",
     ipv6: { address, transportPort, addresses },
   };
 }
@@ -884,6 +884,11 @@ async function proxyExpose(
       return { url: null, tunnel: "", error: check.reason ?? "Port ownership verification failed" };
     }
   }
+  // Upstream scheme for the vhost proxy: explicit protocol wins, else probe the
+  // app port like the tunnel path (an https app gets https so the proxy forwards
+  // over TLS instead of plaintext — plaintext to an HTTPS port yields 400).
+  const detected = opts.protocol ?? (await detectProtocol(port, 1500, opts.targetHost ?? "auto"));
+  const protocol: "http" | "https" = detected === "https" ? "https" : "http";
   const cfgFile = readConfigFile(ctx.configDir);
   const proxy = ctx.proxy ?? new ProxyManager({
     registerInternal: (role, p) => ctx.internal.register(role, { port: p, pid: 0, process: role, cmdline: role, addresses: ["127.0.0.1"] }),
@@ -1005,6 +1010,8 @@ async function proxyExpose(
     ...(opts.serviceBasePath ? { serviceBasePath: opts.serviceBasePath } : {}),
     // App upstream listen address (IPv6-loopback-only app → ::1)
     ...(opts.targetHost ? { targetHost: opts.targetHost } : {}),
+    // App upstream scheme (https → forward over TLS)
+    ...(protocol === "https" ? { protocol } : {}),
     // Upstream request override (Host/headers/path rewrite + response fixes)
     ...(opts.upstream ? { upstream: opts.upstream } : {}),
     // portmap/ipv6 modes: IP:transportPort maps directly to this binding (portmap is the entry
@@ -1035,7 +1042,7 @@ async function proxyExpose(
     localUrl,
     baseUrl,
     domainUrl,
-    protocol: "http",
+    protocol,
   };
 }
 

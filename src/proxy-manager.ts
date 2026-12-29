@@ -56,6 +56,8 @@ export interface ProxyBinding {
   /** Local app upstream listen address (overrides ProxyManagerOptions.targetHost; pass
    *  ::1 when the app binds only ::1 — the forwarding target follows it). */
   targetHost?: string;
+  /** App upstream scheme (default "http"; "https" forwards over TLS with verification off for local certs). */
+  protocol?: "http" | "https";
   /** Per-binding upstream request override (Host/headers/path rewrite + response fixes). */
   upstream?: UpstreamRequestOverride;
   /** Bind address of the proxy listener (default 127.0.0.1 — it carries open
@@ -209,6 +211,7 @@ export class ProxyManager {
         prev.site !== b.site ||
         JSON.stringify(prev.policy ?? null) !== JSON.stringify(b.policy ?? null) ||
         JSON.stringify(prev.bypassPaths ?? null) !== JSON.stringify(b.bypassPaths ?? null) ||
+        (prev.protocol ?? "http") !== (b.protocol ?? "http") ||
         JSON.stringify(prev.upstream ?? null) !== JSON.stringify(b.upstream ?? null) ||
         JSON.stringify(prev.providerParams ?? null) !== JSON.stringify(b.providerParams ?? null))
     ) {
@@ -501,7 +504,7 @@ export class ProxyManager {
       // an open vhost may also be deployed under a prefix (e.g. vite base=/dev/: the public URL carries deployBasePath
       // and the service itself serves under the same prefix), so the forward mapping must re-attach it after stripping.
       const b = this.#bindings.get(`${port}:`);
-      return b ? { serviceBasePath: b.serviceBasePath, targetHost: b.targetHost, upstream: b.upstream } : null;
+      return b ? { serviceBasePath: b.serviceBasePath, targetHost: b.targetHost, upstream: b.upstream, ...(b.protocol ? { protocol: b.protocol } : {}) } : null;
     }
     const binding = label !== undefined
       ? this.#bindings.get(`${port}:${label}`)
@@ -512,7 +515,8 @@ export class ProxyManager {
     // serviceBasePath must be preserved: a labeled vhost is the app's full entry point (e.g. a basePath
     // app deployed at /dev), and the pipe mapping must re-attach the service's own path after stripping the deploy
     // prefix, otherwise forwarding loses /dev → Next 404 + a trailing-slash redirect loop.
-    if (!binding.provider) return { serviceBasePath: binding.serviceBasePath, targetHost: binding.targetHost, upstream: binding.upstream };
+    const proto = binding.protocol ? { protocol: binding.protocol } : {};
+    if (!binding.provider) return { serviceBasePath: binding.serviceBasePath, targetHost: binding.targetHost, upstream: binding.upstream, ...proto };
     // registration is PER HOST: one binding serves both the default localhost
     // vhost and the base-domain vhost, and authelia cookie domains / nginx
     // server blocks are per host.
@@ -522,12 +526,12 @@ export class ProxyManager {
       // basic: verified in-process by the decision API (verifyHtpasswd); no nginx involved
       if ((provider.gatewayMode ?? "forward-auth") === "basic") {
         const htpasswd = (provider as unknown as { htpasswdFile?: string }).htpasswdFile;
-        return { basicAuth: true, htpasswdFile: htpasswd, serviceBasePath: binding.serviceBasePath, targetHost: binding.targetHost, upstream: binding.upstream };
+        return { basicAuth: true, htpasswdFile: htpasswd, serviceBasePath: binding.serviceBasePath, targetHost: binding.targetHost, upstream: binding.upstream, ...proto };
       }
       // token: verified in-process by the decision API (verifyBearerToken); no nginx involved
       if ((provider.gatewayMode ?? "forward-auth") === "token") {
         const tokensFile = (provider as unknown as { tokensFile?: string }).tokensFile;
-        return { tokenFile: tokensFile, serviceBasePath: binding.serviceBasePath, targetHost: binding.targetHost, upstream: binding.upstream };
+        return { tokenFile: tokensFile, serviceBasePath: binding.serviceBasePath, targetHost: binding.targetHost, upstream: binding.upstream, ...proto };
       }
       if (!this.#registered.has(key)) {
         await provider.registerHost(vhost, binding.policy);
@@ -548,7 +552,7 @@ export class ProxyManager {
         ...(o2Setup ? { setup: o2Setup } : {}),
         ...(binding.bypassPaths ? { bypassPaths: binding.bypassPaths } : {}),
       };
-      return { forwardAuth: fw, serviceBasePath: binding.serviceBasePath, targetHost: binding.targetHost, upstream: binding.upstream };
+      return { forwardAuth: fw, serviceBasePath: binding.serviceBasePath, targetHost: binding.targetHost, upstream: binding.upstream, ...proto };
     } catch (err) {
       log(`proxy: backend for ${vhost} failed: ${err instanceof Error ? err.message : String(err)}`);
       return null;

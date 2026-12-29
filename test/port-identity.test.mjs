@@ -241,3 +241,34 @@ test("identifyPort: Content-Type quotes never enter the data: URL (prevents UI a
     server.close();
   }
 });
+
+test("identifyPort: HTTPS port answering plaintext with a 400 page → protocol https + TLS title", async () => {
+  clearIdentityCache();
+  const { listenTlsWithPlainHttp400, listenHttps } = await import("./tls-test-helpers.mjs");
+  const srv = await listenTlsWithPlainHttp400((_req, res) => {
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end("<html><head><title>Secure Service</title></head><body>ok</body></html>");
+  });
+  try {
+    const id = await identifyPort(srv.port);
+    assert.equal(id.protocol, "https");
+    assert.equal(id.status, 200);
+    assert.equal(id.title, "Secure Service");
+  } finally {
+    await srv.close();
+  }
+
+  // Plain HTTPS server (Node resets plaintext connections instead of a 400 page)
+  clearIdentityCache();
+  const httpsSrv = await listenHttps((_req, res) => {
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end("<html><head><title>Direct TLS</title></head></html>");
+  });
+  try {
+    const id = await identifyPort(httpsSrv.port);
+    assert.equal(id.protocol, "https");
+    assert.equal(id.title, "Direct TLS");
+  } finally {
+    await httpsSrv.close();
+  }
+});

@@ -321,15 +321,22 @@ async function fromResponse(res: RawResponse, opts: IdentifyOptions): Promise<Po
   return identity;
 }
 
+/** An HTTPS listener answers a plaintext request with a 400 page (nginx /
+ *  Apache / Go). That is a real HTTP response, but the port is https — retry
+ *  over TLS instead of labelling it http. */
+function looksLikePlainHttpOnTls(res: RawResponse): boolean {
+  if (res.status !== 400) return false;
+  return /plain HTTP request was sent to HTTPS port|speaking plain HTTP to an SSL-enabled server port|Client sent an HTTP request to an HTTPS server/i.test(res.body.toString("utf8"));
+}
+
 async function probeHost(port: number, host: string, opts: IdentifyOptions): Promise<PortIdentity> {
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const literal = host.includes(":") ? `[${host}]` : host;
-  // Plaintext HTTP first (a TLS port disconnects or alerts on a plaintext request → falls into catch)
+  // Plaintext HTTP first (a TLS port disconnects/alerts or answers its
+  // plaintext-on-TLS 400 page → we retry over TLS below)
   try {
-    return await fromResponse(
-      await fetchLoopback(`http://${literal}:${port}/`, { timeoutMs, maxBytes: opts.maxDocBytes ?? DEFAULT_MAX_DOC_BYTES }),
-      opts,
-    );
+    const res = await fetchLoopback(`http://${literal}:${port}/`, { timeoutMs, maxBytes: opts.maxDocBytes ?? DEFAULT_MAX_DOC_BYTES });
+    if (!looksLikePlainHttpOnTls(res)) return await fromResponse(res, opts);
   } catch {
     /* may be TLS or not HTTP */
   }

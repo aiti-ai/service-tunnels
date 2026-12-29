@@ -44,6 +44,8 @@ export interface BindingRuntimeState {
   providerParams?: Record<string, unknown>;
   /** Auth bypass allowlist (URL path prefixes). */
   bypassPaths?: string[];
+  /** App upstream scheme (omitted = "http"). */
+  protocol?: "http" | "https";
   /** Upstream request override (Host/headers/path rewrite + response fixes). */
   upstream?: UpstreamRequestOverride;
 }
